@@ -105,6 +105,11 @@ export function normalizeTravelExpenseAmounts(
   return { raised_amount: raisedOk, claimed_amount: claimOk, amount: claimOk };
 }
 
+/** Normalize travel inventory rows for dashboard / Records (fares + expense amount rules). */
+export function normalizeTravelRecordItems(items: AppRecordRow[]): AppRecordRow[] {
+  return annotateTravelExpenseAmountRows(annotateTravelBookingFareRows(items || []));
+}
+
 /** Apply raised/claim rules on Travel Expense rows only (booking/advance untouched). */
 export function annotateTravelExpenseAmountRows(rows: AppRecordRow[]): AppRecordRow[] {
   return (rows || []).map((row) => {
@@ -249,6 +254,50 @@ export function travelSlaLabel(row: AppRecordRow): string {
   if (sla.state === 'none') return '';
   return sla.sub ? `${sla.primary} · ${sla.sub}` : sla.primary;
 }
+
+function toMs(value: unknown): number {
+  if (!value) return NaN;
+  const ms = Date.parse(String(value));
+  return Number.isFinite(ms) ? ms : NaN;
+}
+
+/** Travel Advance / Expense use Kissflow SLA_Deadline (mapped to expected_at). */
+export function isTravelDeadlineSlaProcess(processId: unknown): boolean {
+  const pid = String(processId || '').toLowerCase();
+  return /advance_payment|travel advance|expense_management|travel expense/.test(pid);
+}
+
+export function travelDeadlineDueMs(row: AppRecordRow): number {
+  return toMs(row.expected_at ?? row.sla_deadline ?? row.deadline ?? row.SLA_Deadline);
+}
+
+export function isTravelDeadlineSlaBreached(row: AppRecordRow, nowMs: number = Date.now()): boolean {
+  if (!isTravelDeadlineSlaProcess(row.process_id)) return false;
+  const due = travelDeadlineDueMs(row);
+  if (!Number.isFinite(due)) return false;
+  const status = String(row.status || row.status_raw || '').toLowerCase();
+  if (status.includes('complet') || status === 'closed' || status === 'done') return false;
+  return due < nowMs;
+}
+
+export function countTravelDeadlineSlaBreached(rows: AppRecordRow[], nowMs: number = Date.now()): number {
+  return (rows || []).filter((row) => isTravelDeadlineSlaBreached(row, nowMs)).length;
+}
+
+export function travelDeadlineSlaDisplay(row: AppRecordRow, nowMs: number = Date.now()): {
+  primary: string;
+  sub: string | null;
+  state: 'breached' | 'ok' | 'none';
+} {
+  const due = travelDeadlineDueMs(row);
+  if (!Number.isFinite(due)) return { primary: '', sub: null, state: 'none' };
+  if (isTravelDeadlineSlaBreached(row, nowMs)) {
+    return { primary: 'Breached', sub: null, state: 'breached' };
+  }
+  return { primary: 'On track', sub: null, state: 'ok' };
+}
+
+export const TRAVEL_DEADLINE_SLA_FILTER_OPTIONS = ['Breached', 'On track'] as const;
 
 function emptyFareAnnotation(row: AppRecordRow): AppRecordRow {
   return {

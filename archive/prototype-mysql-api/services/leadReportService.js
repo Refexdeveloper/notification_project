@@ -415,6 +415,31 @@ function extractWebsite(obj) {
   return '';
 }
 
+function isAlignmentLabel(value) {
+  const text = String(value || '').trim().toLowerCase();
+  if (!text) return false;
+  return text.includes('alignment') || text.includes('city wise') || text.includes('city-wise');
+}
+
+function usablePersonName(value) {
+  const text = String(value || '').trim();
+  if (!text || /^(unknown|n\/a|na|none|null|—|-)$/i.test(text)) return '';
+  // "City wise sales person alignment from Raghul J E" is a lookup title, not a sales person.
+  if (isAlignmentLabel(text)) return '';
+  if (isRaghulLeadPerson(text, '', '')) return '';
+  return text;
+}
+
+/** Raghul J E is not a sales person on any Lead Tracker report, including later leads. */
+function isRaghulLeadPerson(name, email, id) {
+  const token = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const mail = String(email || '').trim().toLowerCase();
+  const userId = String(id || '').trim();
+  return token === 'raghulje'
+    || mail === 'raghul.je@refex.co.in'
+    || userId === 'UsCyVwuplHVM';
+}
+
 function extractSalesPerson(obj) {
   const ids = [];
   const emails = [];
@@ -422,9 +447,13 @@ function extractSalesPerson(obj) {
   const roleNames = [];
   const push = (val, allowRole = false) => {
     if (!val) return;
-    if (typeof val === 'string') {
-      if (val.includes('@')) emails.push(val.toLowerCase());
-      else names.push(val);
+      if (typeof val === 'string') {
+      if (val.includes('@')) {
+        if (!isRaghulLeadPerson('', val, '')) emails.push(val.toLowerCase());
+      } else {
+        const name = usablePersonName(val);
+        if (name) names.push(name);
+      }
       return;
     }
     if (Array.isArray(val)) return val.forEach((entry) => push(entry, allowRole));
@@ -432,14 +461,21 @@ function extractSalesPerson(obj) {
       const kind = pickString(val, ['Kind', 'kind']);
       if (kind === 'AppRole') {
         if (allowRole) {
-          const roleName = pickString(val, ['Name', 'name']);
+          const roleName = usablePersonName(pickString(val, ['Name', 'name']));
           if (roleName) roleNames.push(roleName);
         }
         return;
       }
-      const id = pickString(val, ['_id', 'Id']);
+      const rawName = pickString(val, ['Name', 'DisplayName']);
       const email = pickString(val, ['Email', 'email', 'Sales_Person_Email', 'Final_sales_person_email']);
-      const name = pickString(val, ['Name', 'DisplayName']);
+      // The city lookup title is not a user. Keep Sales_Person_Email, which is the real assignee.
+      if (isAlignmentLabel(rawName)) {
+        if (email && email.includes('@')) emails.push(email.toLowerCase());
+        return;
+      }
+      const id = pickString(val, ['_id', 'Id']);
+      const name = usablePersonName(rawName);
+      if (isRaghulLeadPerson(rawName, email, id)) return;
       if (id) ids.push(id);
       if (email) emails.push(email.toLowerCase());
       if (name) names.push(name);
@@ -454,6 +490,7 @@ function extractSalesPerson(obj) {
     'Sales_Person',
     'AssignedTo',
     'Owner',
+    'Lead_Owner',
   ]) {
     if (key in obj) push(obj[key]);
   }
@@ -618,11 +655,82 @@ function filterLeadsForReport(leads, websiteFilter) {
   return dedupeLeadItems(leads).filter((l) => isCountableLeadForReport(l, websiteFilter));
 }
 
+function mergePersonRows(list) {
+  if (list.length < 2) return list;
+  const parent = list.map((_, index) => index);
+  const find = (index) => {
+    let cursor = index;
+    while (parent[cursor] !== cursor) {
+      parent[cursor] = parent[parent[cursor]];
+      cursor = parent[cursor];
+    }
+    return cursor;
+  };
+  const union = (left, right) => {
+    const a = find(left);
+    const b = find(right);
+    if (a !== b) parent[b] = a;
+  };
+  const link = (valueOf) => {
+    const seen = new Map();
+    list.forEach((row, index) => {
+      const value = valueOf(row);
+      if (!value) return;
+      const prev = seen.get(value);
+      if (prev == null) seen.set(value, index);
+      else union(prev, index);
+    });
+  };
+  link((row) => String(row.email || '').toLowerCase());
+  link((row) => String(row.userId || ''));
+  const byName = new Map();
+  list.forEach((row, index) => {
+    const name = String(row.name || '').trim().toLowerCase();
+    if (!name) return;
+    const group = byName.get(name) || [];
+    group.push(index);
+    byName.set(name, group);
+  });
+  for (const indexes of byName.values()) {
+    for (let i = 0; i < indexes.length; i += 1) {
+      for (let j = i + 1; j < indexes.length; j += 1) {
+        const left = list[indexes[i]];
+        const right = list[indexes[j]];
+        const emailConflict = left.email && right.email && left.email.toLowerCase() !== right.email.toLowerCase();
+        const idConflict = left.userId && right.userId && left.userId !== right.userId;
+        if (!emailConflict && !idConflict) union(indexes[i], indexes[j]);
+      }
+    }
+  }
+  const groups = new Map();
+  list.forEach((row, index) => {
+    const root = find(index);
+    const group = groups.get(root) || [];
+    group.push(row);
+    groups.set(root, group);
+  });
+  return [...groups.values()].map((group) => {
+    const base = { ...group[0] };
+    for (const row of group.slice(1)) {
+      base.openLeads += row.openLeads;
+      base.closedLeads += row.closedLeads;
+      if (!base.email && row.email) base.email = row.email;
+      if (!base.userId && row.userId) base.userId = row.userId;
+      if (!base.lastSignedIn && row.lastSignedIn) base.lastSignedIn = row.lastSignedIn;
+      if (row.loggedInToday) base.loggedInToday = true;
+      if ((!base.name || base.name === base.email) && row.name) base.name = row.name;
+    }
+    return base;
+  });
+}
+
 function buildRows(users, leads, websiteFilter) {
   const filteredLeads = filterLeadsForReport(leads, websiteFilter);
   const rows = new Map();
   let totalOpen = 0;
   let totalClosed = 0;
+  let unassignedOpen = 0;
+  let unassignedClosed = 0;
 
   for (const lead of filteredLeads) {
     const person = extractSalesPerson(lead);
@@ -631,24 +739,45 @@ function buildRows(users, leads, websiteFilter) {
     if (bucket === 'closed') totalClosed += 1;
     else totalOpen += 1;
 
-    const key = (person.emails[0] || person.names[0] || person.ids[0] || '').toLowerCase();
-    if (!key) continue;
+    const names = person.names.map(usablePersonName).filter(Boolean);
+    const email = person.emails.find((value) => String(value).includes('@')) || '';
+    const matched = findUserForPerson(users, { ...person, names });
+    const matchedAgrees = Boolean(
+      matched && (
+        person.emails.some((value) => value.toLowerCase() === String(matched.email || '').toLowerCase())
+        || person.ids.some((value) => value === matched.userId)
+        || names.some((value) => value.toLowerCase() === String(matched.name || '').toLowerCase())
+      ),
+    );
+    const user = matchedAgrees ? matched : null;
+    const displayName = usablePersonName(user?.name) || names[0] || email;
+    const userId = user?.userId || person.ids[0] || '';
+    const key = (email || userId || displayName || '').toLowerCase();
+    if (isRaghulLeadPerson(displayName, email, userId) || isRaghulLeadPerson(user?.name, user?.email, user?.userId)) {
+      if (bucket === 'closed') unassignedClosed += 1;
+      else unassignedOpen += 1;
+      continue;
+    }
+    if (!key || isAlignmentLabel(key) || isAlignmentLabel(displayName)) {
+      if (bucket === 'closed') unassignedClosed += 1;
+      else unassignedOpen += 1;
+      continue;
+    }
 
-    const matched = findUserForPerson(users, person);
     if (!rows.has(key)) {
       rows.set(key, {
-        email: matched?.email || person.emails[0] || '',
-        name: matched?.name || person.names[0] || person.emails[0] || key,
-        userId: matched?.userId || person.ids[0] || '',
+        email: user?.email || email,
+        name: displayName,
+        userId,
         openLeads: 0,
         closedLeads: 0,
         loggedInToday: false,
         lastSignedIn: null,
       });
-    } else if (matched) {
-      const row = rows.get(key);
-      if (!row.userId && matched.userId) row.userId = matched.userId;
-      if (!row.email && matched.email) row.email = matched.email;
+    } else if (user) {
+      const existing = rows.get(key);
+      if (!existing.userId && user.userId) existing.userId = user.userId;
+      if (!existing.email && user.email) existing.email = user.email;
     }
 
     const row = rows.get(key);
@@ -656,8 +785,21 @@ function buildRows(users, leads, websiteFilter) {
     else row.openLeads += 1;
   }
 
+  const merged = mergePersonRows([...rows.values()]);
+  if (unassignedOpen || unassignedClosed) {
+    merged.push({
+      email: '',
+      name: 'Unassigned',
+      userId: '',
+      openLeads: unassignedOpen,
+      closedLeads: unassignedClosed,
+      loggedInToday: false,
+      lastSignedIn: null,
+    });
+  }
+
   return {
-    rows: [...rows.values()]
+    rows: merged
       .filter((r) => r.openLeads + r.closedLeads > 0)
       .sort((a, b) => b.openLeads + b.closedLeads - (a.openLeads + a.closedLeads) || a.name.localeCompare(b.name)),
     totalLeads: filteredLeads.length,
@@ -944,6 +1086,7 @@ function isLeadTrackerScheduler(meta) {
 
 module.exports = {
   buildLeadTrackerReport,
+  buildRows,
   buildRmcLeadReport,
   isLeadTrackerScheduler,
   isLeadDraftItem,

@@ -25,6 +25,7 @@ const opsRoutes = require('./routes/ops');
 const settingsSmtpRoutes = require('./routes/settingsSmtp');
 const externalApisRoutes = require('./routes/externalApis');
 const databaseRoutes = require('./routes/database');
+const commentMailRoutes = require('./routes/commentMail');
 
 function createApp() {
   const app = express();
@@ -50,6 +51,7 @@ function createApp() {
   api.use('/history', deliveryHistoryRoutes);
   api.use('/dashboard', dashboardRoutes);
   api.use('/database', databaseRoutes);
+  api.use('/comment-mail', commentMailRoutes);
 
   app.use('/api/v1', api);
 

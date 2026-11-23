@@ -66,21 +66,32 @@
 <!-- All tasks (project-linked + individual) -->
 <tr><td style="padding:20px 32px 4px 32px;" bgcolor="#ffffff">
 <div style="font-size:12px; font-weight:bold; color:#8a8a8a !important; text-transform:uppercase; letter-spacing:0.5px;">All Tasks</div>
-<div style="font-size:11px; color:#8a8a8a !important; margin-top:3px;">Every task on Project Task process (linked to a project or not)</div>
+<div style="font-size:11px; color:#8a8a8a !important; margin-top:3px;">Every task on Project Task process (linked to a project or not). Due dates are compared in Asia/Kolkata.</div>
+<div style="font-size:11px; color:#a35560 !important; margin-top:2px;">{{SlaLateNote}}</div>
 </td></tr>
 <tr><td style="padding:8px 32px 4px 32px;" bgcolor="#ffffff">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-<td bgcolor="#f2f6fb" width="31%" align="center" valign="top" style="background-color:#f2f6fb !important; background:linear-gradient(180deg,#ffffff 0%,#f2f6fb 100%) !important; border:1px solid #dfe8f2; border-radius:8px; padding:14px 6px;">
+<td bgcolor="#f2f6fb" width="18%" align="center" valign="top" style="background-color:#f2f6fb !important; background:linear-gradient(180deg,#ffffff 0%,#f2f6fb 100%) !important; border:1px solid #dfe8f2; border-radius:8px; padding:14px 6px;">
 <div style="font-size:22px; font-weight:bold; color:#1e4f8a !important;">{{TotalTasks}}</div>
 <div style="font-size:11px; color:#5b7ba3 !important; margin-top:4px; font-weight:bold;">Total Tasks</div></td>
-<td width="3.5%"></td>
-<td bgcolor="#fef3e2" width="31%" align="center" valign="top" style="background-color:#fef3e2 !important; background:linear-gradient(180deg,#fffaf2 0%,#fef3e2 100%) !important; border:1px solid #f2e2c4; border-radius:8px; padding:14px 6px;">
+<td width="2%"></td>
+<td bgcolor="#fef3e2" width="18%" align="center" valign="top" style="background-color:#fef3e2 !important; background:linear-gradient(180deg,#fffaf2 0%,#fef3e2 100%) !important; border:1px solid #f2e2c4; border-radius:8px; padding:14px 6px;">
 <div style="font-size:22px; font-weight:bold; color:#9a7a3a !important;">{{PendingTasks}}</div>
 <div style="font-size:11px; color:#9a7a3a !important; margin-top:4px; font-weight:bold;">In Progress</div></td>
-<td width="3.5%"></td>
-<td bgcolor="#e0f5e8" width="31%" align="center" valign="top" style="background-color:#e0f5e8 !important; background:linear-gradient(180deg,#f4fbf5 0%,#e0f5e8 100%) !important; border:1px solid #c7ead4; border-radius:8px; padding:14px 6px;">
+<td width="2%"></td>
+<td bgcolor="#e0f5e8" width="18%" align="center" valign="top" style="background-color:#e0f5e8 !important; background:linear-gradient(180deg,#f4fbf5 0%,#e0f5e8 100%) !important; border:1px solid #c7ead4; border-radius:8px; padding:14px 6px;">
 <div style="font-size:22px; font-weight:bold; color:#146c43 !important;">{{CompletedTasks}}</div>
 <div style="font-size:11px; color:#3f8f63 !important; margin-top:4px; font-weight:bold;">Completed</div></td>
+<td width="2%"></td>
+<td width="18%" align="center" valign="top" style="background:linear-gradient(180deg,#fff5f5 0%,#ffe9e9 100%) !important; border:1px solid #f3cccc; border-radius:8px; padding:14px 6px;">
+<div style="font-size:22px; font-weight:bold; color:#c8102e !important;">{{SlaBreachedTasks}}</div>
+<div style="font-size:11px; color:#a35560 !important; margin-top:4px; font-weight:bold;">SLA Breached</div>
+<div style="font-size:9px; color:#a35560 !important; margin-top:2px;">Open past due date</div></td>
+<td width="2%"></td>
+<td width="18%" align="center" valign="top" style="background:linear-gradient(180deg,#fff7ed 0%,#ffedd5 100%) !important; border:1px solid #fed7aa; border-radius:8px; padding:14px 4px;">
+<div style="font-size:22px; font-weight:bold; color:#c2410c !important;">{{AtRiskTasks}}</div>
+<div style="font-size:11px; color:#c2410c !important; margin-top:4px; font-weight:bold;">At Risk</div>
+<div style="font-size:9px; color:#c2410c !important; margin-top:2px;">Next 3 days</div></td>
 </tr></table></td></tr>
 
 <!-- Individual tasks (no project) -->
@@ -110,17 +121,22 @@
 </td></tr>
 <tr><td style="padding:8px 32px 4px 32px;" bgcolor="#ffffff">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-<td width="31%" align="center" valign="top" style="background:linear-gradient(180deg,#f0f9ff 0%,#e0f2fe 100%) !important; border:1px solid #bae6fd; border-radius:8px; padding:14px 6px;">
+<td width="23%" align="center" valign="top" style="background:linear-gradient(180deg,#f0f9ff 0%,#e0f2fe 100%) !important; border:1px solid #bae6fd; border-radius:8px; padding:14px 6px;">
 <div style="font-size:22px; font-weight:bold; color:#075985 !important;">{{TotalSubTasks}}</div>
 <div style="font-size:11px; color:#0284c7 !important; margin-top:4px; font-weight:bold;">Total Sub-tasks</div></td>
-<td width="3.5%"></td>
-<td bgcolor="#fef3e2" width="31%" align="center" valign="top" style="background-color:#fef3e2 !important; background:linear-gradient(180deg,#fffaf2 0%,#fef3e2 100%) !important; border:1px solid #f2e2c4; border-radius:8px; padding:14px 6px;">
+<td width="2%"></td>
+<td bgcolor="#fef3e2" width="23%" align="center" valign="top" style="background-color:#fef3e2 !important; background:linear-gradient(180deg,#fffaf2 0%,#fef3e2 100%) !important; border:1px solid #f2e2c4; border-radius:8px; padding:14px 6px;">
 <div style="font-size:22px; font-weight:bold; color:#9a7a3a !important;">{{PendingSubTasks}}</div>
 <div style="font-size:11px; color:#9a7a3a !important; margin-top:4px; font-weight:bold;">In Progress</div></td>
-<td width="3.5%"></td>
-<td bgcolor="#e0f5e8" width="31%" align="center" valign="top" style="background-color:#e0f5e8 !important; background:linear-gradient(180deg,#f0fbf4 0%,#e0f5e8 100%) !important; border:1px solid #c7ead4; border-radius:8px; padding:14px 6px;">
+<td width="2%"></td>
+<td bgcolor="#e0f5e8" width="23%" align="center" valign="top" style="background-color:#e0f5e8 !important; background:linear-gradient(180deg,#f0fbf4 0%,#e0f5e8 100%) !important; border:1px solid #c7ead4; border-radius:8px; padding:14px 6px;">
 <div style="font-size:22px; font-weight:bold; color:#14503a !important;">{{CompletedSubTasks}}</div>
 <div style="font-size:11px; color:#3f8f63 !important; margin-top:4px; font-weight:bold;">Completed</div></td>
+<td width="2%"></td>
+<td width="23%" align="center" valign="top" style="background:linear-gradient(180deg,#fff5f5 0%,#ffe9e9 100%) !important; border:1px solid #f3cccc; border-radius:8px; padding:14px 6px;">
+<div style="font-size:22px; font-weight:bold; color:#c8102e !important;">{{SlaBreachedSubTasks}}</div>
+<div style="font-size:11px; color:#a35560 !important; margin-top:4px; font-weight:bold;">SLA Breached</div>
+<div style="font-size:9px; color:#a35560 !important; margin-top:2px;">Open past due date</div></td>
 </tr></table></td></tr>
 
 <!-- Users -->

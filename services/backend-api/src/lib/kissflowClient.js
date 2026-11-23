@@ -327,6 +327,50 @@ function pickString(obj, keys) {
   return '';
 }
 
+/** Minutes from Closure_Time / TAT / SLA objects (nested Closure_Time / Minutes, not Name). */
+function pickSlaMinutes(obj, keys) {
+  if (obj == null || typeof obj !== 'object') return undefined;
+  const parseOne = (val) => {
+    if (val == null || val === '' || val === '—') return null;
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      return val > 1_000_000 ? val / 60000 : val;
+    }
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      const n = Number(trimmed);
+      if (Number.isFinite(n) && n > 0) return n > 1_000_000 ? n / 60000 : n;
+      const hm = trimmed.match(/^(\d+)\s*:\s*(\d+)$/);
+      if (hm) return (Number(hm[1]) * 60) + Number(hm[2]);
+      return null;
+    }
+    if (Array.isArray(val)) {
+      for (const entry of val) {
+        const parsed = parseOne(entry);
+        if (parsed != null) return parsed;
+      }
+      return null;
+    }
+    if (typeof val === 'object') {
+      const nested = val.Closure_Time ?? val.TurnAround_Time_TAT ?? val.SLA_Timing_Min
+        ?? val.SLA_Minutes ?? val.Minutes ?? val.minutes ?? val.value ?? val.v;
+      if (nested != null && nested !== val) {
+        const parsed = parseOne(nested);
+        if (parsed != null) return parsed;
+      }
+      const h = Number(val.Hours ?? val.hours);
+      const m = Number(val.Minutes ?? val.minutes);
+      const total = (Number.isFinite(h) ? h * 60 : 0) + (Number.isFinite(m) ? m : 0);
+      return total > 0 ? total : null;
+    }
+    return null;
+  };
+  for (const key of keys) {
+    const parsed = parseOne(obj[key]);
+    if (parsed != null) return parsed;
+  }
+  return undefined;
+}
+
 function coerceKissflowDate(val) {
   if (val == null) return null;
   if (typeof val === 'number' && Number.isFinite(val)) {
@@ -439,6 +483,7 @@ module.exports = {
   fetchAllProcessItems,
   extractArray,
   pickString,
+  pickSlaMinutes,
   pickDateTime,
   coerceKissflowDate,
   normalizeProcessStatus,

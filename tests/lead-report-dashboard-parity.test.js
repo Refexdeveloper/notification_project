@@ -9,6 +9,7 @@ const {
   istDateKey,
   currentFyBounds,
   currentIndianFyStartYear,
+  buildRows,
 } = require('../archive/prototype-mysql-api/services/leadReportService');
 
 const todayIst = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
@@ -88,6 +89,84 @@ describe('lead report counts match dashboard scope', () => {
     const june = '2026-06-02';
     assert.equal(june >= '2026-04-01' && june <= '2026-10-01', true);
     assert.equal('2026-6-2' <= '2026-10-01', false);
+  });
+
+  it('drops the city-alignment lookup title and keeps the sales person on the KPI totals', () => {
+    const built = buildRows(
+      [{ userId: 'UsRaghul1', email: 'raghul.je@refex.co.in', name: 'Raghul J E' }],
+      [
+        {
+          _id: 'm1',
+          Website_and_form: 'Refex Mobility',
+          _created_at: thisFy,
+          Lead_Status: 'Close',
+          Final_Sales_Person_user: {
+            _id: 'UsNikhil1',
+            Kind: 'User',
+            Name: 'Nikhil Paul',
+          },
+          Final_sales_person_email: 'nikhil.paul@refex.co.in',
+          Sales_Person_Lookup__City: {
+            _id: 'LookupCity1',
+            Name: 'City wise sales person alignment from Raghul J E',
+            Sales_Person_Email: 'nikhil.paul@refex.co.in',
+          },
+        },
+        {
+          _id: 'm2',
+          Website_and_form: 'Refex Mobility',
+          _created_at: thisFy,
+          Lead_Status: 'Open',
+          Final_Sales_Person_user: {
+            _id: 'UsNikhil1',
+            Kind: 'User',
+            Name: 'Nikhil Paul',
+          },
+        },
+        {
+          _id: 'm3',
+          Website_and_form: 'Refex Mobility',
+          _created_at: thisFy,
+          Lead_Status: 'Open',
+          Sales_Person: 'City wise sales person alignment from Raghul J E',
+          _current_assigned_to: [{
+            _id: 'UsAnkit1',
+            Kind: 'User',
+            Name: 'Ankit Grover',
+            Email: 'ankit.grover@refex.co.in',
+          }],
+        },
+        {
+          _id: 'm4',
+          Website_and_form: 'Refex Mobility',
+          _created_at: thisFy,
+          Lead_Status: 'Open',
+        },
+        {
+          _id: 'm5',
+          Website_and_form: 'Refex Mobility',
+          _created_at: thisFy,
+          Lead_Status: 'Open',
+          Lead_Owner: {
+            _id: 'UsCyVwuplHVM',
+            Kind: 'User',
+            Name: 'Raghul J E',
+            Email: 'raghul.je@refex.co.in',
+          },
+        },
+      ],
+      'Refex Mobility',
+    );
+    assert.equal(built.rows.some((row) => /alignment|city wise|raghul/i.test(row.name)), false);
+    assert.equal(built.rows.find((row) => row.name === 'Nikhil Paul')?.openLeads, 1);
+    assert.equal(built.rows.find((row) => row.name === 'Nikhil Paul')?.closedLeads, 1);
+    assert.equal(built.rows.find((row) => row.name === 'Ankit Grover')?.openLeads, 1);
+    assert.equal(built.rows.find((row) => row.name === 'Unassigned')?.openLeads, 2);
+    const openSum = built.rows.reduce((sum, row) => sum + row.openLeads, 0);
+    const closedSum = built.rows.reduce((sum, row) => sum + row.closedLeads, 0);
+    assert.equal(openSum, built.totalOpen);
+    assert.equal(closedSum, built.totalClosed);
+    assert.equal(openSum + closedSum, built.totalLeads);
   });
 
   it('FY bounds match other emails (YYYY-MM-DD) and reject Cloud Run 10/1/2026', () => {

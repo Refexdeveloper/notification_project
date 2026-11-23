@@ -17,6 +17,7 @@ SERVICE="${SERVICE:-refex-comment-mail}"
 IMAGE="${ARTIFACT_REPO}/comment-mail-api:${COMMIT_SHA}"
 SERVICE_ACCOUNT="${SERVICE_ACCOUNT:-645830234926-compute@developer.gserviceaccount.com}"
 API_KEY_SECRET="${API_KEY_SECRET:-comment-mail-api-key}"
+DIRECTORY_URL="${COMMENT_MAIL_DIRECTORY_URL:-https://refex-backend-api-dhwffeu7pq-el.a.run.app/api/v1/comment-mail/directory}"
 
 log() { printf '[runbook-33] %s\n' "$*"; }
 die() { log "ERROR: $*"; exit 1; }
@@ -67,7 +68,7 @@ deploy_service() {
     --platform=managed \
     --port=8080 \
     --allow-unauthenticated \
-    --set-env-vars="NODE_ENV=production,SMTP_HOST=smtp.gmail.com,SMTP_PORT=465,COMMENT_MAIL_FROM_NAME=Extrovis IT Support" \
+    --set-env-vars="NODE_ENV=production,SMTP_HOST=smtp.gmail.com,SMTP_PORT=465,COMMENT_MAIL_FROM_NAME=Extrovis IT Support,COMMENT_MAIL_DIRECTORY_URL=${DIRECTORY_URL}" \
     --set-secrets="SMTP_USER=engagement-report-smtp-user:latest,SMTP_APP_PASSWORD=engagement-report-smtp-app-password:latest,COMMENT_MAIL_API_KEY=${API_KEY_SECRET}:latest" \
     --service-account="${SERVICE_ACCOUNT}" \
     --memory=256Mi \

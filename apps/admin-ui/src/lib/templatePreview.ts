@@ -46,18 +46,19 @@ function sampleTravelUserTableSectionHtml(usersHtml: string): string {
 }
 
 function sampleTravelProcessSectionsHtml(): string {
-  const row = (n: number, label: string, total: string, pending: string, completed: string, rejected: string) =>
+  const row = (n: number, label: string, total: string, pending: string, completed: string, rejected: string, sla: string, hint: string) =>
     `<tr><td style="padding:18px 32px 4px 32px;" bgcolor="#ffffff"><div style="font-size:12px; font-weight:bold; color:#8a8a8a !important; text-transform:uppercase; letter-spacing:0.5px;">${n}. ${label}</div></td></tr>` +
     `<tr><td style="padding:8px 32px 4px 32px;" bgcolor="#ffffff"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>` +
-    `<td width="23%" align="center" style="background:linear-gradient(180deg,#ffffff 0%,#f2f6fb 100%); border:1px solid #dfe8f2; border-radius:8px; padding:16px 4px;"><div style="font-size:22px; font-weight:bold;">${total}</div><div style="font-size:10px; color:#5b7ba3; margin-top:5px;">TOTAL</div></td><td width="2%"></td>` +
-    `<td width="23%" align="center" style="background:linear-gradient(180deg,#fffaf2 0%,#fef3e2 100%); border:1px solid #f2e2c4; border-radius:8px; padding:16px 4px;"><div style="font-size:22px; font-weight:bold;">${pending}</div><div style="font-size:10px; color:#9a7a3a; margin-top:5px;">IN PROGRESS</div></td><td width="2%"></td>` +
-    `<td width="23%" align="center" style="background:linear-gradient(180deg,#f4fbf5 0%,#e0f5e8 100%); border:1px solid #c7ead4; border-radius:8px; padding:16px 4px;"><div style="font-size:22px; font-weight:bold;">${completed}</div><div style="font-size:10px; color:#3f8f63; margin-top:5px;">COMPLETED</div></td><td width="2%"></td>` +
-    `<td width="23%" align="center" style="background:linear-gradient(180deg,#fff5f5 0%,#ffe9e9 100%); border:1px solid #f3cccc; border-radius:8px; padding:16px 4px;"><div style="font-size:22px; font-weight:bold; color:#c8102e;">${rejected}</div><div style="font-size:10px; color:#a35560; margin-top:5px;">REJECTED</div></td>` +
+    `<td width="18%" align="center" style="background:linear-gradient(180deg,#ffffff 0%,#f2f6fb 100%); border:1px solid #dfe8f2; border-radius:8px; padding:16px 4px;"><div style="font-size:22px; font-weight:bold;">${total}</div><div style="font-size:10px; color:#5b7ba3; margin-top:5px;">TOTAL</div></td><td width="2%"></td>` +
+    `<td width="18%" align="center" style="background:linear-gradient(180deg,#fffaf2 0%,#fef3e2 100%); border:1px solid #f2e2c4; border-radius:8px; padding:16px 4px;"><div style="font-size:22px; font-weight:bold;">${pending}</div><div style="font-size:10px; color:#9a7a3a; margin-top:5px;">IN PROGRESS</div></td><td width="2%"></td>` +
+    `<td width="18%" align="center" style="background:linear-gradient(180deg,#f4fbf5 0%,#e0f5e8 100%); border:1px solid #c7ead4; border-radius:8px; padding:16px 4px;"><div style="font-size:22px; font-weight:bold;">${completed}</div><div style="font-size:10px; color:#3f8f63; margin-top:5px;">COMPLETED</div></td><td width="2%"></td>` +
+    `<td width="18%" align="center" style="background:linear-gradient(180deg,#fff5f5 0%,#ffe9e9 100%); border:1px solid #f3cccc; border-radius:8px; padding:16px 4px;"><div style="font-size:22px; font-weight:bold; color:#c8102e;">${rejected}</div><div style="font-size:10px; color:#a35560; margin-top:5px;">REJECTED</div></td><td width="2%"></td>` +
+    `<td width="18%" align="center" style="background:linear-gradient(180deg,#fff5f5 0%,#ffe9e9 100%); border:1px solid #f3cccc; border-radius:8px; padding:16px 4px;"><div style="font-size:22px; font-weight:bold; color:#c8102e;">${sla}</div><div style="font-size:10px; color:#a35560; margin-top:5px;">SLA BREACHED</div><div style="font-size:9px; color:#a35560; margin-top:2px;">${hint}</div></td>` +
     `</tr></table></td></tr>`;
   return (
-    row(1, 'Travel Request', '12', '3', '9', '0') +
-    row(2, 'Travel Advance', '8', '2', '6', '1') +
-    row(3, 'Travel Expense', '24', '5', '19', '5')
+    row(1, 'Travel Request', '12', '3', '9', '0', '2', 'Air · created after departure') +
+    row(2, 'Travel Advance', '8', '2', '6', '1', '1', 'Open · past SLA deadline') +
+    row(3, 'Travel Expense', '24', '5', '19', '5', '3', 'Open · past SLA deadline')
   );
 }
 
@@ -252,6 +253,10 @@ export function buildPreviewSampleData(context: PreviewContext = {}): Record<str
     AssignedTasks: '180',
     PendingTasks: '42',
     CompletedTasks: '198',
+    SlaBreachedTasks: '552',
+    SlaBreachedSubTasks: '189',
+    AtRiskTasks: '9',
+    SlaLateNote: 'Late completions not tracked (completion date not synced)',
     TotalProjects: '18',
     OpenProjects: '11',
     CompletedProjects: '7',
@@ -282,6 +287,11 @@ export function buildPreviewSampleData(context: PreviewContext = {}): Record<str
     EntitySectionsHtml: '',
     SalesPersons: '3',
     UserTableHtml: sampleEngagementUserTableHtml(),
+    SapTickets: '14',
+    SapOpenTickets: '6',
+    SapClosedTickets: '8',
+    SapAgentTableHtml:
+      '<tr bgcolor="#ffffff"><td bgcolor="#ffffff" style="padding:12px 14px; font-size:13px;"><font color="#1a1a1a">Kishore Yepuri</font></td><td bgcolor="#ffffff" align="center" style="padding:12px 14px; font-size:13px;"><font color="#1a1a1a"><b>2</b></font></td><td bgcolor="#ffffff" align="center" style="padding:12px 14px; font-size:13px;"><font color="#1a1a1a">3</font></td></tr>',
     PendingDetailHtml: sampleMisPendingSectionHtml(),
     LeadTableHtml: sampleLeadReportTableHtml(),
     ReportBody:
@@ -447,6 +457,10 @@ export const PLACEHOLDER_HINTS_BY_APP: Record<TemplateAppKind, string[]> = {
     'SourceMobileOpen',
     'SourceWebOpen',
     'UserTableHtml',
+    'SapTickets',
+    'SapOpenTickets',
+    'SapClosedTickets',
+    'SapAgentTableHtml',
     'PendingDetailHtml',
     'ReportBody',
   ],
@@ -468,6 +482,10 @@ export const PLACEHOLDER_HINTS_BY_APP: Record<TemplateAppKind, string[]> = {
     'TotalSubTasks',
     'PendingSubTasks',
     'CompletedSubTasks',
+    'SlaBreachedTasks',
+    'SlaBreachedSubTasks',
+    'AtRiskTasks',
+    'SlaLateNote',
     'EntityCode',
     'EntityName',
     'EntityScope',

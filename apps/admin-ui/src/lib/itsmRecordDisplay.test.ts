@@ -146,16 +146,64 @@ describe('itsmClosedAtDisplay', () => {
 });
 
 describe('itsmSlaDisplay', () => {
-  it('shows Exceeded by when elapsed is over budget', () => {
+  it('shows Exceeded by when closed Status says breached (HTML report rule)', () => {
     const sla = itsmSlaDisplay({
       id: '1',
       status: 'closed',
+      sla_breached: 'true',
       created_at: '2026-10-01T00:00:00Z',
       closed_at: '2026-10-02T02:00:00Z',
       sla_minutes: 60,
     });
     expect(sla.primary).toBe('Breached');
     expect(sla.sub).toMatch(/^Exceeded by /);
+  });
+
+  it('does not treat closed elapsed-over-budget alone as breached (HTML report)', () => {
+    expect(itsmSlaDisplay({
+      id: '1b',
+      status: 'closed',
+      created_at: '2026-10-01T00:00:00Z',
+      closed_at: '2026-10-02T02:00:00Z',
+      sla_minutes: 60,
+    }).primary).toBe('Not Breached');
+  });
+
+  it('Open SLA clocks from modified_at on agent InProgress rows', () => {
+    const sla = itsmSlaDisplay({
+      id: '1c',
+      status: 'open',
+      current_step: 'IT Tech Support',
+      form_status: 'InProgress',
+      created_at: '2026-10-01T00:00:00Z',
+      modified_at: '2026-10-06T06:00:00Z',
+      closure_minutes: 30,
+    }, new Date('2026-10-06T07:00:00Z'));
+    expect(sla.primary).toBe('Breached');
+  });
+
+  it('Open SLA clocks when form_status is Open (HTML empty-Stages fallback)', () => {
+    const sla = itsmSlaDisplay({
+      id: '1d',
+      status: 'open',
+      current_step: 'IT Tech Support',
+      form_status: 'Open',
+      created_at: '2026-10-01T00:00:00Z',
+      modified_at: '2026-10-06T06:00:00Z',
+      closure_minutes: 30,
+    }, new Date('2026-10-06T07:00:00Z'));
+    expect(sla.primary).toBe('Breached');
+  });
+
+  it('ignores process-status labels stored as current_step for agent pipeline', () => {
+    expect(itsmSlaDisplay({
+      id: '1e',
+      status: 'open',
+      current_step: 'InProgress',
+      form_status: 'Open',
+      modified_at: '2026-10-06T06:00:00Z',
+      closure_minutes: 30,
+    }, new Date('2026-10-06T07:00:00Z')).primary).toBe('On track');
   });
 
   it('shows Hold for On Hold stage', () => {
@@ -205,6 +253,7 @@ describe('isItsmSlaBreached / countItsmSlaBreached', () => {
     const breached = {
       id: '1',
       status: 'closed',
+      sla_breached: 'Breached',
       created_at: '2026-10-01T00:00:00Z',
       closed_at: '2026-10-02T02:00:00Z',
       sla_minutes: 60,

@@ -303,7 +303,7 @@ function isClosedToday(raw) {
   return isTodayIst(itemCompletedAt(raw));
 }
 
-function httpsGetJson(path) {
+function httpsGetJson(path, timeoutMs = 60000) {
   return new Promise((resolve, reject) => {
     const req = https.request(
       {
@@ -315,7 +315,7 @@ function httpsGetJson(path) {
           'X-Access-Key-Secret': keySecret,
           Accept: 'application/json',
         },
-        timeout: 60000,
+        timeout: timeoutMs,
       },
       (res) => {
         let body = '';
@@ -371,6 +371,251 @@ async function fetchAllItems() {
   return all;
 }
 
+function looksLikeKissflowUserId(value) {
+  const text = String(value || '').trim();
+  if (!text) return false;
+  if (/^[Uu][Ss][A-Za-z0-9_-]{6,}$/.test(text)) return true;
+  if (/^[A-Za-z]{2}-[\w-]{6,}$/.test(text)) return true;
+  return false;
+}
+
+function visiblePersonName(name) {
+  const text = String(name || '').trim();
+  if (!text || looksLikeKissflowUserId(text) || text.includes('@')) return '';
+  if (!/[A-Za-z]{2,}/.test(text)) return '';
+  return text;
+}
+
+function firstPopulatedField(raw, keys) {
+  for (const key of keys) {
+    const field = raw?.[key];
+    if (field == null || field === '') continue;
+    if (Array.isArray(field) && field.length === 0) continue;
+    return field;
+  }
+  return null;
+}
+
+function peopleFromField(field) {
+  if (field == null || field === '') return [];
+  if (typeof field === 'string' || typeof field === 'number') {
+    const name = visiblePersonName(field);
+    return name ? [{ id: '', email: '', name }] : [];
+  }
+  const list = Array.isArray(field) ? field : [field];
+  const people = [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue;
+    const kind = String(entry.Kind || entry.kind || 'User').toLowerCase();
+    if (kind && kind !== 'user') continue;
+    const id = String(entry._id || entry.id || '').trim();
+    const email = String(entry.Email || entry.email || '').trim().toLowerCase();
+    const name = visiblePersonName(entry.Name || entry.name || '');
+    if (!id && !email && !name) continue;
+    people.push({ id, email, name });
+  }
+  return people;
+}
+
+/** MIS open attribution: live assignee User principals (id + email + display name). */
+function assigneePeople(raw, extrovisReport) {
+  if (!extrovisReport) {
+    const field = raw?._current_assigned_to
+      || raw?.Assigned_To
+      || raw?.Assignee
+      || raw?.Column_Vz3Y600Rds
+      || null;
+    return peopleFromField(field);
+  }
+  // All_tickets_A00 keeps the assignee on these columns when `_current_assigned_to` is empty.
+  return peopleFromField(firstPopulatedField(raw, [
+    '_current_assigned_to',
+    'Assigned_To',
+    'Assignee',
+    'Column_7Fn1867jLF',
+    'Column_9uwhycudkA',
+  ]));
+}
+
+function assigneeKeys(raw) {
+  return assigneePeople(raw, false).flatMap((person) => [person.id, person.email].filter(Boolean));
+}
+
+/** Mailbox and system actors. IT Helpdesk is the shared Refex mailbox, not an agent. */
+function isNonHumanItsmPerson(name, email) {
+  const token = String(name || '').toLowerCase().replace(/[\s._-]+/g, '');
+  const mail = String(email || '').trim().toLowerCase();
+  if (mail === 'helpdesk@refex.co.in' || mail.startsWith('helpdesk@')) return true;
+  if (!token) return false;
+  return token === 'ithelpdesk'
+    || token === 'itsm'
+    || token === 'itsmsa'
+    || token.startsWith('itsmbot')
+    || token === 'itsmserviceaccount'
+    || token === 'bot'
+    || token.endsWith('bot')
+    || token.includes('automation')
+    || token.includes('autoclose')
+    || token === 'itagents'
+    || token === 'itagentsextrovis'
+    || token === 'firstapprover'
+    || token === 'firstapproverextrovis';
+}
+
+function humanPeople(field) {
+  return peopleFromField(field).filter((person) => !isNonHumanItsmPerson(person.name, person.email));
+}
+
+const SOLVER_STEP_NAME = /it tech support|it agent solution/i;
+
+/** Human who completed IT Tech Support / IT Agent Solution. Skips pickup, bots, and IT Helpdesk. */
+function solverPeopleFromSteps(raw) {
+  const found = [];
+  const keys = [
+    'IT Tech Support',
+    'IT Agent Solution',
+    'IT Tech Support After Dependency',
+    'IT Agent Solution After Dependency',
+    'IT__Agent_Solution',
+    'It_Agent_Solution',
+    'Column_M6Lo8-DcO7',
+    'Column_PdcW660jHk',
+    'Column_tW6JKl_LzQ',
+    'Column_GalsKhjIfg',
+    'Column_0XG6fyWN7c',
+    'Column_JliIS4CsP9',
+    'Column_KaubOsozAz',
+    'Column_qr_9gP_vE5',
+  ];
+  for (const key of keys) {
+    const entries = Array.isArray(raw?.[key]) ? raw[key] : [];
+    for (const entry of entries) {
+      if (!entry || typeof entry !== 'object') continue;
+      if (/skip/i.test(String(entry.Status || entry._status || ''))) continue;
+      const people = humanPeople(entry.ActedBy || entry.Acted_By);
+      if (people.length) found.push(people[0]);
+    }
+  }
+  return found.length ? [found[found.length - 1]] : [];
+}
+
+/**
+ * Same solver rule on the Kissflow /progress payload (list items omit the step activity).
+ * IT Tech Support / IT Agent Solution wins. When that step was skipped, the human who
+ * completed the IT Tech step is the agent. IT Tech Reopen is the bot auto-close.
+ */
+function solverFromProgress(progress) {
+  const solvers = [];
+  const techActors = [];
+  function walk(steps) {
+    for (const step of steps || []) {
+      if (!step || typeof step !== 'object') continue;
+      const name = String(step.Name || '').trim();
+      const status = String(step._status || step.Status || '');
+      const skipped = /skip/i.test(status);
+      const people = skipped ? [] : humanPeople(step.ActedBy);
+      if (people.length && SOLVER_STEP_NAME.test(name)) solvers.push(people[0]);
+      if (people.length && name.toLowerCase() === 'it tech') techActors.push(people[0]);
+      if (step.Process && Array.isArray(step.Process.Steps)) walk(step.Process.Steps);
+      if (Array.isArray(step.Steps)) walk(step.Steps);
+    }
+  }
+  walk(progress?.Steps);
+  if (solvers.length) return [solvers[solvers.length - 1]];
+  return techActors.length ? [techActors[techActors.length - 1]] : [];
+}
+
+/**
+ * MIS closed attribution: the human IT agent who solved the ticket.
+ * ActedBy on the solution step wins over Closed By when Closed By is a bot.
+ */
+function closerPeople(raw) {
+  const fromSteps = solverPeopleFromSteps(raw);
+  if (fromSteps.length) return fromSteps;
+  const candidates = [
+    raw?.Closed_By,
+    raw?.ClosedBy,
+    raw?.Resolved_By,
+    raw?.Completed_By,
+  ];
+  for (const field of candidates) {
+    const people = humanPeople(field);
+    if (people.length) return people;
+  }
+  return [];
+}
+
+/** SAP = Yes on All_tickets_A00 (Column_l8-JThY4eN). Same flag as aasik_ITSM. */
+function isSapTicket(raw) {
+  const value = raw?.sap ?? raw?.['Column_l8-JThY4eN'] ?? raw?.SAP;
+  if (value === true || value === 1) return true;
+  const text = String(value ?? '').trim().toLowerCase();
+  return text === 'true' || text === 'yes' || text === '1';
+}
+
+/** Extrovis SAP team. Emails match aasik_ITSM EXTROVIS_AGENT_SAP_TEAM_EMAILS. */
+const SAP_TEAM = [
+  { email: 'kishore.yepuri@extrovis.com', name: 'Kishore Yepuri' },
+  { email: 'chandana.metikala@refexls.com', name: 'Chandana Metikala' },
+  { email: 'sarwar.syed@refexls.com', name: 'Sarwar Syed' },
+  { email: 'sumeet.dongre@refexls.com', name: 'Sumeet Dongre' },
+  { email: 'chinmayee.maharana@refexls.com', name: 'Chinmayee Maharana' },
+  { email: 'prasad.mandula@bs.nttdata.com', name: 'Prasad Mandula' },
+  { email: 'naveenkumar.thumukunta@refexls.com', name: 'Naveenkumar Thumukunta' },
+  { email: 'tanuja.villa@refexls.com', name: 'Tanuja Villa' },
+  { email: 'anusha.shyamala@refexls.com', name: 'Anusha Shyamala' },
+  { email: 'karthikeyasrivasthav.annaluru@refexls.com', name: 'Karthikeya Sri Vasthav Annaluru' },
+  { email: 'nithyasree.pa@refexls.com', name: 'Nithyasree PA' },
+  { email: 'seshasaiprasanna.kandikuppa@refexls.com', name: 'Sesha Sai Prasanna Kandikuppa' },
+  { email: 'waliullah.md@refexls.com', name: 'Waliullah Md' },
+  { email: 'venugopalareddy.yerreddu@refexls.com', name: 'Venugopala Reddy Yerreddu' },
+  { email: 'ganesh11.sable@refexls.com', name: 'Ganesh Sable' },
+  { email: 'vishnu.vishwanadh@refexls.com', name: 'Vishnu Vishwanadh' },
+  { email: 'naveen.gudla@refexls.com', name: 'Naveen Gudla' },
+];
+
+function sapTeamIndex(person) {
+  const email = String(person?.email || '').trim().toLowerCase();
+  if (email) {
+    const byEmail = SAP_TEAM.findIndex((agent) => agent.email === email);
+    if (byEmail >= 0) return byEmail;
+  }
+  const name = String(person?.name || '').toLowerCase().replace(/[\s._-]+/g, '');
+  if (!name) return -1;
+  return SAP_TEAM.findIndex((agent) => agent.name.toLowerCase().replace(/[\s._-]+/g, '') === name);
+}
+
+function closerKeys(raw) {
+  return closerPeople(raw).flatMap((person) => [person.id, person.email].filter(Boolean));
+}
+
+function bumpUserMap(map, people) {
+  for (const person of people) {
+    const keys = [person.id, person.email, String(person.name || '').trim().toLowerCase()].filter(Boolean);
+    for (const key of keys) {
+      map[key] = (map[key] || 0) + 1;
+    }
+  }
+}
+
+async function mapPool(items, limit, fn) {
+  const out = new Array(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor;
+      cursor += 1;
+      try {
+        out[index] = await fn(items[index]);
+      } catch {
+        out[index] = null;
+      }
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
 async function main() {
   if (!accountId || !keyId || !keySecret || !processId) {
     console.error('Missing KISSFLOW creds or PROCESS_ID');
@@ -386,23 +631,126 @@ async function main() {
   const sourceAll = emptySourceBuckets();
   const sourceOpen = emptySourceBuckets();
   const sourceOpenedToday = emptySourceBuckets();
+  const byUserOpen = {};
+  const byUserClosed = {};
+  const byUserPeople = new Map();
+  const countItsmUsers = applicationId === ITSM_APP_ID || /it_service|extrovis/i.test(String(processId || ''));
+  const pendingSolver = [];
+  const sapCounts = SAP_TEAM.map((agent) => ({ ...agent, open: 0, closed: 0 }));
+  let sapTickets = 0;
+  let sapOpen = 0;
+  let sapClosed = 0;
+  let sapUnassignedOpen = 0;
+  let sapUnassignedClosed = 0;
+  function addSap(people, bucket) {
+    let matched = false;
+    for (const person of people) {
+      const index = sapTeamIndex(person);
+      if (index < 0) continue;
+      sapCounts[index][bucket] += 1;
+      matched = true;
+      break;
+    }
+    if (!matched) {
+      if (bucket === 'open') sapUnassignedOpen += 1;
+      else sapUnassignedClosed += 1;
+    }
+  }
+  function rememberPeople(people, bucket) {
+    for (const person of people) {
+      const key = person.email || person.id || person.name.toLowerCase();
+      if (!key) continue;
+      if (!byUserPeople.has(key)) {
+        byUserPeople.set(key, { id: person.id, email: person.email, name: person.name, open: 0, closed: 0 });
+      }
+      const row = byUserPeople.get(key);
+      if (person.name && !row.name) row.name = person.name;
+      if (person.email && !row.email) row.email = person.email;
+      if (person.id && !row.id) row.id = person.id;
+      row[bucket] += 1;
+    }
+  }
   for (const item of items) {
     const raw = useExtrovisReport ? overlayExtrovisReportFields(item) : item;
     if (!entityMatches(raw)) continue;
     scoped += 1;
     const channel = classifyTicketSource(raw);
     bumpSource(sourceAll, channel);
+    const sap = useExtrovisReport && isSapTicket(raw);
     if (isBusinessOpen(raw)) {
       openCount += 1;
       bumpSource(sourceOpen, channel);
+      const people = countItsmUsers
+        ? assigneePeople(raw, useExtrovisReport).filter((person) => !isNonHumanItsmPerson(person.name, person.email))
+        : [];
+      if (countItsmUsers) {
+        bumpUserMap(byUserOpen, people);
+        rememberPeople(people, 'open');
+      }
+      if (sap) {
+        sapTickets += 1;
+        sapOpen += 1;
+        addSap(people, 'open');
+      }
     } else if (isBusinessClosed(raw)) {
       closedCount += 1;
+      const people = countItsmUsers ? closerPeople(raw) : [];
+      if (countItsmUsers) {
+        if (people.length) {
+          bumpUserMap(byUserClosed, people);
+          rememberPeople(people, 'closed');
+        } else if (raw?._id) {
+          pendingSolver.push(raw);
+        }
+      }
+      if (sap) {
+        sapTickets += 1;
+        sapClosed += 1;
+        raw.__sapClosed = true;
+        if (people.length) addSap(people, 'closed');
+        else if (raw?._id) raw.__sapNeedsSolver = true;
+        else addSap([], 'closed');
+      }
     }
     if (isOpenedToday(raw)) {
       openedToday += 1;
       bumpSource(sourceOpenedToday, channel);
     }
     if (isClosedToday(raw)) closedToday += 1;
+  }
+  let solverLookups = 0;
+  let solverHits = 0;
+  if (countItsmUsers && pendingSolver.length) {
+    const solverDeadline = Date.now() + 360000;
+    const solved = await mapPool(pendingSolver, 16, async (raw) => {
+      if (Date.now() > solverDeadline) return [];
+      const progress = await httpsGetJson(
+        `/process/2/${encodeURIComponent(accountId)}/${encodeURIComponent(processId)}/${encodeURIComponent(raw._id)}/progress`,
+        8000,
+      );
+      return solverFromProgress(progress);
+    });
+    solverLookups = pendingSolver.length;
+    pendingSolver.forEach((raw, index) => {
+      const people = Array.isArray(solved[index]) ? solved[index] : [];
+      if (people.length) {
+        solverHits += 1;
+        bumpUserMap(byUserClosed, people);
+        rememberPeople(people, 'closed');
+      }
+      if (raw.__sapNeedsSolver) addSap(people, 'closed');
+    });
+  }
+  const sapAgents = sapCounts
+    .map(({ email, name, open, closed }) => ({ email, name, open, closed }))
+    .sort((a, b) => (b.open + b.closed) - (a.open + a.closed) || a.name.localeCompare(b.name));
+  if (sapUnassignedOpen + sapUnassignedClosed > 0) {
+    sapAgents.push({
+      email: '',
+      name: 'Unassigned',
+      open: sapUnassignedOpen,
+      closed: sapUnassignedClosed,
+    });
   }
   process.stdout.write(
     JSON.stringify({
@@ -418,11 +766,31 @@ async function main() {
       source_all: sourceAll,
       source_open: sourceOpen,
       source_opened_today: sourceOpenedToday,
+      by_user_open: byUserOpen,
+      by_user_closed: byUserClosed,
+      by_user_people: Array.from(byUserPeople.values()),
+      solver_lookups: solverLookups,
+      solver_hits: solverHits,
+      sap_tickets: sapTickets,
+      sap_open: sapOpen,
+      sap_closed: sapClosed,
+      sap_agents: useExtrovisReport ? sapAgents : [],
     }),
   );
 }
 
-main().catch((err) => {
-  console.error(err.message || err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(err.message || err);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  assigneePeople,
+  closerPeople,
+  solverFromProgress,
+  isSapTicket,
+  isNonHumanItsmPerson,
+  visiblePersonName,
+};

@@ -11,6 +11,7 @@ import {
   KeyRound,
   Plug,
   Database,
+  AtSign,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -34,5 +35,6 @@ export const navigationItems: NavItem[] = [
   { id: 'history', label: 'Sent history', hint: 'What went out', icon: History, path: '/history' },
   { id: 'email-settings', label: 'Settings', hint: 'SMTP login, app password, and full refresh', icon: KeyRound, path: '/email-settings' },
   { id: 'external-apis', label: 'External APIs', hint: 'GCP APIs used outside Notification Engine, with request logs', icon: Plug, path: '/external-apis' },
+  { id: 'comment-mail', label: 'Comment mail', hint: 'Who receives a Tech Help Desk comment', icon: AtSign, path: '/comment-mail' },
   { id: 'settings', label: 'Settings', hint: 'Users & email setup', icon: Settings, path: '/settings' },
 ];

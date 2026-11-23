@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import EmbedDashboardHero from '@/components/feature/EmbedDashboardHero';
-import EmbedKpiCard, { EMBED_ADOPTION_THEME, EMBED_KPI_THEMES, neKpiBalancedGridClass, neKpiSectionGridClass, neKpiSingleRowClass } from '@/components/feature/EmbedKpiCard';
+import EmbedKpiCard, { EMBED_ADOPTION_THEME, EMBED_KPI_THEMES, NE_KPI_GRID_CLASS, neKpiBalancedGridClass, neKpiSectionGridClass, neKpiSingleRowClass } from '@/components/feature/EmbedKpiCard';
 import NeFinanceProcessCard from '@/components/feature/NeFinanceProcessCard';
 import { resolveNeAppKind, type NeAppKind } from '@/lib/neKpiIcons';
 import { NE_DASH_CLASS, NE_TYPE } from '@/lib/neDashType';
@@ -62,7 +62,7 @@ import { countItsmSlaBreached, ITSM_CEO_RECORD_COLUMNS } from '@/lib/itsmRecordD
 import { countEmsSlaBreached, EMS_DASH_COLUMNS } from '@/lib/emsRecordDisplay';
 import { countTravelDeadlineSlaBreached, travelColumnsForPack, type TravelPackKind } from '@/lib/travelRecordDisplay';
 import { countTravelAirSlaBreached } from '@/lib/travelAirSla';
-import { countPmTaskSlaBreached, PM_DASH_COLUMNS } from '@/lib/pmSla';
+import { countPmSla, PM_DASH_COLUMNS, type PmSlaReport } from '@/lib/pmSla';
 import {
   solarPackCountsFromRecords,
   solarRowMatchesPack,
@@ -470,7 +470,7 @@ function PmSection({
         <p className={NE_TYPE.sectionTitle}>{title}</p>
         {hint ? <p className={`mt-0.5 ${NE_TYPE.meta}`}>{hint}</p> : null}
       </div>
-      <div className={neKpiSectionGridClass(cards.length)}>
+      <div className={cards.length === 5 ? NE_KPI_GRID_CLASS : neKpiSectionGridClass(cards.length)}>
         {cards.map((card) => (
           <KpiCard
             key={card.label}
@@ -511,6 +511,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const [travelPackFocus, setTravelPackFocus] = useState<{ key: TravelPackKind; metric: TravelPackMetric } | null>(null);
   const [solarPackFocus, setSolarPackFocus] = useState<{ key: SolarPackKind; metric: SolarPackMetric } | null>(null);
   const [pmPackFocus, setPmPackFocus] = useState<{ key: PmPackKind; metric: PmPackMetric } | null>(null);
+  const [pmExcludeBot, setPmExcludeBot] = useState(false);
   const [adoptionFocus, setAdoptionFocus] = useState<AdoptionFocus>('all');
   const [adoptionOpen, setAdoptionOpen] = useState(false);
   const [topIssueUsersFocus, setTopIssueUsersFocus] = useState<'sr' | 'incident' | null>(null);
@@ -814,10 +815,10 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     }
     if (isPmLayout && pmPackFocus) {
       const projectState = buildPmProjectState(base);
-      base = base.filter((row) => pmRowMatchesPack(row, pmPackFocus, projectState));
+      base = base.filter((row) => pmRowMatchesPack(row, pmPackFocus, projectState, { excludeBot: pmExcludeBot }));
     }
     return base;
-  }, [isPmLayout, isSolarLayout, pmPackFocus, recordInventory, solarPackFocus, stampedInventory, travelMode, travelPackFocus]);
+  }, [isPmLayout, isSolarLayout, pmExcludeBot, pmPackFocus, recordInventory, solarPackFocus, stampedInventory, travelMode, travelPackFocus]);
 
   const assignedFilterName = useMemo(() => {
     if (userFilter === 'all') return undefined;
@@ -1593,7 +1594,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       // Project cards + SLA breached already encode status in the pack filter —
       // keep status=all so the table shows every matching task.
       setRecordsStatus(
-        key === 'projects' || metric === 'sla_breached'
+        key === 'projects' || metric === 'sla_breached' || metric === 'at_risk' || metric === 'projects_overdue'
           ? 'all'
           : metric === 'open'
             ? 'open'
@@ -1699,10 +1700,12 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     if (isEmsLayout) return countEmsSlaBreached(ticketKpiRows);
     return 0;
   }, [isEmsLayout, itsmCompanyMode, ticketKpiRows]);
-  const pmTaskSlaBreached = useMemo(
-    () => (isPmLayout ? countPmTaskSlaBreached(kpiRecords) : 0),
-    [isPmLayout, kpiRecords],
-  );
+  const pmSla = useMemo((): PmSlaReport | null => {
+    if (!isPmLayout) return null;
+    if (kpiRecords.length) return countPmSla(kpiRecords, { excludeBot: pmExcludeBot });
+    if (pmExcludeBot) return null;
+    return data?.metrics?.sla || null;
+  }, [data?.metrics?.sla, isPmLayout, kpiRecords, pmExcludeBot]);
   const pmPortfolio = useMemo(() => {
     if (!isPmLayout) return data?.portfolio;
     const api = data?.portfolio;
@@ -1863,7 +1866,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                 <PmSection
                   appKind={appKind}
                   title="Projects"
-                  hint="In Progress = at least one pending task · Completed = all linked tasks done"
+                  hint="In Progress = at least one pending task · Completed = all linked tasks done · Overdue = at least one open task past its due date"
                   cards={[
                     {
                       label: 'Total projects',
@@ -1886,12 +1889,19 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                       active: pmPackFocus?.key === 'projects' && pmPackFocus?.metric === 'closed',
                       onClick: () => handlePmPackClick('projects', 'closed'),
                     },
+                    {
+                      label: 'Overdue projects',
+                      value: displayDashCount(pmSla?.projects.overdue),
+                      styleIndex: 3,
+                      active: pmPackFocus?.key === 'projects' && pmPackFocus?.metric === 'projects_overdue',
+                      onClick: () => handlePmPackClick('projects', 'projects_overdue'),
+                    },
                   ]}
                 />
                 <PmSection
                   appKind={appKind}
                   title="All tasks"
-                  hint="Every task on Project Task process (linked to a project or not)"
+                  hint="Every task on Project Task process. SLA uses the due date in Asia/Kolkata, not the raw timestamp."
                   cards={[
                     {
                       label: 'Total tasks',
@@ -1916,13 +1926,37 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                     },
                     {
                       label: 'SLA Breached',
-                      value: displayDashCount(pmTaskSlaBreached),
+                      value: displayDashCount(pmSla?.tasks.breached_total),
                       styleIndex: 3,
                       active: pmPackFocus?.key === 'tasks' && pmPackFocus?.metric === 'sla_breached',
                       onClick: () => handlePmPackClick('tasks', 'sla_breached'),
                     },
+                    {
+                      label: 'At Risk (next 3 days)',
+                      value: displayDashCount(pmSla?.tasks.at_risk),
+                      styleIndex: 5,
+                      active: pmPackFocus?.key === 'tasks' && pmPackFocus?.metric === 'at_risk',
+                      onClick: () => handlePmPackClick('tasks', 'at_risk'),
+                    },
                   ]}
                 />
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-0.5 text-[11px] text-slate-500 sm:text-xs">
+                  <label className="inline-flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      className="h-3.5 w-3.5 rounded border-slate-300"
+                      checked={pmExcludeBot}
+                      onChange={(event) => setPmExcludeBot(event.target.checked)}
+                    />
+                    Exclude BOT and test tasks
+                  </label>
+                  <span>
+                    {pmExcludeBot
+                      ? `${displayDashCount(pmSla?.tasks.bot_breached)} excluded from SLA Breached`
+                      : `BOT and test tasks included (${displayDashCount(pmSla?.tasks.bot_breached)} in SLA Breached)`}
+                  </span>
+                  {pmSla?.late_note ? <span>{pmSla.late_note}</span> : null}
+                </div>
                 <PmSection
                   appKind={appKind}
                   title="Individual tasks"
@@ -1976,6 +2010,13 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                       styleIndex: 2,
                       active: pmPackFocus?.key === 'subtasks' && pmPackFocus?.metric === 'closed',
                       onClick: () => handlePmPackClick('subtasks', 'closed'),
+                    },
+                    {
+                      label: 'SLA Breached',
+                      value: displayDashCount(pmSla?.subtasks.breached_total),
+                      styleIndex: 3,
+                      active: pmPackFocus?.key === 'subtasks' && pmPackFocus?.metric === 'sla_breached',
+                      onClick: () => handlePmPackClick('subtasks', 'sla_breached'),
                     },
                   ]}
                 />

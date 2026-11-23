@@ -24,6 +24,7 @@ const {
   pickCurrentStep,
   isProcessStatusLabel,
   pickString,
+  pickSlaMinutes,
   pickDateTime,
   coerceKissflowDate,
   isItsmBusinessClosed,
@@ -161,6 +162,7 @@ function isItsmNonHumanActor(value) {
     || token.endsWith('bot')
     || token.includes('automation')
     || token.includes('autoclose')
+    || token === 'ithelpdesk'
     || token === 'itagents'
     || token === 'itagentsextrovis'
     || token === 'firstapprover'
@@ -195,6 +197,13 @@ function applyItsmMisExtras(records, extrasById) {
       : row.closed_by;
     const assigned = usableAssignedName(row.assigned_to);
     const assignedHuman = assigned && !isItsmNonHumanActor(assigned) ? assigned : '';
+    const liveAssigned = usableAssignedName(extra.live_assigned_to);
+    const liveHuman = liveAssigned && !isItsmNonHumanActor(liveAssigned) ? liveAssigned : '';
+    // Open tickets: the person on the live step (L1/L2 manager name, else in-progress Assigned To).
+    // Closed tickets keep the solver. Does not rewrite the engagement cache.
+    const useLiveAssignee = !closed && Boolean(liveHuman);
+    const liveDiffers = useLiveAssignee
+      && assignedHuman.toLowerCase() !== liveHuman.toLowerCase();
     const description = cleanItsmDescription(blankMis(row.description) ? extra.description : row.description)
       || cleanItsmDescription(extra.description)
       || undefined;
@@ -221,6 +230,14 @@ function applyItsmMisExtras(records, extrasById) {
       sla_minutes: blankNumericMis(row.sla_minutes) ? extra.sla_minutes : row.sla_minutes,
       closure_minutes: blankNumericMis(row.closure_minutes) ? extra.closure_minutes : row.closure_minutes,
       tat_minutes: blankNumericMis(row.tat_minutes) ? extra.tat_minutes : row.tat_minutes,
+      // Live cache often stores process_status (InProgress) as current_step — restore Kissflow step.
+      current_step: (() => {
+        const fromDb = String(extra.current_step || '').trim();
+        if (fromDb && !isProcessStatusLabel(fromDb)) return fromDb;
+        const existing = String(row.current_step || '').trim();
+        if (existing && !isProcessStatusLabel(existing)) return existing;
+        return fromDb || existing || row.current_step;
+      })(),
       form_status: blankMis(row.form_status) ? extra.form_status : row.form_status,
       reopened_at: row.reopened_at || extra.reopened_at || null,
       // KPI Closed Today uses reopen_entered_at (step move), not _modified_at.
@@ -229,9 +246,12 @@ function applyItsmMisExtras(records, extrasById) {
       reopen_entered_at: row.reopen_entered_at || extra.reopen_entered_at || null,
       modified_at: row.modified_at || extra.modified_at || null,
       closed_by: closedBy,
-      assigned_to: (closed && !assignedHuman && closedBy && !isItsmNonHumanActor(closedBy))
-        ? closedBy
-        : row.assigned_to,
+      assigned_to: useLiveAssignee
+        ? liveHuman
+        : (closed && !assignedHuman && closedBy && !isItsmNonHumanActor(closedBy))
+          ? closedBy
+          : row.assigned_to,
+      ...(liveDiffers ? { assignee_id: undefined, assignee_email: undefined } : {}),
       laptop_name: laptopName || undefined,
       laptop_model: laptopModel || undefined,
       laptop_label: laptopLabel || undefined,
@@ -273,6 +293,14 @@ async function loadItsmMisExtrasById(pool, environment, applicationId) {
     (${payloadNumericSql(ITSM_SLA_MINUTES_KEYS)}) AS sla_minutes,
     (${payloadNumericSql(ITSM_CLOSURE_MINUTES_KEYS)}) AS closure_minutes,
     (${payloadNumericSql(ITSM_TAT_MINUTES_KEYS)}) AS tat_minutes,
+    COALESCE(
+      CASE
+        WHEN jsonb_typeof(i.source_payload->'_current_step') = 'object'
+          THEN NULLIF(trim(i.source_payload->'_current_step'->>'Name'), '')
+        ELSE NULLIF(trim(i.source_payload->>'_current_step'), '')
+      END,
+      NULLIF(trim(i.current_step), '')
+    ) AS current_step,
     (${payloadFieldSql(ITSM_FORM_STATUS_KEYS)}) AS form_status,
     COALESCE(
       ${payloadTsSql(ITSM_REOPENED_DATE_KEYS)},
@@ -313,6 +341,7 @@ async function loadItsmMisExtrasById(pool, environment, applicationId) {
       sla_minutes: row.sla_minutes || undefined,
       closure_minutes: row.closure_minutes || undefined,
       tat_minutes: row.tat_minutes || undefined,
+      current_step: row.current_step || undefined,
       form_status: row.form_status || undefined,
       reopened_at: row.reopened_at || null,
       closed_at: row.closed_at || fromPayload.completed_at || null,
@@ -321,6 +350,7 @@ async function loadItsmMisExtrasById(pool, environment, applicationId) {
       modified_at: row.modified_at || fromPayload.modified_at || null,
       completed_at: fromPayload.completed_at || null,
       closed_by: closedBy || undefined,
+      live_assigned_to: liveStepAssigneeFromRaw(row.source_payload) || undefined,
       laptop_name: laptop.laptop_name,
       laptop_model: laptop.laptop_model,
       laptop_label: laptop.laptop_label,
@@ -1244,9 +1274,25 @@ async function overlaySolarWorkflowStepsFromDb(pool, environment, applicationId,
   }
 }
 
+function travelRecordNeedsDetailOverlay(row) {
+  if (!row) return true;
+  // Company is enough for CEO/admin filters; skip the heavy snapshot re-read
+  // when lean cache rows already carry company (and optional place fields).
+  if (recordHasProcessCompany(row)) return false;
+  const from = String(row.from_city || row.from_place || '').trim();
+  const to = String(row.to_city || row.to_place || '').trim();
+  const department = String(row.department || '').trim();
+  if ((from && to) || department) return false;
+  return true;
+}
+
 async function overlayTravelDetailsFromDb(pool, environment, applicationId, records) {
   if ((!isTravelApp(applicationId) && !isEmsApp(applicationId)) || !records?.length) return records || [];
-  const ids = [...new Set(records.map((row) => String(row.id || row.instance_id || '')).filter(Boolean))];
+  const needOverlay = (records || []).filter(travelRecordNeedsDetailOverlay);
+  // Most travel inventory rows already have company from engagement_cache —
+  // re-fetching every source_payload saturates db-f1-micro and breaks filters.
+  if (!needOverlay.length) return records;
+  const ids = [...new Set(needOverlay.map((row) => String(row.id || row.instance_id || '')).filter(Boolean))];
   if (!ids.length) return records;
   try {
     const latest = latestRunsCte({ environmentParam: '$1', applicationIdParam: '$2', alias: 'latest' });
@@ -1270,12 +1316,16 @@ async function overlayTravelDetailsFromDb(pool, environment, applicationId, reco
   }
 }
 
-/** Fill expected_at from Kissflow End_Date on live-cache PM rows. */
+/** Fill expected_at and the task completion date on live-cache PM rows. */
 async function overlayPmExpectedAtFromDb(pool, environment, applicationId, records) {
   if (!isPmApp(applicationId) || !records?.length) return records || [];
   const needIds = [...new Set(
     records
-      .filter((row) => !row.expected_at)
+      .filter((row) => {
+        if (!row.expected_at) return true;
+        const status = String(row.status || '').toLowerCase();
+        return (status === 'closed' || status === 'completed') && !row.closed_at;
+      })
       .map((row) => String(row.id || row.instance_id || ''))
       .filter(Boolean),
   )];
@@ -1291,7 +1341,14 @@ async function overlayPmExpectedAtFromDb(pool, environment, applicationId, recor
            ${kissflowTsSql("i.source_payload->'fetch_End_date'")},
            ${kissflowTsSql("i.source_payload->'Deadline'")},
            ${kissflowTsSql("i.source_payload->'ExpectedAt'")}
-         ) AS expected_at
+         ) AS expected_at,
+         COALESCE(
+           ${kissflowTsSql("i.source_payload->'_completed_at'")},
+           ${kissflowTsSql("i.source_payload->'Completed_Date'")},
+           ${kissflowTsSql("i.source_payload->'Completed_On'")},
+           ${kissflowTsSql("i.source_payload->'Task_Completed_Date'")},
+           ${kissflowTsSql("i.source_payload->'Completion_Date'")}
+         ) AS closed_at
        FROM engagement_reporting.item i
        JOIN latest l
          ON i.snapshot_run_id = l.snapshot_run_id
@@ -1303,15 +1360,22 @@ async function overlayPmExpectedAtFromDb(pool, environment, applicationId, recor
     for (const row of rows || []) {
       const id = String(row.instance_id || '').trim();
       const due = row.expected_at ? new Date(row.expected_at) : null;
-      if (!id || !due || Number.isNaN(due.getTime())) continue;
-      byId.set(id, due.toISOString());
+      const closed = row.closed_at ? new Date(row.closed_at) : null;
+      const expectedAt = due && !Number.isNaN(due.getTime()) ? due.toISOString() : null;
+      const closedAt = closed && !Number.isNaN(closed.getTime()) ? closed.toISOString() : null;
+      if (!id || (!expectedAt && !closedAt)) continue;
+      byId.set(id, { expected_at: expectedAt, closed_at: closedAt });
     }
     if (!byId.size) return records;
     return records.map((rec) => {
-      if (rec.expected_at) return rec;
       const id = String(rec.id || rec.instance_id || '');
-      const expectedAt = byId.get(id);
-      return expectedAt ? { ...rec, expected_at: expectedAt } : rec;
+      const hit = byId.get(id);
+      if (!hit) return rec;
+      return {
+        ...rec,
+        expected_at: rec.expected_at || hit.expected_at || null,
+        closed_at: rec.closed_at || hit.closed_at || null,
+      };
     });
   } catch {
     return records;
@@ -1676,6 +1740,106 @@ function nestedMaxTsSql(keys) {
   return `(SELECT max(ts) FROM (${unions.join(' UNION ALL ')}) nested_ts)`;
 }
 
+function itsmStepActivityEntries(raw, key) {
+  const value = raw?.[key];
+  if (!value) return [];
+  if (Array.isArray(value)) return value.filter((entry) => entry && typeof entry === 'object');
+  if (typeof value === 'object') return [value];
+  return [];
+}
+
+function itsmLiveStepStatus(status) {
+  const token = String(status || '').toLowerCase().replace(/[\s_-]+/g, '');
+  return token === 'inprogress'
+    || token === 'open'
+    || token === 'notpickedyet'
+    || token === 'waitingforitagentapproval';
+}
+
+function itsmWorkflowStepLabel(raw) {
+  const columnStep = pickString(raw, ['Column_A855mbiBz_', 'Column_Yf9r2UCRuu']);
+  if (columnStep && !isProcessStatusLabel(columnStep)) return columnStep;
+  const current = pickCurrentStep(raw);
+  if (current && !isProcessStatusLabel(current)) return current;
+  return '';
+}
+
+/** Refex report step-field columns. In-progress Assigned To only. */
+function itsmStepColumnKeys(stepLower) {
+  if (stepLower.includes('l1')) return ['Column_G_uFO-sPxf', 'Column_k1D5EaZbRm'];
+  if (stepLower.includes('l2')) return ['Column_nowl5amjDA', 'Column_BESmfsu6Vv'];
+  if (stepLower.includes('it manager')) return ['Column_Ev-nQUeUOl', 'Column_SajlLc1Asd'];
+  if (stepLower.includes('it head')) return ['Column_b3DURALh6I', 'Column_LuVnqfFm54'];
+  if (stepLower.includes('after dependency') || stepLower.includes('tech support after')) {
+    return ['Column_tW6JKl_LzQ', 'Column_GalsKhjIfg'];
+  }
+  if (stepLower.includes('dependency')) return ['Column_0XG6fyWN7c', 'Column_JliIS4CsP9'];
+  if (stepLower.includes('tech support') || stepLower.includes('it agent solution')) {
+    return ['Column_M6Lo8-DcO7', 'Column_PdcW660jHk'];
+  }
+  if (stepLower.includes('it tech') || stepLower.includes('pickup') || stepLower.includes('pick up')) {
+    return ['Column_LVQSPzDsbD', 'Column_9gnIPdxah5'];
+  }
+  return [];
+}
+
+/**
+ * Person an open Tech Helpdesk ticket is with right now.
+ * L1 / L2 prefer the manager-name text. Other open steps use the in-progress step Assigned To.
+ * Closed and reopen return '' so the stored solver / report assignee stays.
+ * Read-only — does not change incremental sync or the stored snapshot.
+ */
+function liveStepAssigneeFromRaw(raw) {
+  if (!raw || typeof raw !== 'object') return '';
+  const processStatus = String(raw._status || raw.Status || '').toLowerCase();
+  if (processStatus === 'completed' || processStatus === 'complete') return '';
+  const step = itsmWorkflowStepLabel(raw);
+  const stepLower = step.toLowerCase();
+  if (!stepLower || stepLower === '—') return '';
+  if (
+    stepLower.includes('reopen')
+    || stepLower.includes('employee feedback')
+    || stepLower === 'completed'
+    || stepLower === 'complete'
+  ) {
+    return '';
+  }
+  if (stepLower.includes('l1 approval') || stepLower.includes('l1 approver') || stepLower === 'l1 manager') {
+    const manager = personNameFromRaw(raw.L1_Manager_Name)
+      || personNameFromRaw(raw['L1 Manager Name'])
+      || personNameFromRaw(raw.Column_Nk0Z92gcGU);
+    if (manager && !isItsmNonHumanActor(manager)) return manager;
+  }
+  if (stepLower.includes('l2 approval') || stepLower.includes('l2 approver') || stepLower === 'l2 manager') {
+    const manager = personNameFromRaw(raw.L1_Manager_Name_1)
+      || personNameFromRaw(raw.L2_Manager_Name)
+      || personNameFromRaw(raw['L2 Manager Name'])
+      || personNameFromRaw(raw.Column_F5tdoXH0zs);
+    if (manager && !isItsmNonHumanActor(manager)) return manager;
+  }
+  for (const key of itsmStepColumnKeys(stepLower)) {
+    for (const entry of itsmStepActivityEntries(raw, key)) {
+      const status = entry.Status ?? entry.status ?? entry._status;
+      if (!itsmLiveStepStatus(status)) continue;
+      const name = personNameFromRaw(entry.AssignedTo ?? entry.assignedTo ?? entry.Assignee ?? entry._assigned_to);
+      if (name && !isItsmNonHumanActor(name)) return name;
+    }
+  }
+  return '';
+}
+
+function assigneeMetaFromField(field) {
+  if (field == null) return null;
+  const assignee_id = personIdFromRaw(field);
+  const emailSource = Array.isArray(field) ? field[0] : field;
+  const assignee_email = emailSource && typeof emailSource === 'object'
+    ? String(pickString(emailSource, ['Email', 'email']) || '').trim().toLowerCase()
+    : '';
+  const assigned_name = personNameFromRaw(field);
+  if (!assignee_id && !assignee_email && !assigned_name) return null;
+  return { assignee_id, assignee_email, assigned_name };
+}
+
 function assigneeMetaFromRaw(raw, { itsm = false } = {}) {
   const fields = itsm
     ? ITSM_WORKFLOW_ASSIGNED_KEYS.map((key) => raw?.[key])
@@ -1688,19 +1852,21 @@ function assigneeMetaFromRaw(raw, { itsm = false } = {}) {
       raw?.AssignedTo,
       raw?.Owner,
     ];
+  let stored = null;
   for (const field of fields) {
-    if (field == null) continue;
-    const assignee_id = personIdFromRaw(field);
-    const emailSource = Array.isArray(field) ? field[0] : field;
-    const assignee_email = emailSource && typeof emailSource === 'object'
-      ? String(pickString(emailSource, ['Email', 'email']) || '').trim().toLowerCase()
-      : '';
-    const assigned_name = personNameFromRaw(field);
-    if (assignee_id || assignee_email || assigned_name) {
-      return { assignee_id, assignee_email, assigned_name };
+    stored = assigneeMetaFromField(field);
+    if (stored) break;
+  }
+  if (itsm) {
+    const live = liveStepAssigneeFromRaw(raw);
+    if (live) {
+      const same = stored
+        && usableAssignedName(stored.assigned_name).toLowerCase() === live.toLowerCase();
+      if (same) return stored;
+      return { assignee_id: '', assignee_email: '', assigned_name: live };
     }
   }
-  return { assignee_id: '', assignee_email: '', assigned_name: '' };
+  return stored || { assignee_id: '', assignee_email: '', assigned_name: '' };
 }
 
 function personNameFromRaw(val) {
@@ -1933,14 +2099,34 @@ function extractItsmStageFromPayload(raw) {
 
 function closerExtraFromRaw(raw) {
   const meta = extractItsmCloserMeta(raw);
+  // Live process reports carry real workflow step + Closure_Time (HTML Admin SLA).
+  // Cache often stores process_status (InProgress) as current_step instead.
+  const stepRaw = pickCurrentStep(raw)
+    || pickString(raw, ['Column_A855mbiBz_', 'Column_Yf9r2UCRuu', '_current_step', 'Current_Step']);
+  const step = stepRaw && !isProcessStatusLabel(stepRaw) ? stepRaw : '';
+  const closure = pickSlaMinutes(raw, [
+    'Closure_Time', 'Closure_Minutes', 'Column_EJ_2bDMtnD', 'Column_mEZwE_B6CW',
+  ]);
+  const tat = pickSlaMinutes(raw, [
+    'TurnAround_Time_TAT', 'TAT', 'Column_uzB76CIUdv', 'Column_VO-1shRU1Q',
+  ]);
+  const slaMins = pickSlaMinutes(raw, [
+    'SLA_Timing_Min', 'SLA_Minutes', 'SLA',
+  ]);
   return {
     closed_by: meta.closed_by || undefined,
-    modified_at: meta.modified_at || null,
+    modified_at: meta.modified_at
+      || pickDateTime(raw, ['_modified_at', 'Column_JOmYm9Frwx', 'Column_QpPzei51U2'])
+      || null,
     agent_closed_at: meta.agent_closed_at || null,
     reopen_entered_at: meta.reopen_entered_at || null,
     completed_at: meta.completed_at || null,
     closed_at: meta.completed_at || null,
     form_status: extractItsmStageFromPayload(raw) || undefined,
+    current_step: step || undefined,
+    closure_minutes: closure,
+    tat_minutes: tat,
+    sla_minutes: slaMins,
   };
 }
 
@@ -1952,7 +2138,8 @@ function indexItsmCloserExtra(map, raw, extra) {
     raw?.Request_ID,
     raw?.Request_Id,
     raw?.Ticket_ID,
-    pickString(raw || {}, ['Column_0jda6rzCc3', 'Column_rPLlKkQoX4']),
+    // Refex + Extrovis report Request Id columns (aasik / count-itsm-sla-kpis).
+    pickString(raw || {}, ['Column_0jda6rzCc3', 'Column_rPLlKkQoX4', 'Column_y4srngcUo1']),
   ];
   for (const key of keys) {
     if (key) map.set(String(key), extra);
@@ -2509,6 +2696,8 @@ function buildLiveRecordRows(allItems, applicationId) {
       'Closed_On',
       'Completed_Date',
       'Closed_Date',
+      'Task_Completed_Date',
+      'Completion_Date',
     ]) || closer.completed_at || null;
     const assignedName = assigneeMeta.assigned_name || '';
     const assignedHuman = assignedName && !isItsmNonHumanActor(assignedName) ? assignedName : '';
@@ -2725,9 +2914,9 @@ function buildLiveRecordRows(allItems, applicationId) {
       sub_category: itsm ? (pickString(raw, ITSM_SUB_CATEGORY_KEYS) || undefined) : undefined,
       criticality: itsm ? (pickString(raw, ITSM_CRITICALITY_KEYS) || undefined) : undefined,
       sla_breached: itsm ? (pickString(raw, ITSM_SLA_BREACHED_KEYS) || undefined) : undefined,
-      sla_minutes: itsm ? (pickString(raw, ITSM_SLA_MINUTES_KEYS) || undefined) : undefined,
-      closure_minutes: itsm ? (pickString(raw, ITSM_CLOSURE_MINUTES_KEYS) || undefined) : undefined,
-      tat_minutes: itsm ? (pickString(raw, ITSM_TAT_MINUTES_KEYS) || undefined) : undefined,
+      sla_minutes: itsm ? (pickSlaMinutes(raw, ITSM_SLA_MINUTES_KEYS) || undefined) : undefined,
+      closure_minutes: itsm ? (pickSlaMinutes(raw, ITSM_CLOSURE_MINUTES_KEYS) || undefined) : undefined,
+      tat_minutes: itsm ? (pickSlaMinutes(raw, ITSM_TAT_MINUTES_KEYS) || undefined) : undefined,
       form_status: itsm ? (extractItsmStageFromPayload(raw) || undefined) : undefined,
       reopened_at: itsm ? (pickDateTime(raw, ['Reopened_On', 'Reopened_Date', 'ReopenedOn']) || null) : null,
       source_channel: itsm ? classifyTicketSource(raw) : undefined,
@@ -2903,9 +3092,14 @@ async function loadKissflowRecords(pool, {
       }
     }
 
+    // Landing / CEO inventory must not fall through to multi-minute snapshot SQL on
+    // db-f1-micro when engagement_cache.records exist but schema/TTL is slightly stale.
+    // Stale cache rows still power company/department/user filters; force_live refreshes.
+    const hasAnyCachedRecords = Array.isArray(cache?.records) && cache.records.length > 0;
     const cacheUsable =
       shouldPreferEngagementCache(cache, { snapshotAt, applicationId })
-      || (!forceLive && hasUsableEngagementRecords(cache));
+      || (!forceLive && hasUsableEngagementRecords(cache))
+      || (!forceLive && hasAnyCachedRecords);
     const leadWebsiteReady = !isLeadApp(applicationId)
       || (cache.records || []).some((row) => String(row.website || row.website_name || '').trim());
 
@@ -3011,6 +3205,34 @@ async function loadKissflowRecords(pool, {
     /* fall through to snapshot */
   }
 
+  // Inventory/filter landing: never start the heavy snapshot scan when the
+  // engagement_cache path failed — it saturates db-f1-micro and black-holes
+  // Expense/Travel CEO filters for minutes. Callers can Retry / force_live.
+  if (inventory && !forceLive) {
+    return {
+      application_id: applicationId,
+      environment,
+      data_source: 'cache_unavailable',
+      warning: 'ENGAGEMENT_CACHE_UNAVAILABLE',
+      generated_at: null,
+      total: 0,
+      limit: 0,
+      offset: 0,
+      summary: { total: 0, open: 0, closed: 0, rejected: 0 },
+      inventory_summary: { total: 0, open: 0, closed: 0, rejected: 0 },
+      filter_options: {
+        entities: [],
+        assignees: [],
+        requesters: [],
+        show_assigned: !isSolarApp(applicationId),
+        show_requester: true,
+        show_entity: true,
+      },
+      columns: columnsForApp(applicationId),
+      items: [],
+    };
+  }
+
   const INVENTORY_MAX = 8000;
   const lim = inventory
     ? INVENTORY_MAX
@@ -3066,8 +3288,37 @@ async function loadKissflowRecords(pool, {
         '—'
       )`;
 
+  const itsmWorkflowStepSql = `lower(COALESCE(
+        NULLIF(trim(i.source_payload->>'Column_A855mbiBz_'), ''),
+        NULLIF(trim(i.source_payload->>'Column_Yf9r2UCRuu'), ''),
+        CASE
+          WHEN jsonb_typeof(i.source_payload->'_current_step') = 'object'
+            THEN NULLIF(trim(i.source_payload->'_current_step'->>'Name'), '')
+          ELSE NULLIF(trim(i.source_payload->>'_current_step'), '')
+        END,
+        ''
+      ))`;
+  const itsmLiveAssigneeSql = `CASE
+        WHEN ${itsmWorkflowStepSql} LIKE '%l1 approval%'
+          OR ${itsmWorkflowStepSql} LIKE '%l1 approver%'
+          OR ${itsmWorkflowStepSql} = 'l1 manager'
+          THEN COALESCE(
+            ${pickPersonNameSql("i.source_payload->'L1_Manager_Name'")},
+            ${pickPersonNameSql("i.source_payload->'Column_Nk0Z92gcGU'")}
+          )
+        WHEN ${itsmWorkflowStepSql} LIKE '%l2 approval%'
+          OR ${itsmWorkflowStepSql} LIKE '%l2 approver%'
+          OR ${itsmWorkflowStepSql} = 'l2 manager'
+          THEN COALESCE(
+            ${pickPersonNameSql("i.source_payload->'L1_Manager_Name_1'")},
+            ${pickPersonNameSql("i.source_payload->'L2_Manager_Name'")},
+            ${pickPersonNameSql("i.source_payload->'Column_F5tdoXH0zs'")}
+          )
+        ELSE NULL
+      END`;
   const assignedToSql = itsm
     ? `COALESCE(
+        ${itsmLiveAssigneeSql},
         ${pickPersonNameSql("i.source_payload->'_current_assigned_to'")},
         ${pickPersonNameSql("i.source_payload->'Column_Q7Ygw5jzjd'")},
         ${pickPersonNameSql("i.source_payload->'Column_Vz3Y600Rds'")},
@@ -3258,9 +3509,9 @@ classified AS (
     (${payloadFieldSql(ITSM_SUB_CATEGORY_KEYS)}) AS sub_category,
     (${payloadFieldSql(ITSM_CRITICALITY_KEYS)}) AS criticality,
     (${payloadFieldSql(ITSM_SLA_BREACHED_KEYS)}) AS sla_breached,
-    (${payloadFieldSql(ITSM_SLA_MINUTES_KEYS)}) AS sla_minutes,
-    (${payloadFieldSql(ITSM_CLOSURE_MINUTES_KEYS)}) AS closure_minutes,
-    (${payloadFieldSql(ITSM_TAT_MINUTES_KEYS)}) AS tat_minutes,
+    (${payloadNumericSql(ITSM_SLA_MINUTES_KEYS)}) AS sla_minutes,
+    (${payloadNumericSql(ITSM_CLOSURE_MINUTES_KEYS)}) AS closure_minutes,
+    (${payloadNumericSql(ITSM_TAT_MINUTES_KEYS)}) AS tat_minutes,
     (${payloadFieldSql(ITSM_FORM_STATUS_KEYS)}) AS form_status,
     COALESCE(
       ${kissflowTsSql("i.source_payload->'Reopened_On'")},

@@ -17,6 +17,7 @@ import AuditLogsPage from "@/pages/audit-logs/page";
 import SettingsPage from "@/pages/settings/page";
 import EmailSettingsPage from "@/pages/email-settings/page";
 import ExternalApisPage from "@/pages/external-apis/page";
+import CommentMailPage from "@/pages/comment-mail/page";
 import UsersPage from "@/pages/users/page";
 import PlatformUsersPage from "@/pages/platform-users/page";
 import DatabasePage from "@/pages/database/page";
@@ -81,6 +82,7 @@ const routes: RouteObject[] = [
   },
   { path: "/email-settings", element: <EmailSettingsPage /> },
   { path: "/external-apis", element: <ExternalApisPage /> },
+  { path: "/comment-mail", element: <CommentMailPage /> },
   { path: "*", element: <NotFound /> },
 ];
 

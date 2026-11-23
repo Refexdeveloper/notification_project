@@ -2,7 +2,7 @@
 
 const express = require('express');
 const { ok } = require('../lib/envelope');
-const { checkConnection, isDatabaseConfigured } = require('../lib/db');
+const { checkConnection, isDatabaseConfigured, debugCloudSqlFs } = require('../lib/db');
 
 const router = express.Router();
 
@@ -12,6 +12,11 @@ router.get('/health', (req, res) => {
     git_sha: process.env.GIT_SHA || 'unknown',
     database_configured: isDatabaseConfigured(),
   });
+});
+
+/** Temporary Cloud SQL mount probe — safe (no secrets). Remove after socket fix verified. */
+router.get('/debug/cloudsql-fs', (req, res) => {
+  ok(res, req.correlationId, debugCloudSqlFs());
 });
 
 router.get('/ready', async (req, res) => {

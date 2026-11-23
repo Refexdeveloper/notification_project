@@ -217,6 +217,29 @@ function extractLeadStatus(obj: Record<string, unknown>): string {
   );
 }
 
+function isAlignmentLabel(value: string): boolean {
+  const text = String(value || '').trim().toLowerCase();
+  if (!text) return false;
+  return text.includes('alignment') || text.includes('city wise') || text.includes('city-wise');
+}
+
+function isRaghulLeadPerson(name: string, email = '', id = ''): boolean {
+  const token = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const mail = String(email || '').trim().toLowerCase();
+  const userId = String(id || '').trim();
+  return token === 'raghulje'
+    || mail === 'raghul.je@refex.co.in'
+    || userId === 'UsCyVwuplHVM';
+}
+
+function usablePersonName(value: string): string {
+  const text = String(value || '').trim();
+  if (!text || /^(unknown|n\/a|na|none|null|—|-)$/i.test(text)) return '';
+  if (isAlignmentLabel(text)) return '';
+  if (isRaghulLeadPerson(text)) return '';
+  return text;
+}
+
 function extractSalesPerson(obj: Record<string, unknown>): {
   ids: string[];
   emails: string[];
@@ -230,8 +253,12 @@ function extractSalesPerson(obj: Record<string, unknown>): {
   const pushPerson = (val: unknown, allowRole = false) => {
     if (!val) return;
     if (typeof val === 'string') {
-      if (val.includes('@')) emails.push(val.toLowerCase());
-      else if (val) names.push(val);
+      if (val.includes('@')) {
+        if (!isRaghulLeadPerson('', val)) emails.push(val.toLowerCase());
+      } else {
+        const name = usablePersonName(val);
+        if (name) names.push(name);
+      }
       return;
     }
     if (Array.isArray(val)) {
@@ -248,7 +275,7 @@ function extractSalesPerson(obj: Record<string, unknown>): {
         }
         return;
       }
-      const id = pickString(o, ['_id', 'Id', 'id', 'UserId']);
+      const rawName = pickString(o, ['Name', 'DisplayName', 'FullName', 'FirstName']);
       const email = pickString(o, [
         'Email',
         'email',
@@ -257,7 +284,13 @@ function extractSalesPerson(obj: Record<string, unknown>): {
         'Sales_Person_Email',
         'Final_sales_person_email',
       ]);
-      const name = pickString(o, ['Name', 'DisplayName', 'FullName', 'FirstName']);
+      if (isAlignmentLabel(rawName)) {
+        if (email.includes('@') && !isRaghulLeadPerson('', email)) emails.push(email.toLowerCase());
+        return;
+      }
+      const id = pickString(o, ['_id', 'Id', 'id', 'UserId']);
+      const name = usablePersonName(rawName);
+      if (isRaghulLeadPerson(rawName, email, id)) return;
       if (id) ids.push(id);
       if (email) emails.push(email.toLowerCase());
       if (name) names.push(name);
@@ -275,6 +308,7 @@ function extractSalesPerson(obj: Record<string, unknown>): {
     'AssignedTo',
     'Assignee',
     'Owner',
+    'Lead_Owner',
     'CurrentAssignee',
     'Responsible',
     '_assigned_to',
@@ -446,10 +480,6 @@ export async function fetchAllLeadItems(
   };
 }
 
-function personRowKey(person: { emails: string[]; names: string[]; ids: string[] }): string {
-  return (person.emails[0] || person.names[0] || person.ids[0] || '').toLowerCase();
-}
-
 export function renderLeadReportTableHtml(rows: LeadReportRow[]): string {
   if (!rows.length) {
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #ececea;border-radius:4px;overflow:hidden;">
@@ -615,8 +645,9 @@ export async function buildLeadReport(
     person: { emails: string[]; names: string[]; ids: string[] },
     user?: KissflowUserRecord,
   ): Agg => {
-    const email = user?.email || person.emails[0] || '';
-    const name = user?.name || person.names[0] || email || person.ids[0] || 'Unknown';
+    const names = person.names.map(usablePersonName).filter(Boolean);
+    const email = (user?.email || person.emails.find((value) => value.includes('@')) || '').toLowerCase();
+    const name = usablePersonName(user?.name || '') || names[0] || email || person.ids[0] || 'Unknown';
     const key = (email || person.ids[0] || name).toLowerCase();
     if (!aggMap.has(key)) {
       aggMap.set(key, {
@@ -637,22 +668,70 @@ export async function buildLeadReport(
     return aggMap.get(key)!;
   };
 
+  let unassignedOpen = 0;
+  let unassignedClosed = 0;
   for (const lead of filteredLeads) {
     const person = extractSalesPerson(lead);
     const status = extractLeadStatus(lead);
-    const pKey = personRowKey(person);
-    if (!pKey) continue;
-
-    const user = findUserForPerson(person);
-    const row = ensureRow(person, user);
+    const names = person.names.map(usablePersonName).filter(Boolean);
+    const matched = findUserForPerson({ ...person, names });
+    const matchedAgrees = Boolean(
+      matched && (
+        person.emails.some((value) => value.toLowerCase() === matched.email.toLowerCase())
+        || person.ids.includes(matched.userId)
+        || names.some((value) => value.toLowerCase() === matched.name.toLowerCase())
+      ),
+    );
+    const pKey = (person.emails.find((value) => value.includes('@')) || names[0] || person.ids[0] || '').toLowerCase();
+    const matchedUser = matchedAgrees ? matched : undefined;
     const bucket = normalizeLeadStatus(status);
-    if (bucket === 'Open') row.openLeads += 1;
-    else if (bucket === 'Closed') row.closedLeads += 1;
-    else if (isLeadOpen(status)) row.openLeads += 1;
-    else if (isLeadClosed(status)) row.closedLeads += 1;
+    if (
+      isRaghulLeadPerson(names[0] || '', person.emails[0] || '', person.ids[0] || '')
+      || isRaghulLeadPerson(matchedUser?.name || '', matchedUser?.email || '', matchedUser?.userId || '')
+    ) {
+      if (bucket === 'Closed' || isLeadClosed(status)) unassignedClosed += 1;
+      else unassignedOpen += 1;
+      continue;
+    }
+    const add = (row: Agg) => {
+      if (bucket === 'Open' || (bucket === 'Other' && isLeadOpen(status))) row.openLeads += 1;
+      else if (bucket === 'Closed' || isLeadClosed(status)) row.closedLeads += 1;
+      else row.openLeads += 1;
+    };
+    if (!pKey || isAlignmentLabel(pKey)) {
+      if (bucket === 'Closed' || isLeadClosed(status)) unassignedClosed += 1;
+      else unassignedOpen += 1;
+      continue;
+    }
+    add(ensureRow({ ...person, names }, matchedAgrees ? matched : undefined));
   }
 
-  const rows = Array.from(aggMap.values())
+  const merged = new Map<string, Agg>();
+  for (const row of aggMap.values()) {
+    const key = (row.email || row.name).toLowerCase();
+    const existing = merged.get(key);
+    if (!existing) {
+      merged.set(key, { ...row });
+      continue;
+    }
+    existing.openLeads += row.openLeads;
+    existing.closedLeads += row.closedLeads;
+    if (!existing.email && row.email) existing.email = row.email;
+    if (row.loggedInToday) existing.loggedInToday = true;
+    if (!existing.lastSignedIn && row.lastSignedIn) existing.lastSignedIn = row.lastSignedIn;
+  }
+  if (unassignedOpen || unassignedClosed) {
+    merged.set('unassigned', {
+      email: '',
+      name: 'Unassigned',
+      openLeads: unassignedOpen,
+      closedLeads: unassignedClosed,
+      loggedInToday: false,
+      lastSignedIn: null,
+    });
+  }
+
+  const rows = Array.from(merged.values())
     .filter((r) => r.openLeads + r.closedLeads > 0)
     .sort((a, b) => b.openLeads + b.closedLeads - (a.openLeads + a.closedLeads) || a.name.localeCompare(b.name));
 

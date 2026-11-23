@@ -59,6 +59,17 @@
 <div style="font-size:11px; font-weight:bold; color:#14503a !important; margin-top:2px; line-height:1.25;">{{SignedInToday}} of {{TotalUsers}} today</div></td>
 </tr></table></td></tr>
 
+<tr><td style="padding:8px 32px 8px 32px;" bgcolor="#ffffff">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+<td bgcolor="#eef4ff" width="220" align="center" valign="top" style="background-color:#eef4ff !important; border:1px solid #d5e2f5; border-radius:8px; padding:14px 8px;">
+<div style="font-size:18px; font-weight:bold; color:#1e4f8a !important;">{{SapTickets}}</div>
+<div style="font-size:10px; color:#5b7ba3 !important; margin-top:4px;">SAP Tickets</div>
+<div style="font-size:9px; color:#5b7ba3 !important; margin-top:2px;">Open {{SapOpenTickets}} &middot; Closed {{SapClosedTickets}}</div>
+</td>
+<td></td>
+</tr></table>
+</td></tr>
+
 {{SourceBreakdownHtml}}
 
 <tr><td style="padding:22px 32px 6px 32px;" bgcolor="#ffffff">
@@ -86,6 +97,17 @@
 <td style="padding:12px 14px; color:#ffffff !important; font-weight:bold;" align="center">SLA Breached</td>
 </tr>
 {{UserTableHtml}}
+</table></td></tr>
+
+<tr><td style="padding:8px 32px 6px 32px; font-size:13.5px; font-weight:bold; color:#1a1a1a !important;" bgcolor="#ffffff">SAP IT Agents</td></tr>
+<tr><td style="padding:8px 32px 20px 32px;" bgcolor="#ffffff">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse; font-size:12.5px; border-radius:8px; overflow:hidden;">
+<tr style="background-color:#1e4f8a !important;" bgcolor="#1e4f8a">
+<td style="padding:12px 14px; color:#ffffff !important; font-weight:bold;">User</td>
+<td style="padding:12px 14px; color:#ffffff !important; font-weight:bold;" align="center">Open Tickets</td>
+<td style="padding:12px 14px; color:#ffffff !important; font-weight:bold;" align="center">Closed Tickets</td>
+</tr>
+{{SapAgentTableHtml}}
 </table></td></tr>
 
 <tr><td style="padding:4px 32px 24px 32px; font-size:11px; color:#a0a0a0 !important; line-height:1.6;" bgcolor="#ffffff">

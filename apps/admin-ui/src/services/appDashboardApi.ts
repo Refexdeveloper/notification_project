@@ -1,6 +1,7 @@
 import { apiV1Fetch, isBackendApiMode } from './backendApi';
 import { friendlyApplicationName } from '@/lib/processLabels';
 import { neCacheForEach, neCacheRead, neCacheRemove, neCacheWrite } from '@/lib/neLandingCache';
+import type { PmSlaReport } from '@/lib/pmSla';
 
 export type AppDashboardProcess = {
   process_id: string;
@@ -105,6 +106,7 @@ export type AppDashboardData = {
     opened_today?: number;
     closed_today?: number;
     status_model?: 'open_closed' | 'open_in_progress_closed';
+    sla?: PmSlaReport;
   };
   amounts?: {
     total?: number;

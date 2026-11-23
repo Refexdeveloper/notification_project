@@ -63,7 +63,8 @@ const PROFILES = {
       ticketType: 'Column_ngHfbXhmqj',
       requestId: 'Column_y4srngcUo1',
       entity: 'Column_KOIeT2FK23',
-      assignedTo: '',
+      // All_tickets may omit Assigned To column; fall back to live `_current_assigned_to`.
+      assignedTo: '_current_assigned_to',
     },
     processStagesKeys: ['Column_GooYV3HuY1', 'Column_JUGHj6d2Xj', 'Stages'],
     ticketStatusKeys: ['Statu_1', 'Column_ps84EEKkEI', 'Column_WRiZDgVSqj'],
@@ -236,9 +237,19 @@ function classify(item, profileKey, now = Date.now()) {
 
 function assigneeIds(item, profileKey) {
   const key = PROFILES[profileKey].col.assignedTo;
-  const value = key ? item?.[key] : null;
+  const value = key ? item?.[key] : (item?._current_assigned_to || null);
   const list = Array.isArray(value) ? value : (value ? [value] : []);
-  return list.map((entry) => (entry && typeof entry === 'object' ? String(entry._id || entry.id || '') : '')).filter(Boolean);
+  const ids = [];
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue;
+    const kind = String(entry.Kind || entry.kind || 'User').toLowerCase();
+    if (kind && kind !== 'user') continue;
+    const id = String(entry._id || entry.id || '').trim();
+    const email = String(entry.Email || entry.email || '').trim().toLowerCase();
+    if (id) ids.push(id);
+    if (email) ids.push(email);
+  }
+  return ids;
 }
 
 /** Pure counter — exported for tests. */

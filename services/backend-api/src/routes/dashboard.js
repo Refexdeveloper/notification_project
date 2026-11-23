@@ -2,7 +2,7 @@
 
 const express = require('express');
 const { ok, fail } = require('../lib/envelope');
-const { getPool, isDatabaseConfigured } = require('../lib/db');
+const { getPool, isDatabaseConfigured, withPoolClient, isDeadConnectionError, resetPool } = require('../lib/db');
 const { DEFAULT_REPORT_TIMEZONE } = require('../lib/reportTimezone');
 const { loadApplicationDashboard } = require('../lib/appDashboard');
 const { loadDashboardOverview } = require('../lib/dashboardOverview');
@@ -164,15 +164,13 @@ router.get('/application/:applicationId', async (req, res) => {
   }
 
   try {
-    const pool = getPool();
-    const client = await pool.connect();
-    let payload;
-    try {
-      const forceFullSql = req.query.full === '1';
-      const preferCache = !forceFullSql && req.query.fast !== '0';
-      const timeoutMs = preferCache ? 25000 : 90000;
-      await client.query(`SET LOCAL statement_timeout = ${timeoutMs}`);
-      payload = await loadApplicationDashboard(client, {
+    const forceFullSql = req.query.full === '1';
+    const preferCache = !forceFullSql && req.query.fast !== '0';
+    const timeoutMs = preferCache ? 25000 : 90000;
+    const payload = await withPoolClient(async (client) => {
+      // SET LOCAL is a no-op outside an explicit transaction — use session SET.
+      await client.query(`SET statement_timeout = ${Number(timeoutMs)}`);
+      return loadApplicationDashboard(client, {
         environment,
         applicationId,
         entity: req.query.entity,
@@ -183,13 +181,12 @@ router.get('/application/:applicationId', async (req, res) => {
         period: req.query.period,
         dateFrom: req.query.date_from || req.query.dateFrom || req.query.from,
         dateTo: req.query.date_to || req.query.dateTo || req.query.to,
+        excludeBot: req.query.exclude_bot || req.query.excludeBot,
         preferCache,
         allowStaleCache: req.query.stale !== '0',
         forceFullSql,
       });
-    } finally {
-      client.release();
-    }
+    });
     return ok(res, req.correlationId, {
       ...payload,
       generated_at: new Date().toISOString(),
@@ -248,35 +245,33 @@ router.get('/application/:applicationId/records', async (req, res) => {
       });
     }
 
-    const pool = getPool();
-    const client = await pool.connect();
-    let payload;
-    try {
-      // Same timeout pattern as app dashboard KPIs. Records used to hold a
-      // Cloud SQL connection until Cloud Run died, which emptied every table.
-      const timeoutMs = req.query.force_live === '1' || req.query.live === '1' ? 90000 : 25000;
-      await client.query(`SET LOCAL statement_timeout = ${timeoutMs}`);
-      payload = await loadApplicationRecords(client, {
-        applicationId,
-        environment,
-        entity: req.query.entity,
-        status: req.query.status,
-        search: req.query.search || req.query.q,
-        assigned: req.query.assigned || req.query.assigned_to,
-        requester: req.query.requester || req.query.requested_by,
-        dateFrom: req.query.date_from || req.query.dateFrom || req.query.from,
-        dateTo: req.query.date_to || req.query.dateTo || req.query.to,
-        limit: req.query.limit,
-        offset: req.query.offset,
-        forceLive: req.query.force_live === '1' || req.query.live === '1',
-        inventory: req.query.inventory === '1' || req.query.inventory === 'true',
-      });
-    } catch (err) {
-      try { await client.query('ROLLBACK'); } catch { /* ignore */ }
-      throw err;
-    } finally {
-      client.release();
-    }
+    // Same timeout pattern as app dashboard KPIs. Records used to hold a
+    // Cloud SQL connection until Cloud Run died, which emptied every table.
+    const timeoutMs = req.query.force_live === '1' || req.query.live === '1' ? 90000 : 25000;
+    const payload = await withPoolClient(async (client) => {
+      // SET LOCAL is a no-op outside an explicit transaction — use session SET.
+      await client.query(`SET statement_timeout = ${Number(timeoutMs)}`);
+      try {
+        return await loadApplicationRecords(client, {
+          applicationId,
+          environment,
+          entity: req.query.entity,
+          status: req.query.status,
+          search: req.query.search || req.query.q,
+          assigned: req.query.assigned || req.query.assigned_to,
+          requester: req.query.requester || req.query.requested_by,
+          dateFrom: req.query.date_from || req.query.dateFrom || req.query.from,
+          dateTo: req.query.date_to || req.query.dateTo || req.query.to,
+          limit: req.query.limit,
+          offset: req.query.offset,
+          forceLive: req.query.force_live === '1' || req.query.live === '1',
+          inventory: req.query.inventory === '1' || req.query.inventory === 'true',
+        });
+      } catch (err) {
+        try { await client.query('ROLLBACK'); } catch { /* ignore */ }
+        throw err;
+      }
+    });
     return ok(res, req.correlationId, {
       ...payload,
       generated_at: payload.generated_at || new Date().toISOString(),
@@ -288,6 +283,9 @@ router.get('/application/:applicationId/records', async (req, res) => {
     }
     if (err.code === '57014' || /statement timeout/i.test(String(err.message || ''))) {
       return fail(res, req.correlationId, 'RECORDS_TIMEOUT', 'Records query timed out — try Refresh again', 504, true);
+    }
+    if (isDeadConnectionError(err)) {
+      resetPool().catch(() => undefined);
     }
     return fail(res, req.correlationId, err.code || 'APP_RECORDS_FAILED', err.message, 500, true);
   }

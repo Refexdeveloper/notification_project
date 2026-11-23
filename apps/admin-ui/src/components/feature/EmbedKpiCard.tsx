@@ -61,6 +61,13 @@ export function neKpiSectionGridClass(count: number) {
   return neKpiBalancedGridClass(count);
 }
 
+/** One desktop row for N KPI cards (2-up on mobile). Used by IT Help Desk top strips. */
+export function neKpiSingleRowClass(count: number) {
+  const n = Math.max(1, Math.min(7, Number(count) || 1));
+  const lg = NE_KPI_LG_COLS[n] || 'lg:grid-cols-4';
+  return `${NE_KPI_GRID_BASE} grid-cols-2 ${lg}`;
+}
+
 /** Same floor as the Kissflow CEO cards. Content (bars) sets the visible height. */
 export const NE_KPI_CARD_MIN_H = 'min-h-[96px] lg:min-h-[120px]';
 

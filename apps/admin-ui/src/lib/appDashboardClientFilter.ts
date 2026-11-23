@@ -9,7 +9,7 @@ import {
   personDedupeKey,
 } from '@/lib/personName';
 import { itsmHumanName } from '@/lib/itsmRecordDisplay';
-import { isPmSlaBreached } from '@/lib/pmSla';
+import { classifyPmSla, isPmBotOrTestTask, isPmSlaBreached } from '@/lib/pmSla';
 import {
   buildEntityBucketOptions,
   buildRefexCompanyOptions,
@@ -412,7 +412,7 @@ export function pmRecordProjectKey(row: AppRecordRow): string {
 }
 
 export type PmPackKind = 'projects' | 'tasks' | 'individual' | 'subtasks';
-export type PmPackMetric = 'total' | 'open' | 'closed' | 'sla_breached';
+export type PmPackMetric = 'total' | 'open' | 'closed' | 'sla_breached' | 'at_risk' | 'projects_overdue';
 export type PmProjectState = { hasOpen: boolean; hasClosed: boolean };
 
 /** Project ID → whether it still has open tasks / any closed tasks (same rules as portfolio KPIs). */
@@ -439,15 +439,26 @@ export function pmRowMatchesPack(
   row: AppRecordRow,
   pack: { key: PmPackKind; metric: PmPackMetric },
   projectState: Map<string, PmProjectState>,
+  opts: { excludeBot?: boolean } = {},
 ): boolean {
   const pid = String(row.process_id || '');
   const bucket = pmRecordBucket(row);
   const key = pmRecordProjectKey(row);
 
+  if (opts.excludeBot && isPmBotOrTestTask(row) && (
+    pack.metric === 'sla_breached' || pack.metric === 'at_risk' || pack.metric === 'projects_overdue'
+  )) {
+    return false;
+  }
+
   if (pack.key === 'projects') {
     if (!isPmTaskProcess(pid) || !key) return false;
     const entry = projectState.get(key);
     if (!entry) return false;
+    if (pack.metric === 'projects_overdue') {
+      if (/^individual task$/i.test(key)) return false;
+      return classifyPmSla(row).reason === 'open_past';
+    }
     if (pack.metric === 'total') return true;
     if (pack.metric === 'open') return entry.hasOpen;
     return entry.hasClosed && !entry.hasOpen;
@@ -455,7 +466,8 @@ export function pmRowMatchesPack(
 
   if (pack.key === 'tasks') {
     if (!isPmTaskProcess(pid)) return false;
-    if (pack.metric === 'sla_breached') return isPmSlaBreached(row);
+    if (pack.metric === 'sla_breached') return isPmSlaBreached(row, Date.now(), opts);
+    if (pack.metric === 'at_risk') return classifyPmSla(row).reason === 'at_risk';
     if (pack.metric === 'total') return true;
     return pack.metric === 'open' ? bucket === 'open' : bucket === 'closed';
   }
@@ -468,6 +480,7 @@ export function pmRowMatchesPack(
 
   if (pack.key === 'subtasks') {
     if (!isPmSubtaskProcess(pid)) return false;
+    if (pack.metric === 'sla_breached') return isPmSlaBreached(row, Date.now(), opts);
     if (pack.metric === 'total') return true;
     return pack.metric === 'open' ? bucket === 'open' : bucket === 'closed';
   }

@@ -17,6 +17,7 @@ const {
   setWatermark,
   filterItemsSinceWatermark,
 } = require('./syncWatermark');
+const { PM_COMPLETION_DATE_FIELDS } = require('./pmSla');
 
 function mapFieldRow(field) {
   return {
@@ -136,7 +137,10 @@ async function syncProcessFields(pool, {
 
   const priorDiscovery = readFieldDiscovery(row.source_payload);
   const extracted = extractFieldsFromItems(items.length ? items : rawItems.slice(0, 50));
-  const mergedFields = mergeFieldCatalog(priorDiscovery.fields, extracted.fields);
+  let mergedFields = mergeFieldCatalog(priorDiscovery.fields, extracted.fields);
+  if (/project_sub_task|sub_task_process/i.test(String(row.process_id || ''))) {
+    mergedFields = mergeFieldCatalog(mergedFields, PM_COMPLETION_DATE_FIELDS);
+  }
   const fieldDiscovery = {
     ...buildFieldDiscoveryPayload({
       fields: mergedFields,

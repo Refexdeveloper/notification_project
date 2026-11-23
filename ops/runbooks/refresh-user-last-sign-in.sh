@@ -45,7 +45,7 @@ refresh_user_last_sign_in_fetch_one() {
   local base_url="${KISSFLOW_BASE_URL:-https://refexgroup.kissflow.com}"
   local tmp http_code
   tmp="$(mktemp)"
-  http_code="$(curl --silent --show-error --location --connect-timeout 15 --max-time 45 \
+  http_code="$(curl --silent --show-error --location --connect-timeout 15 --max-time "${REFRESH_CURL_MAX_TIME:-45}" \
     --retry 2 --retry-delay 1 \
     -H "X-Access-Key-Id: ${KISSFLOW_KEY:-}" \
     -H "X-Access-Key-Secret: ${KISSFLOW_SECRET:-}" \

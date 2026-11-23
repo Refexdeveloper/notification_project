@@ -13,6 +13,7 @@
  */
 const https = require('https');
 const { recordInPmRmcScope } = require('./entity-code');
+const { classifyPmSla, isPmSlaBreached } = require('../../backend-api/src/lib/pmSla');
 
 const host = (process.env.KISSFLOW_HOST || 'refexgroup.kissflow.com').replace(/^https?:\/\//, '');
 const accountId = process.env.KISSFLOW_ACCOUNT_ID || '';
@@ -141,6 +142,29 @@ function projectKey(raw) {
   return name || '';
 }
 
+function kissflowTimeMs(value) {
+  if (value == null || value === '') return NaN;
+  if (typeof value === 'number') {
+    if (value > 1e12) return value;
+    if (value > 1e9) return value * 1000;
+    return NaN;
+  }
+  if (typeof value === 'object') return kissflowTimeMs(value.v ?? value.dv ?? value.Value);
+  const ms = Date.parse(String(value).trim());
+  return Number.isFinite(ms) ? ms : NaN;
+}
+
+function taskEndMs(raw) {
+  return kissflowTimeMs(
+    raw?.End_Date ?? raw?.fetch_End_date ?? raw?.end_date ?? raw?.Deadline ?? raw?.SLA_Deadline,
+  );
+}
+
+/** Open past the due date, or closed after the due date. Dates are Asia/Kolkata calendar days. */
+function isTaskSlaBreached(raw, nowMs = Date.now()) {
+  return isPmSlaBreached(raw, nowMs);
+}
+
 function bucketCounts(items) {
   let total = items.length;
   let pending = 0;
@@ -199,6 +223,19 @@ async function main() {
   const individualBuckets = bucketCounts(individual);
   const linkedBuckets = bucketCounts(linked);
   const subBuckets = bucketCounts(subtasks);
+  const taskSla = tasks.filter((row) => isTaskSlaBreached(row)).length;
+  const subtaskSla = subtasks.filter((row) => isTaskSlaBreached(row)).length;
+  const atRiskTasks = tasks.filter((row) => classifyPmSla(row).reason === 'at_risk').length;
+  const overdueProjects = new Set();
+  for (const row of tasks) {
+    const key = projectKey(row);
+    if (!key || /^individual task$/i.test(key)) continue;
+    if (classifyPmSla(row).reason === 'open_past') overdueProjects.add(key);
+  }
+  const completionSynced = [...tasks, ...subtasks].some((row) => {
+    const cls = classifyPmSla(row);
+    return cls.reason === 'closed_late' || cls.reason === 'closed_on_time';
+  });
 
   process.stdout.write(
     JSON.stringify({
@@ -210,6 +247,13 @@ async function main() {
       total_tasks: taskBuckets.total,
       pending_tasks: taskBuckets.pending,
       completed_tasks: taskBuckets.completed,
+      sla_breached_tasks: taskSla,
+      sla_breached_subtasks: subtaskSla,
+      at_risk_tasks: atRiskTasks,
+      projects_overdue: overdueProjects.size,
+      sla_late_note: completionSynced
+        ? ''
+        : 'Late completions not tracked (completion date not synced)',
       linked_tasks: linkedBuckets.total,
       linked_pending: linkedBuckets.pending,
       linked_completed: linkedBuckets.completed,
@@ -226,7 +270,11 @@ async function main() {
   );
 }
 
-main().catch((err) => {
-  console.error(err.message || err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(err.message || err);
+    process.exit(1);
+  });
+}
+
+module.exports = { isTaskSlaBreached, kissflowTimeMs };

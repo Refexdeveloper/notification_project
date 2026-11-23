@@ -71,6 +71,27 @@ function splitAmountLabel(split: ExpenseSplit): string {
   return amount;
 }
 
+function toMs(value: unknown): number {
+  if (!value) return NaN;
+  const ms = Date.parse(String(value));
+  return Number.isFinite(ms) ? ms : NaN;
+}
+
+/** Expense Management SLA — Kissflow Deadline (mapped to expected_at), past due while open. */
+export function isEmsSlaBreached(row: AppRecordRow, nowMs: number = Date.now()): boolean {
+  const due = toMs(row.expected_at ?? row.deadline ?? row.Deadline);
+  if (!Number.isFinite(due)) return false;
+  const status = String(row.status || row.status_raw || '').toLowerCase();
+  if (status.includes('complet') || status === 'closed' || status === 'done' || status.includes('reject')) {
+    return false;
+  }
+  return due < nowMs;
+}
+
+export function countEmsSlaBreached(rows: AppRecordRow[], nowMs: number = Date.now()): number {
+  return (rows || []).filter((row) => isEmsSlaBreached(row, nowMs)).length;
+}
+
 /** Unique extras only. Empty tiles are dropped by the panel. */
 export function emsExpandTiles(row: AppRecordRow): Array<{ label: string; value: string }> {
   const splits = expenseSplits(row);

@@ -369,3 +369,58 @@ export function recordMatchesCompany(
     || resolveCompanyIdFromText(row.assignee_company_key);
   return fallback === filter;
 }
+
+/** True when a company label/id belongs under the active Entity bucket filter. */
+export function companyBelongsToEntity(companyLabelOrId: string, entityFilter: string): boolean {
+  const entity = String(entityFilter || 'all').trim().toLowerCase();
+  if (!entity || entity === 'all') return true;
+  const hay = normalizeCompanyText(companyLabelOrId);
+  if (!hay) return false;
+  if (entity === 'extrovis') {
+    return (
+      hay.includes('extrovis')
+      || hay.includes('modepro')
+      || hay.includes('mode pro')
+      || hay.includes('kavis')
+      || hay.includes('pharmacare')
+      || hay.includes('pharma pack')
+      || hay.includes('pharmapack')
+    );
+  }
+  if (entity === 'venwind') return hay.includes('venwind');
+  if (entity === 'refex') {
+    if (hay.includes('venwind') || hay.includes('extrovis') || hay.includes('modepro') || hay.includes('kavis')) {
+      return false;
+    }
+    return true;
+  }
+  const id = resolveCompanyIdFromText(companyLabelOrId) || companyIdFromLabel(companyLabelOrId);
+  return companiesForEntityBucket(entity).some(
+    (c) => c.id === id || normalizeCompanyText(c.label) === hay,
+  );
+}
+
+/** Roster / adoption user match for the Company filter (legal company stamp). */
+export function userMatchesCompanyFilter(
+  user: {
+    company?: unknown;
+    company_key?: unknown;
+    company_name?: unknown;
+  },
+  companyFilter: string,
+  itsmCompanyMode = true,
+): boolean {
+  const filter = String(companyFilter || 'all').trim();
+  if (!filter || filter === 'all') return true;
+  const stamped = String(user.company || user.company_name || user.company_key || '').trim();
+  if (!stamped) return false;
+  return recordMatchesCompany(
+    {
+      company: user.company,
+      company_name: user.company_name || user.company,
+      company_key: user.company_key,
+    },
+    filter,
+    itsmCompanyMode,
+  );
+}

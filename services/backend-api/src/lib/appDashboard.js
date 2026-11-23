@@ -24,6 +24,7 @@ const {
 const { isDraftSql } = require('./appRecords');
 const { extraProcessIdsForApplication } = require('./leadScope');
 const { buildPmPortfolioFromRecords, projectKeySql } = require('./pmPortfolio');
+const { buildPmSlaReport, ownerGroupKey } = require('./pmSla');
 const { resolveCompanyIdFromText, normalizeCompanyText } = require('./refexCompanies');
 
 const BOARD_DISPLAY_NAMES = {
@@ -203,7 +204,8 @@ function usersMisFromLiveRecords(records, users, {
     if (!recordMatchesEntityFilter(r, entityFilter, { itsmCompanyMode, userCompanyMap })) continue;
     if (!recordMatchesUserFilter(r, userFilter, userLookup)) continue;
     if (!recordInDateRange(r, dateFrom, dateTo)) continue;
-    const key = String(r.assignee_id || r.assignee_email || r.assigned_to || '').trim().toLowerCase();
+    const idKey = String(r.assignee_id || r.assignee_email || '').trim().toLowerCase();
+    const key = idKey || ownerGroupKey(r.assigned_to);
     if (!key || key === '—') continue;
     const bucket = String(r.status || '').toLowerCase();
     const row = byKey.get(key) || { open: 0, closed: 0, rejected: 0, total: 0, assigned_name: r.assigned_to };
@@ -830,10 +832,19 @@ function misOwnerKeyFullSql(alias = 'f') {
       ELSE NULL
     END,
     NULLIF(trim(${alias}.source_payload->'Lead_Owner'->>'_id'), ''),
-    NULLIF(trim(${alias}.source_payload->'Sales_Person'->>'_id'), ''),
-    NULLIF(trim(${alias}.source_payload->'Sales_Person'->>'Id'), ''),
+    CASE
+      WHEN lower(coalesce(${alias}.source_payload->'Sales_Person'->>'Name', '')) ~ '(alignment|city wise|city-wise)'
+        THEN NULL
+      ELSE NULLIF(trim(${alias}.source_payload->'Sales_Person'->>'_id'), '')
+    END,
+    CASE
+      WHEN lower(coalesce(${alias}.source_payload->'Sales_Person'->>'Name', '')) ~ '(alignment|city wise|city-wise)'
+        THEN NULL
+      ELSE NULLIF(trim(${alias}.source_payload->'Sales_Person'->>'Id'), '')
+    END,
     CASE
       WHEN jsonb_typeof(${alias}.source_payload->'Sales_Person') = 'string'
+       AND lower(trim(${alias}.source_payload->>'Sales_Person')) !~ '(alignment|city wise|city-wise)'
         THEN NULLIF(trim(${alias}.source_payload->>'Sales_Person'), '')
       ELSE NULL
     END,
@@ -1130,6 +1141,7 @@ async function buildDashboardFromEngagementCache(pool, ctx) {
     dataformIds,
     datasetIds,
     allowStale,
+    excludeBot,
   } = ctx;
 
   const cache = await loadApplicationEngagementCache(pool, environment, applicationId);
@@ -1399,6 +1411,7 @@ async function buildDashboardFromEngagementCache(pool, ctx) {
       opened_today: Number(totals.opened_today || 0),
       closed_today: Number(totals.closed_today || 0),
       status_model: 'open_closed',
+      sla: pm ? buildPmSlaReport(filteredRecords, { excludeBot }) : undefined,
     },
     by_entity: byEntity,
     by_process,
@@ -1434,6 +1447,7 @@ async function loadApplicationDashboard(pool, opts) {
   const period = normalizePeriod(opts.period);
   const dateFrom = String(opts.dateFrom || '').trim();
   const dateTo = String(opts.dateTo || '').trim();
+  const excludeBot = opts.excludeBot === true || String(opts.excludeBot || '') === '1';
   const effectivePeriod = period === 'custom' || dateFrom || dateTo
     ? (period === 'all' && (dateFrom || dateTo) ? 'custom' : period)
     : period;
@@ -1500,6 +1514,7 @@ async function loadApplicationDashboard(pool, opts) {
       dataformIds,
       datasetIds,
       allowStale: opts.allowStaleCache === true || solar,
+      excludeBot,
     });
     // Do not Kissflow Get-all-items on dashboard GET. Incremental sync / Refresh
     // updates engagement_cache; landing falls through to PostgreSQL snapshot.
@@ -1788,6 +1803,27 @@ SELECT
           count(*) FILTER (WHERE status_bucket = 'rejected')::int AS rejected
         FROM (
           SELECT
+            status_bucket,
+            CASE
+              WHEN ${lead ? 'true' : 'false'}
+               AND (
+                 lower(regexp_replace(COALESCE(owner_name, ''), '[^a-zA-Z0-9]+', '', 'g')) = 'raghulje'
+                 OR lower(COALESCE(owner_key, '')) IN ('raghul.je@refex.co.in', 'uscyvwuplhvm')
+               )
+              THEN 'unassigned'
+              ELSE owner_key
+            END AS owner_key,
+            CASE
+              WHEN ${lead ? 'true' : 'false'}
+               AND (
+                 lower(regexp_replace(COALESCE(owner_name, ''), '[^a-zA-Z0-9]+', '', 'g')) = 'raghulje'
+                 OR lower(COALESCE(owner_key, '')) IN ('raghul.je@refex.co.in', 'uscyvwuplhvm')
+               )
+              THEN 'Unassigned'
+              ELSE owner_name
+            END AS owner_name
+          FROM (
+          SELECT
             f.status_bucket,
             ${misOwnerKeySql} AS owner_key,
             COALESCE(
@@ -1796,12 +1832,17 @@ SELECT
               NULLIF(trim(f.source_payload->'AssignedTo'->>'Name'), ''),
               NULLIF(trim(f.source_payload->'Owner'->>'Name'), ''),
               NULLIF(trim(f.source_payload->'Lead_Owner'->>'Name'), ''),
-              NULLIF(trim(f.source_payload->'Sales_Person'->>'Name'), ''),
+              CASE
+                WHEN lower(trim(f.source_payload->'Sales_Person'->>'Name')) ~ '(alignment|city wise|city-wise)'
+                  THEN NULL
+                ELSE NULLIF(trim(f.source_payload->'Sales_Person'->>'Name'), '')
+              END,
               NULLIF(trim(f.source_payload->'_current_assigned_to'->>'Name'), ''),
               ${itsm ? "NULL" : "NULLIF(trim(f.source_payload->'_created_by'->>'Name'), '')"},
               ${itsm ? "NULL" : 'f.requester_name'}
             ) AS owner_name
           FROM filtered f
+          ) named
         ) owned
         WHERE owner_key IS NOT NULL AND owner_key <> ''
         GROUP BY owner_key
@@ -1816,6 +1857,39 @@ SELECT
         LIMIT 1
       ) au ON true
       WHERE ic.total > 0
+        AND NOT (
+          ${itsm ? 'true' : 'false'}
+          AND (
+            lower(regexp_replace(COALESCE(au.user_name, ic.owner_name, ''), '[^a-zA-Z0-9]+', '', 'g')) IN (
+              'ithelpdesk', 'itsmbot', 'itsmsa', 'itagents', 'itagentsextrovis'
+            )
+            OR lower(COALESCE(au.email, '')) LIKE 'helpdesk@%'
+          )
+        )
+        AND (
+          NOT (${itsm ? 'true' : 'false'})
+          OR NOT EXISTS (
+            SELECT 1
+            FROM engagement_reporting.principal p_agent
+            WHERE p_agent.is_current = true
+              AND p_agent.principal_type = 'APP_ROLE'
+              AND lower(p_agent.principal_name) = 'it agents refex'
+          )
+          OR EXISTS (
+            SELECT 1
+            FROM engagement_reporting.principal_user pu_agent
+            JOIN engagement_reporting.principal p_agent
+              ON p_agent.environment = pu_agent.environment
+             AND p_agent.application_id = pu_agent.application_id
+             AND p_agent.principal_id = pu_agent.principal_id
+             AND p_agent.principal_type = pu_agent.principal_type
+             AND p_agent.is_current = true
+            WHERE pu_agent.valid_to IS NULL
+              AND pu_agent.principal_type = 'APP_ROLE'
+              AND lower(p_agent.principal_name) = 'it agents refex'
+              AND pu_agent.user_id = COALESCE(au.user_id, ic.owner_key)
+          )
+        )
       ORDER BY 9 DESC, 5 DESC, 2
       LIMIT 200
     ) u
@@ -2961,6 +3035,17 @@ SELECT
       opened_today: Number(liveTotals?.opened_today || 0),
       closed_today: Number(liveTotals?.closed_today || 0),
       status_model: 'open_closed',
+      sla: pm
+        ? buildPmSlaReport(
+          (Array.isArray(cacheRecords) ? cacheRecords : []).filter((r) => (
+            recordMatchesEntityFilter(r, entityFilter)
+            && recordMatchesUserFilter(r, userFilter)
+            && recordMatchesProcessFilter(r, processIdFilter)
+            && recordInDateRange(r, periodScoped ? dateFrom : undefined, periodScoped ? dateTo : undefined)
+          )),
+          { excludeBot },
+        )
+        : undefined,
     },
     by_entity: byEntity,
     by_process,

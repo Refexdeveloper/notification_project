@@ -202,6 +202,22 @@ REPORT_ITEM_CREATED_AT_I_SQL="$(report_item_created_at_sql i.source_payload)"
 REPORT_ITEM_COMPLETED_AT_I_SQL="$(report_item_completed_at_sql i.source_payload 'i.')"
 REPORT_IST_TODAY_SQL="(now() AT TIME ZONE 'Asia/Kolkata')::date"
 
+# One compact JSON object, safe for jq --argjson.
+# A second document, a raw newline, or other invalid text becomes {}.
+report_json_object() {
+  local raw="${1:-}"
+  local out=""
+  if [[ -n "${raw}" ]]; then
+    out="$(printf '%s' "${raw}" | jq -c -s '.[0] | if type == "object" then . else {} end' 2>/dev/null || true)"
+  fi
+  out="${out//$'\n'/}"
+  if [[ -z "${out}" || "${out}" != "{"* ]]; then
+    printf '%s' '{}'
+  else
+    printf '%s' "${out}"
+  fi
+}
+
 # Overlay ticket KPIs from live Kissflow list (Lead Tracker pattern).
 # Sets REPORT_LIVE_* counts and REPORT_LIVE_SOURCE_JSON (source_all / source_opened_today).
 # Args: process_id, application_id (optional), entity_filter (optional).
@@ -215,6 +231,13 @@ report_live_today_kpis() {
   REPORT_LIVE_OPEN_TICKETS=""
   REPORT_LIVE_CLOSED_TICKETS=""
   REPORT_LIVE_SOURCE_JSON=""
+  REPORT_LIVE_BY_USER_OPEN_JSON=""
+  REPORT_LIVE_BY_USER_CLOSED_JSON=""
+  REPORT_LIVE_BY_USER_PEOPLE_JSON=""
+  REPORT_LIVE_SAP_TICKETS=""
+  REPORT_LIVE_SAP_OPEN=""
+  REPORT_LIVE_SAP_CLOSED=""
+  REPORT_LIVE_SAP_AGENTS_JSON=""
   [[ -n "${process_id}" ]] || return 1
   local script="${REPO_ROOT:-}/services/engagement-pipeline/scripts/count-live-today-kpis.js"
   if [[ ! -f "${script}" ]]; then
@@ -224,12 +247,13 @@ report_live_today_kpis() {
   command -v node >/dev/null 2>&1 || return 1
   local json
   # Cap live pull so a hung Kissflow page cannot block the whole scheduled email.
+  local timeout_sec="${LIVE_KPI_TIMEOUT_SEC:-180}"
   if command -v timeout >/dev/null 2>&1; then
     json="$(
       PROCESS_ID="${process_id}" \
       APPLICATION_ID="${application_id}" \
       ENTITY_FILTER="${entity_filter}" \
-      timeout -k 10s 180s node "${script}" 2>/dev/null
+      timeout -k 10s "${timeout_sec}" node "${script}" 2>/dev/null
     )" || return 1
   else
     json="$(
@@ -245,6 +269,19 @@ report_live_today_kpis() {
   REPORT_LIVE_OPEN_TICKETS="$(jq -r '.open_tickets // empty' <<< "${json}" 2>/dev/null || true)"
   REPORT_LIVE_CLOSED_TICKETS="$(jq -r '.closed_tickets // empty' <<< "${json}" 2>/dev/null || true)"
   REPORT_LIVE_SOURCE_JSON="$(jq -c '{source_all:(.source_all//{}),source_open:(.source_open//{}),source_opened_today:(.source_opened_today//{})}' <<< "${json}" 2>/dev/null || true)"
+  REPORT_LIVE_BY_USER_OPEN_JSON="$(report_json_object "$(jq -c '.by_user_open // {}' <<< "${json}" 2>/dev/null || true)")"
+  REPORT_LIVE_BY_USER_CLOSED_JSON="$(report_json_object "$(jq -c '.by_user_closed // {}' <<< "${json}" 2>/dev/null || true)")"
+  REPORT_LIVE_BY_USER_PEOPLE_JSON="$(jq -c '.by_user_people // []' <<< "${json}" 2>/dev/null || true)"
+  if [[ "${REPORT_LIVE_BY_USER_PEOPLE_JSON}" != \[* ]]; then
+    REPORT_LIVE_BY_USER_PEOPLE_JSON='[]'
+  fi
+  REPORT_LIVE_SAP_TICKETS="$(jq -r '.sap_tickets // 0' <<< "${json}" 2>/dev/null || true)"
+  REPORT_LIVE_SAP_OPEN="$(jq -r '.sap_open // 0' <<< "${json}" 2>/dev/null || true)"
+  REPORT_LIVE_SAP_CLOSED="$(jq -r '.sap_closed // 0' <<< "${json}" 2>/dev/null || true)"
+  REPORT_LIVE_SAP_AGENTS_JSON="$(jq -c '.sap_agents // []' <<< "${json}" 2>/dev/null || true)"
+  if [[ "${REPORT_LIVE_SAP_AGENTS_JSON}" != \[* ]]; then
+    REPORT_LIVE_SAP_AGENTS_JSON='[]'
+  fi
   [[ -n "${REPORT_LIVE_OPENED_TODAY}${REPORT_LIVE_CLOSED_TODAY}${REPORT_LIVE_TOTAL_TICKETS}" ]] || return 1
   return 0
 }
@@ -282,7 +319,7 @@ report_live_itsm_sla() {
   fi
   REPORT_LIVE_SLA_OPEN="$(jq -r '.sla_breached_open // empty' <<< "${json}" 2>/dev/null || true)"
   REPORT_LIVE_SLA_CLOSED="$(jq -r '.sla_breached_closed // empty' <<< "${json}" 2>/dev/null || true)"
-  REPORT_LIVE_SLA_BY_USER_JSON="$(jq -c '.by_user // {}' <<< "${json}" 2>/dev/null || true)"
+  REPORT_LIVE_SLA_BY_USER_JSON="$(report_json_object "$(jq -c '.by_user // {}' <<< "${json}" 2>/dev/null || true)")"
   [[ "${REPORT_LIVE_SLA_OPEN}" =~ ^[0-9]+$ && "${REPORT_LIVE_SLA_CLOSED}" =~ ^[0-9]+$ ]] || return 1
   return 0
 }

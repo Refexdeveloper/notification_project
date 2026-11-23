@@ -126,7 +126,7 @@ ORDER BY ru.user_name ASC NULLS LAST
 async function loadUserManagement(pool, environment = 'production') {
   const client = await pool.connect();
   try {
-    await client.query('SET LOCAL statement_timeout = 45000');
+    await client.query('SET statement_timeout = 45000');
     const { rows } = await client.query(USER_MGMT_SQL, [environment]);
     const byId = new Map();
 

@@ -91,7 +91,15 @@ if [[ "${ENTITY_CODE_MODE}" == "ril_rmc" ]]; then
       'pending_tasks', count(*) FILTER (WHERE i.process_status = 'InProgress'),
       'completed_tasks', count(*) FILTER (WHERE i.process_status = 'Completed'),
       'opened_today', 0,
-      'closed_today', 0
+      'closed_today', 0,
+      'sla_breached', count(*) FILTER (
+        WHERE i.process_status = 'InProgress'
+          AND COALESCE(
+            $(report_kf_ts_sql "i.source_payload->'Deadline'"),
+            $(report_kf_ts_sql "i.source_payload->'ExpectedAt'"),
+            $(report_kf_ts_sql "i.source_payload->'Expected_At'")
+          ) < now()
+      )
     )
     FROM engagement_reporting.item i, latest l
     WHERE i.snapshot_run_id = l.snapshot_run_id
@@ -99,7 +107,7 @@ if [[ "${ENTITY_CODE_MODE}" == "ril_rmc" ]]; then
       AND (${ENTITY_CODE_SQL});
   " 2>/dev/null | tr -d '\r' || true)"
   if ! jq -e . >/dev/null 2>&1 <<< "${PM_SUMMARY_JSON:-}"; then
-    PM_SUMMARY_JSON='{"total_tasks":0,"pending_tasks":0,"completed_tasks":0,"opened_today":0,"closed_today":0}'
+    PM_SUMMARY_JSON='{"total_tasks":0,"pending_tasks":0,"completed_tasks":0,"opened_today":0,"closed_today":0,"sla_breached":0}'
   fi
   PM_TOTAL="$(jq -r '.total_tasks // 0' <<< "${PM_SUMMARY_JSON}")"
   PM_PENDING="$(jq -r '.pending_tasks // 0' <<< "${PM_SUMMARY_JSON}")"
@@ -214,6 +222,8 @@ MIS_PENDING_JSON="$(report_mis_pending_detail_json "'${PM_APP_ID}'" "'${PM_PROCE
   RIL_SEED="$(report_template_repo_root)/db/seeds/expense-ril-rmc-template.html"
   [[ -f "${RIL_SEED}" ]] || stop "Missing ${RIL_SEED}"
   cp "${RIL_SEED}" "${TEMPLATE_SRC}"
+  PM_SLA_BREACHED="$(jq -r '.sla_breached // 0' <<< "${PM_SUMMARY_JSON}")"
+  [[ "${PM_SLA_BREACHED}" =~ ^[0-9]+$ ]] || PM_SLA_BREACHED=0
   jq -n \
     --arg ReportTitle "RMC - Expense Management - Report" \
     --arg ReportDate "${GENERATED_AT_DISPLAY}" \
@@ -222,6 +232,7 @@ MIS_PENDING_JSON="$(report_mis_pending_detail_json "'${PM_APP_ID}'" "'${PM_PROCE
     --arg CompletedTasks "${PM_COMPLETED}" \
     --arg OpenedToday "0" \
     --arg ClosedToday "0" \
+    --arg SlaBreachedTotal "${PM_SLA_BREACHED:-0}" \
     --arg TotalUsers "${PM_TOTAL_USERS}" \
     --arg SignedInToday "${PM_SIGNED_IN_TODAY}" \
     --arg UserTableHtml "${PM_ROWS_HTML}" \
@@ -234,6 +245,7 @@ MIS_PENDING_JSON="$(report_mis_pending_detail_json "'${PM_APP_ID}'" "'${PM_PROCE
       ReportTitle:$ReportTitle, ReportDate:$ReportDate, EntityCode:$EntityCode, EntityName:$EntityName, EntityScope:$EntityScope,
       TotalTasks:$TotalTasks, PendingTasks:$PendingTasks, CompletedTasks:$CompletedTasks,
       TotalClaims:$TotalTasks, PendingClaims:$PendingTasks, ClosedClaims:$CompletedTasks,
+      SlaBreachedTotal:$SlaBreachedTotal,
       OpenedToday:$OpenedToday, ClosedToday:$ClosedToday, TotalUsers:$TotalUsers, SignedInToday:$SignedInToday,
       UserTableHtml:$UserTableHtml, PendingDetailHtml:$PendingDetailHtml, ReportBody:$ReportBody
     }' > "${VARS_JSON}"
@@ -262,7 +274,13 @@ tasks AS (
     process_status,
     current_step,
     (${REPORT_ITEM_CREATED_AT_SQL}) AS created_at,
-    (${REPORT_ITEM_COMPLETED_AT_SQL}) AS completed_at
+    (${REPORT_ITEM_COMPLETED_AT_SQL}) AS completed_at,
+    -- Expense dashboard SLA: Kissflow Deadline (open + past due).
+    COALESCE(
+      $(report_kf_ts_sql "source_payload->'Deadline'"),
+      $(report_kf_ts_sql "source_payload->'ExpectedAt'"),
+      $(report_kf_ts_sql "source_payload->'Expected_At'")
+    ) AS deadline_at
   FROM engagement_reporting.item i, latest l
   WHERE i.snapshot_run_id = l.snapshot_run_id
     AND i.process_id = '${PM_PROCESS_ID}'
@@ -329,6 +347,12 @@ SELECT json_build_object(
     SELECT count(*) FROM tasks
     WHERE completed_at IS NOT NULL
       AND (completed_at AT TIME ZONE 'Asia/Kolkata')::date = (now() AT TIME ZONE 'Asia/Kolkata')::date
+  ),
+  'sla_breached', (
+    SELECT count(*) FROM tasks
+    WHERE process_status = 'InProgress'
+      AND deadline_at IS NOT NULL
+      AND deadline_at < now()
   ),
   'total_app_users', (SELECT count(*) FROM pm_app_users),
   'signed_in_today', (
@@ -482,6 +506,7 @@ PM_PENDING="$(jq -r '.pending_tasks // 0' <<< "${PM_SUMMARY_JSON}")"
 PM_COMPLETED="$(jq -r '.completed_tasks // 0' <<< "${PM_SUMMARY_JSON}")"
 PM_OPENED_TODAY="$(jq -r '.opened_today // 0' <<< "${PM_SUMMARY_JSON}")"
 PM_CLOSED_TODAY="$(jq -r '.closed_today // 0' <<< "${PM_SUMMARY_JSON}")"
+PM_SLA_BREACHED="$(jq -r '.sla_breached // 0' <<< "${PM_SUMMARY_JSON}")"
 if report_live_today_kpis "${PROCESS_ID:-${PM_PROCESS_ID}}" "${APPLICATION_ID:-${PM_APP_ID}}" "${ENTITY_FILTER:-}"; then
   log "Live Kissflow ticket KPIs: total=${REPORT_LIVE_TOTAL_TICKETS:-?} open=${REPORT_LIVE_OPEN_TICKETS:-?} closed=${REPORT_LIVE_CLOSED_TICKETS:-?} opened_today=${REPORT_LIVE_OPENED_TODAY:-?}"
   PM_OPENED_TODAY="$(report_prefer_live_today "${PM_OPENED_TODAY}" "${REPORT_LIVE_OPENED_TODAY}")"
@@ -543,6 +568,7 @@ jq -n \
   --arg ClosedToday "${PM_CLOSED_TODAY}" \
   --arg TotalUsers "${PM_TOTAL_USERS}" \
   --arg SignedInToday "${PM_SIGNED_IN_TODAY}" \
+  --arg SlaBreachedTotal "${PM_SLA_BREACHED:-0}" \
   --arg UserTableHtml "${PM_ROWS_HTML}" \
   --arg PendingDetailHtml "${PENDING_DETAIL_HTML}" \
   --arg ReportBody "${REPORT_BODY}" \
@@ -558,6 +584,7 @@ jq -n \
     TotalClaims: $TotalTasks,
     PendingClaims: $PendingTasks,
     ClosedClaims: $CompletedTasks,
+    SlaBreachedTotal: $SlaBreachedTotal,
     TotalLeads: $TotalTasks,
     OpenLeads: $PendingTasks,
     ClosedLeads: $CompletedTasks,

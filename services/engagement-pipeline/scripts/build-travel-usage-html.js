@@ -13,16 +13,19 @@ const PROCESS_ORDER = [
     id: 'Travel_Management_A02',
     label: 'Travel Request',
     subtitle: 'Travel Management Process',
+    slaHint: 'Air · created after departure',
   },
   {
     id: 'Advance_Payment_Request_Process_A01',
     label: 'Travel Advance',
     subtitle: 'Advance Payment Request Process',
+    slaHint: 'Open · past SLA deadline',
   },
   {
     id: 'Expense_Management_A03',
     label: 'Travel Expense',
     subtitle: 'Expense Management Process',
+    slaHint: 'Open · past SLA deadline',
   },
 ];
 
@@ -91,7 +94,7 @@ function bodyCell(value, opts = {}) {
   return `<td style="padding:10px 8px; border-bottom:1px solid #ececea; color:${color} !important;"${align}>${inner}</td>`;
 }
 
-function kpiCard(value, label, tone, width = '23%') {
+function kpiCard(value, label, tone, width = '23%', hint = '') {
   const tones = {
     blue: {
       bg: 'linear-gradient(180deg,#ffffff 0%,#f2f6fb 100%)',
@@ -121,6 +124,9 @@ function kpiCard(value, label, tone, width = '23%') {
     `<td width="${width}" align="center" valign="top" style="background:${t.bg} !important; border:1px solid ${t.border}; border-radius:8px; padding:16px 4px; box-shadow:0 2px 6px rgba(0,0,0,0.05);">` +
     `<div style="font-size:22px; font-weight:bold; color:${valueColor} !important;">${esc(value)}</div>` +
     `<div style="font-size:10px; color:${t.label} !important; margin-top:5px; font-weight:bold; text-transform:uppercase; letter-spacing:0.3px;">${esc(label)}</div>` +
+    (hint
+      ? `<div style="font-size:9px; color:${t.label} !important; margin-top:2px; line-height:1.25;">${esc(hint)}</div>`
+      : '') +
     '</td>'
   );
 }
@@ -135,6 +141,7 @@ function processSectionsHtml(byProcess) {
     const pending = n(row.pending);
     const completed = n(row.completed);
     const rejected = n(row.rejected);
+    const sla = n(row.sla_breached);
     const rowLabel = `${index + 1}. ${meta.label}`;
     return (
       `<tr><td style="padding:18px 32px 4px 32px;" bgcolor="#ffffff">` +
@@ -143,13 +150,15 @@ function processSectionsHtml(byProcess) {
       `</td></tr>` +
       `<tr><td style="padding:8px 32px 4px 32px;" bgcolor="#ffffff">` +
       `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>` +
-      kpiCard(total, 'Total', 'blue') +
+      kpiCard(total, 'Total', 'blue', '18%') +
       '<td width="2%"></td>' +
-      kpiCard(pending, 'In Progress', 'amber') +
+      kpiCard(pending, 'In Progress', 'amber', '18%') +
       '<td width="2%"></td>' +
-      kpiCard(completed, 'Completed', 'green') +
+      kpiCard(completed, 'Completed', 'green', '18%') +
       '<td width="2%"></td>' +
-      kpiCard(rejected, 'Rejected', 'red') +
+      kpiCard(rejected, 'Rejected', 'red', '18%') +
+      '<td width="2%"></td>' +
+      kpiCard(sla, 'SLA Breached', 'red', '18%', meta.slaHint) +
       `</tr></table></td></tr>`
     );
   }).join('');

@@ -206,17 +206,34 @@ for addr in "${RCPT[@]}"; do
   CURL_RCPT+=(--mail-rcpt "${addr}")
 done
 
-if curl --silent --show-error \
-  --url "smtps://smtp.gmail.com:465" \
-  --ssl-reqd \
-  --mail-from "${FROM_EMAIL}" \
-  "${CURL_RCPT[@]}" \
-  --user "${SMTP_USER}:${SMTP_APP_PASSWORD}" \
-  --upload-file "${MIME_FILE}"; then
-  STATUS="SENT"
-  log "Email sent successfully to ${TO_HEADER_VALUE}"
-else
-  STATUS="FAILED"
+smtp_send() {
+  curl --silent --show-error \
+    --url "smtps://smtp.gmail.com:465" \
+    --ssl-reqd \
+    --mail-from "${FROM_EMAIL}" \
+    "${CURL_RCPT[@]}" \
+    --user "${SMTP_USER}:${SMTP_APP_PASSWORD}" \
+    --upload-file "${MIME_FILE}"
+}
+
+STATUS="FAILED"
+for attempt in 1 2 3; do
+  curl_status=0
+  smtp_send || curl_status=$?
+  if [[ "${curl_status}" -eq 0 ]]; then
+    STATUS="SENT"
+    log "Email sent successfully to ${TO_HEADER_VALUE}"
+    break
+  fi
+  log "Email send attempt ${attempt} failed (curl ${curl_status})"
+  # 67 = Gmail login denied under concurrent sends. 7/28/35/55/56 are transient SMTP drops.
+  if [[ "${attempt}" -lt 3 && "${curl_status}" =~ ^(7|28|35|55|56|67)$ ]]; then
+    sleep $((attempt * 20))
+    continue
+  fi
+  break
+done
+if [[ "${STATUS}" != "SENT" ]]; then
   log "Email send FAILED"
 fi
 

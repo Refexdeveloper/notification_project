@@ -211,6 +211,10 @@ SELECT COALESCE(json_agg(t), '[]'::json) FROM (
   PM_TOTAL_SUBTASKS="0"
   PM_PENDING_SUBTASKS="0"
   PM_COMPLETED_SUBTASKS="0"
+  PM_SLA_TASKS="0"
+  PM_SLA_SUBTASKS="0"
+  PM_AT_RISK="0"
+  PM_SLA_NOTE=""
   RMC_PORTFOLIO_SCRIPT="$(report_template_repo_root)/services/engagement-pipeline/scripts/count-pm-portfolio-kpis.js"
   if [[ -f "${RMC_PORTFOLIO_SCRIPT}" ]] && command -v node >/dev/null 2>&1 && PM_PORTFOLIO_JSON="$(
     PROCESS_ID="${PM_PROCESS_ID}" \
@@ -234,6 +238,10 @@ SELECT COALESCE(json_agg(t), '[]'::json) FROM (
     PM_TOTAL_SUBTASKS="$(jq -r '.total_subtasks // 0' <<< "${PM_PORTFOLIO_JSON}")"
     PM_PENDING_SUBTASKS="$(jq -r '.pending_subtasks // 0' <<< "${PM_PORTFOLIO_JSON}")"
     PM_COMPLETED_SUBTASKS="$(jq -r '.completed_subtasks // 0' <<< "${PM_PORTFOLIO_JSON}")"
+    PM_SLA_TASKS="$(jq -r '.sla_breached_tasks // 0' <<< "${PM_PORTFOLIO_JSON}")"
+    PM_SLA_SUBTASKS="$(jq -r '.sla_breached_subtasks // 0' <<< "${PM_PORTFOLIO_JSON}")"
+    PM_AT_RISK="$(jq -r '.at_risk_tasks // 0' <<< "${PM_PORTFOLIO_JSON}")"
+    PM_SLA_NOTE="$(jq -r '.sla_late_note // ""' <<< "${PM_PORTFOLIO_JSON}")"
   else
     log "RIL_RMC live PM portfolio unavailable — using snapshot task totals"
   fi
@@ -265,6 +273,10 @@ SELECT COALESCE(json_agg(t), '[]'::json) FROM (
     --arg TotalSubTasks "${PM_TOTAL_SUBTASKS}" \
     --arg PendingSubTasks "${PM_PENDING_SUBTASKS}" \
     --arg CompletedSubTasks "${PM_COMPLETED_SUBTASKS}" \
+    --arg SlaBreachedTasks "${PM_SLA_TASKS:-0}" \
+    --arg SlaBreachedSubTasks "${PM_SLA_SUBTASKS:-0}" \
+    --arg AtRiskTasks "${PM_AT_RISK:-0}" \
+    --arg SlaLateNote "${PM_SLA_NOTE:-}" \
     --arg OpenedToday "${PM_OPENED_TODAY}" \
     --arg ClosedToday "${PM_CLOSED_TODAY}" \
     --arg TotalUsers "${PM_TOTAL_USERS}" \
@@ -281,6 +293,7 @@ SELECT COALESCE(json_agg(t), '[]'::json) FROM (
       TotalTasks:$TotalTasks, PendingTasks:$PendingTasks, CompletedTasks:$CompletedTasks, LinkedTasks:$LinkedTasks,
       IndividualTasks:$IndividualTasks, IndividualPending:$IndividualPending, IndividualCompleted:$IndividualCompleted,
       TotalSubTasks:$TotalSubTasks, PendingSubTasks:$PendingSubTasks, CompletedSubTasks:$CompletedSubTasks,
+      SlaBreachedTasks:$SlaBreachedTasks, SlaBreachedSubTasks:$SlaBreachedSubTasks, AtRiskTasks:$AtRiskTasks, SlaLateNote:$SlaLateNote,
       OpenedToday:$OpenedToday, ClosedToday:$ClosedToday, TotalUsers:$TotalUsers, SignedInToday:$SignedInToday,
       UserTableHtml:$UserTableHtml, PendingDetailHtml:$PendingDetailHtml, ReportBody:$ReportBody
     }' > "${VARS_JSON}"
@@ -569,6 +582,10 @@ PM_INDIVIDUAL_COMPLETED="0"
 PM_TOTAL_SUBTASKS="0"
 PM_PENDING_SUBTASKS="0"
 PM_COMPLETED_SUBTASKS="0"
+PM_SLA_TASKS="0"
+PM_SLA_SUBTASKS="0"
+PM_AT_RISK="0"
+PM_SLA_NOTE=""
 
 PM_PORTFOLIO_SCRIPT="${REPO_ROOT}/services/engagement-pipeline/scripts/count-pm-portfolio-kpis.js"
 if [[ "${ENTITY_CODE_MODE}" == "ril_rmc" ]]; then
@@ -596,6 +613,10 @@ elif [[ -f "${PM_PORTFOLIO_SCRIPT}" ]] && command -v node >/dev/null 2>&1; then
     PM_TOTAL_SUBTASKS="$(jq -r '.total_subtasks // 0' <<< "${PM_PORTFOLIO_JSON}")"
     PM_PENDING_SUBTASKS="$(jq -r '.pending_subtasks // 0' <<< "${PM_PORTFOLIO_JSON}")"
     PM_COMPLETED_SUBTASKS="$(jq -r '.completed_subtasks // 0' <<< "${PM_PORTFOLIO_JSON}")"
+    PM_SLA_TASKS="$(jq -r '.sla_breached_tasks // 0' <<< "${PM_PORTFOLIO_JSON}")"
+    PM_SLA_SUBTASKS="$(jq -r '.sla_breached_subtasks // 0' <<< "${PM_PORTFOLIO_JSON}")"
+    PM_AT_RISK="$(jq -r '.at_risk_tasks // 0' <<< "${PM_PORTFOLIO_JSON}")"
+    PM_SLA_NOTE="$(jq -r '.sla_late_note // ""' <<< "${PM_PORTFOLIO_JSON}")"
   else
     log "Live PM portfolio overlay unavailable — using snapshot task totals only"
   fi
@@ -639,6 +660,17 @@ if ! grep -q '{{TotalProjects}}' "${TEMPLATE_SRC}" 2>/dev/null; then
     cp "${PM_SEED}" "${TEMPLATE_SRC}"
   fi
 fi
+if ! grep -q '{{SlaBreachedTasks}}' "${TEMPLATE_SRC}" 2>/dev/null || ! grep -q '{{AtRiskTasks}}' "${TEMPLATE_SRC}" 2>/dev/null || ! grep -q '{{SlaBreachedSubTasks}}' "${TEMPLATE_SRC}" 2>/dev/null; then
+  if [[ "${ENTITY_CODE_MODE}" == "ril_rmc" ]]; then
+    PM_SEED="$(report_template_repo_root)/db/seeds/pm-ril-rmc-template.html"
+  else
+    PM_SEED="$(report_template_repo_root)/db/seeds/pm-engagement-template.html"
+  fi
+  if [[ -f "${PM_SEED}" ]]; then
+    log "Published PM template lacks the task SLA card — using seed ${PM_SEED}"
+    cp "${PM_SEED}" "${TEMPLATE_SRC}"
+  fi
+fi
 report_template_emphasize_users_kpi "${TEMPLATE_SRC}"
 
 REPORT_TITLE="${TEMPLATE_NAME:-}"
@@ -676,6 +708,10 @@ jq -n \
   --arg TotalSubTasks "${PM_TOTAL_SUBTASKS}" \
   --arg PendingSubTasks "${PM_PENDING_SUBTASKS}" \
   --arg CompletedSubTasks "${PM_COMPLETED_SUBTASKS}" \
+  --arg SlaBreachedTasks "${PM_SLA_TASKS:-0}" \
+  --arg SlaBreachedSubTasks "${PM_SLA_SUBTASKS:-0}" \
+  --arg AtRiskTasks "${PM_AT_RISK:-0}" \
+  --arg SlaLateNote "${PM_SLA_NOTE:-}" \
   --arg OpenedToday "${PM_OPENED_TODAY}" \
   --arg ClosedToday "${PM_CLOSED_TODAY}" \
   --arg TotalUsers "${PM_TOTAL_USERS}" \
@@ -702,6 +738,10 @@ jq -n \
     TotalSubTasks: $TotalSubTasks,
     PendingSubTasks: $PendingSubTasks,
     CompletedSubTasks: $CompletedSubTasks,
+    SlaBreachedTasks: $SlaBreachedTasks,
+    SlaBreachedSubTasks: $SlaBreachedSubTasks,
+    AtRiskTasks: $AtRiskTasks,
+    SlaLateNote: $SlaLateNote,
     OpenedToday: $OpenedToday,
     ClosedToday: $ClosedToday,
     TotalUsers: $TotalUsers,

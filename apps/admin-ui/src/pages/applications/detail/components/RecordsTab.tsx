@@ -60,6 +60,7 @@ import {
   PM_DASH_COLUMNS,
   PM_SLA_FILTER_OPTIONS,
   pmSlaDisplay,
+  pmSlaTone,
 } from '@/lib/pmSla';
 import {
   isTravelDeadlineSlaProcess,
@@ -970,14 +971,9 @@ export default function RecordsTab({ app, embed = false }: Props) {
                         if (pmMode && col.id === 'sla') {
                           const sla = pmSlaDisplay(row);
                           const primary = sla.primary || '—';
-                          const tone = sla.state === 'breached'
-                            ? 'border-rose-200 bg-rose-50 text-rose-700'
-                            : sla.state === 'ok'
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                              : 'border-slate-200 bg-slate-50 text-slate-500';
                           return (
                             <td key={col.id} className={cellPad}>
-                              <span className={`inline-flex rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${tone}`}>
+                              <span className={`inline-flex rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${pmSlaTone(sla.state)}`}>
                                 {primary}
                               </span>
                             </td>

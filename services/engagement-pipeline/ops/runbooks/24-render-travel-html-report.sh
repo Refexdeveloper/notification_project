@@ -293,6 +293,25 @@ classified AS (
         THEN (i.source_payload->>'SLA_Days')::numeric * 1440
       ELSE NULL
     END AS sla_target_minutes,
+    COALESCE(
+      $(report_kf_ts_sql "i.source_payload->'Departure_Date'"),
+      $(report_kf_ts_sql "i.source_payload->'FS_Departure_Date'"),
+      $(report_kf_ts_sql "i.source_payload->'From_Date'"),
+      $(report_kf_ts_sql "i.source_payload->'Common_from_date'")
+    ) AS departure_at,
+    COALESCE(
+      $(report_kf_ts_sql "i.source_payload->'SLA_Deadline'"),
+      $(report_kf_ts_sql "i.source_payload->'Deadline'"),
+      $(report_kf_ts_sql "i.source_payload->'ExpectedAt'"),
+      $(report_kf_ts_sql "i.source_payload->'Expected_At'")
+    ) AS sla_deadline_at,
+    lower(trim(coalesce(
+      NULLIF(i.source_payload->>'Travel_Mode', ''),
+      NULLIF(i.source_payload->'Travel_Mode'->>'Name', ''),
+      NULLIF(i.source_payload->>'Travel_Mode_1', ''),
+      NULLIF(i.source_payload->'Travel_Mode_1'->>'Name', ''),
+      ''
+    ))) AS travel_mode,
     CASE
       WHEN i.process_status IN ('Withdrawn')
         OR lower(coalesce(i.process_status, '')) ~ '(reject|cancel|withdraw)'
@@ -317,8 +336,29 @@ classified AS (
   WHERE NOT ($(travel_is_draft_sql))
     AND (${entity_code_sql})
 ),
+marked AS (
+  SELECT c.*,
+    CASE
+      WHEN c.process_id = 'Travel_Management_A02'
+        AND (
+          c.travel_mode LIKE '%flight%'
+          OR c.travel_mode ~ '(^|[^a-z])air([^a-z]|$)'
+        )
+        AND c.departure_at IS NOT NULL
+        AND c.created_at IS NOT NULL
+        AND c.departure_at < c.created_at
+        THEN true
+      WHEN c.process_id IN ('Advance_Payment_Request_Process_A01', 'Expense_Management_A03')
+        AND c.status_bucket <> 'completed'
+        AND c.sla_deadline_at IS NOT NULL
+        AND c.sla_deadline_at < now()
+        THEN true
+      ELSE false
+    END AS sla_dashboard_breached
+  FROM classified c
+),
 filtered AS (
-  SELECT * FROM classified
+  SELECT * FROM marked
   WHERE (${entity_filter_sql})
 )
 SQL
@@ -354,18 +394,13 @@ SELECT json_build_object(
   'has_sla_target', (SELECT count(*) FROM scoped WHERE sla_target_minutes IS NOT NULL) > 0,
   'sla_breached_open', (
     SELECT count(*) FROM scoped
-    WHERE status_bucket = 'pending'
-      AND sla_target_minutes IS NOT NULL
-      AND created_at IS NOT NULL
-      AND EXTRACT(EPOCH FROM (now() - created_at)) / 60 > sla_target_minutes
+    WHERE sla_dashboard_breached
+      AND status_bucket <> 'completed'
   ),
   'sla_breached_closed', (
     SELECT count(*) FROM scoped
-    WHERE status_bucket IN ('completed', 'rejected')
-      AND sla_target_minutes IS NOT NULL
-      AND created_at IS NOT NULL
-      AND completed_at IS NOT NULL
-      AND EXTRACT(EPOCH FROM (completed_at - created_at)) / 60 > sla_target_minutes
+    WHERE sla_dashboard_breached
+      AND status_bucket = 'completed'
   ),
   'by_process', COALESCE((
     SELECT json_agg(row_to_json(p) ORDER BY p.sort_order)
@@ -377,7 +412,8 @@ SELECT json_build_object(
         COALESCE(counts.total, 0)::int AS total,
         COALESCE(counts.pending, 0)::int AS pending,
         COALESCE(counts.completed, 0)::int AS completed,
-        COALESCE(counts.rejected, 0)::int AS rejected
+        COALESCE(counts.rejected, 0)::int AS rejected,
+        COALESCE(counts.sla_breached, 0)::int AS sla_breached
       FROM (
         VALUES
           (1, 'Travel_Management_A02', 'Travel Request'),
@@ -390,7 +426,8 @@ SELECT json_build_object(
           count(*)::int AS total,
           count(*) FILTER (WHERE f.status_bucket = 'pending')::int AS pending,
           count(*) FILTER (WHERE f.status_bucket = 'completed')::int AS completed,
-          count(*) FILTER (WHERE f.status_bucket = 'rejected')::int AS rejected
+          count(*) FILTER (WHERE f.status_bucket = 'rejected')::int AS rejected,
+          count(*) FILTER (WHERE f.sla_dashboard_breached)::int AS sla_breached
         FROM scoped f
         GROUP BY f.process_id
       ) counts ON counts.process_id = meta.process_id
@@ -421,21 +458,7 @@ activity AS (
     count(*) FILTER (WHERE status_bucket = 'pending')::int AS pending_count,
     count(*) FILTER (WHERE status_bucket = 'completed')::int AS completed_count,
     count(*) FILTER (WHERE status_bucket = 'rejected')::int AS rejected_count,
-    count(*) FILTER (
-      WHERE sla_target_minutes IS NOT NULL
-        AND created_at IS NOT NULL
-        AND (
-          (
-            status_bucket = 'pending'
-            AND EXTRACT(EPOCH FROM (now() - created_at)) / 60 > sla_target_minutes
-          )
-          OR (
-            status_bucket IN ('completed', 'rejected')
-            AND completed_at IS NOT NULL
-            AND EXTRACT(EPOCH FROM (completed_at - created_at)) / 60 > sla_target_minutes
-          )
-        )
-    )::int AS sla_breached_count
+    count(*) FILTER (WHERE sla_dashboard_breached)::int AS sla_breached_count
   FROM scoped
   WHERE NULLIF(trim(requester_id), '') IS NOT NULL
   GROUP BY requester_id
@@ -699,7 +722,8 @@ if [[ -f "${SEED_TEMPLATE}" ]]; then
   if ! grep -qF '{{ProcessSectionsHtml}}' "${TEMPLATE_SRC}" \
     || ! grep -qF '{{OpenedToday}}' "${TEMPLATE_SRC}" \
     || ! grep -qF '{{TotalRequests}}' "${TEMPLATE_SRC}" \
-    || grep -qF 'Payment Request + Expense + Travel' "${TEMPLATE_SRC}"; then
+    || grep -qF 'Payment Request + Expense + Travel' "${TEMPLATE_SRC}" \
+    || grep -qF 'Open {{SlaBreachedOpen}}' "${TEMPLATE_SRC}"; then
     log "Published Travel template missing KPI placeholders or outdated subtitle — using seed layout (${SEED_TEMPLATE})"
     cp "${SEED_TEMPLATE}" "${TEMPLATE_SRC}"
   elif ! grep -qF '{{UserTableSectionHtml}}' "${TEMPLATE_SRC}"; then

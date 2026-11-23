@@ -3,6 +3,7 @@
 const express = require('express');
 const cors = require('cors');
 const { parseSendRequest, sendHtmlMail } = require('./mail');
+const { applyRouting } = require('./directory');
 const { buildMailLog } = require('./mailLog');
 
 const port = Number(process.env.PORT || 8080);
@@ -44,19 +45,23 @@ app.post('/v1/send', async (req, res) => {
   if (parsed.error) {
     return res.status(400).json({ ok: false, error: parsed.error });
   }
+  const routed = await applyRouting(req.body || {}, parsed);
+  if (routed.error) {
+    return res.status(400).json({ ok: false, error: routed.error });
+  }
   try {
-    const info = await sendHtmlMail(parsed);
-    console.log(JSON.stringify(buildMailLog(req, parsed, 'comment-mail sent')));
+    const info = await sendHtmlMail(routed);
+    console.log(JSON.stringify(buildMailLog(req, routed, 'comment-mail sent')));
     return res.json({
       ok: true,
-      to: parsed.to,
-      cc: parsed.cc,
+      to: routed.to,
+      cc: routed.cc,
       subject: parsed.subject,
       messageId: info?.messageId || '',
     });
   } catch (err) {
     const code = err?.code === 'SMTP_NOT_CONFIGURED' ? 503 : 502;
-    const failed = buildMailLog(req, parsed, 'comment-mail send failed', 'ERROR');
+    const failed = buildMailLog(req, routed, 'comment-mail send failed', 'ERROR');
     failed.error = err?.message || String(err);
     console.error(JSON.stringify(failed));
     return res.status(code).json({ ok: false, error: 'Failed to send email' });

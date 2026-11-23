@@ -5,7 +5,7 @@ const nodemailer = require('nodemailer');
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
 const DROPPED_COMMENT_CC = new Set(['mohamedaasik.m@refex.co.in']);
 const MAX_HTML_BYTES = 200 * 1024;
-const MAX_RECIPIENTS = 8;
+const MAX_RECIPIENTS = 24;
 
 function normalizeEmail(value) {
   return String(value || '').trim().toLowerCase();

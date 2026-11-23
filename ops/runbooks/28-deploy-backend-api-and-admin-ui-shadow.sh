@@ -188,6 +188,10 @@ deploy_backend() {
   else
     log "Image-only deploy (preserves existing Cloud Run env/secrets including P2P_DB_*)"
     env_args+=(--add-cloudsql-instances="${CLOUD_SQL_CONNECTION},${GCP_PROJECT}:${GCP_REGION}:p2p-mysql")
+    env_args+=(--update-secrets="COMMENT_MAIL_API_KEY=comment-mail-api-key:latest")
+    # Gen2 unix socket path for this instance exceeds ~108 chars → EISDIR/README-only mount.
+    # Keep connector-on unless an operator explicitly opts into FORCE_CLOUDSQL_SOCKET.
+    env_args+=(--update-env-vars="FORCE_CLOUDSQL_CONNECTOR=true")
   fi
   gcloud run deploy "${BACKEND_SERVICE}" \
     --project="${GCP_PROJECT}" \

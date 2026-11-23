@@ -342,17 +342,96 @@ function headSlaBudgetMinutes(row: AppRecordRow): number {
   return expected && expected > 0 ? expected : 0;
 }
 
+function stageToken(value: unknown): string {
+  return String(value || '').toLowerCase().replace(/[\s_-]+/g, '');
+}
+
+/** HTML report / aasik Admin Open SLA — agent pipeline step (not L1/L2 approvals). */
+function isItsmAgentPipelineStep(row: AppRecordRow): boolean {
+  const step = String(row.current_step || '').toLowerCase();
+  // Ignore process-status labels wrongly stored as current_step (InProgress/Completed).
+  if (stageToken(step) === 'inprogress' || stageToken(step) === 'completed' || stageToken(step) === 'open') {
+    return false;
+  }
+  return step.includes('it tech')
+    || step.includes('tech support')
+    || step.includes('pickup')
+    || step.includes('pick up')
+    || step.includes('dependency')
+    || step.includes('it agent')
+    || step.includes('solution');
+}
+
+function isItsmSlaStageInProgress(row: AppRecordRow): boolean {
+  const process = stageToken((row as Record<string, unknown>).process_stages);
+  const display = stageToken(row.form_status || row.stages || '');
+  const stepToken = stageToken(row.current_step);
+  if (process) return process === 'inprogress';
+  if (display === 'inprogress') return true;
+  // Cache sometimes puts process_status into current_step.
+  if (stepToken === 'inprogress') return true;
+  // Open agent-pipeline rows with empty Stages still clock (HTML report fallback).
+  return isItsmAgentPipelineStep(row);
+}
+
+function isItsmApprovalStep(row: AppRecordRow): boolean {
+  if (isPendingApprovalSlaRow(row)) return true;
+  const step = String(row.current_step || '').toLowerCase();
+  return /\bl1\b/.test(step) || /\bl2\b/.test(step)
+    || step.includes('l1 approval') || step.includes('l2 approval')
+    || step.includes('it manager approval') || step.includes('it head approval');
+}
+
+function itemStatusSaysBreached(row: AppRecordRow): boolean {
+  const flag = String(row.sla_breached || '').toLowerCase();
+  if (flag === 'true' || flag === 'yes' || flag === '1' || flag === 'breached') return true;
+  const blob = [
+    row.status_raw,
+    (row as Record<string, unknown>).item_status,
+    (row as Record<string, unknown>).itemStatus,
+    row.status,
+  ].map((v) => String(v || '').toLowerCase()).join(' ');
+  return blob.includes('breach');
+}
+
+/**
+ * SLA badge — same Admin rules as the scheduled HTML report
+ * (`count-itsm-sla-kpis.js` / aasik_ITSM IT Admin):
+ * Open: agent pipeline + InProgress + (status breached OR now−modified > Closure_Time).
+ * Closed: Status / SLA flag says breached (no created→now fallback for the KPI).
+ */
 export function itsmSlaDisplay(row: AppRecordRow, now = new Date()): { primary: string; sub: string | null; state: 'breached' | 'ok' | 'hold' | 'none' } {
-  const form = String(row.form_status || '').toLowerCase().replace(/[\s_-]+/g, '');
-  if (form === 'onhold' || form === 'hold') {
+  const form = stageToken(row.form_status);
+  const statusLc = String(row.status || '').toLowerCase();
+  const closed = statusLc === 'closed' || statusLc === 'rejected' || statusLc === 'completed';
+
+  if (!closed && (form === 'onhold' || form === 'hold')) {
     return { primary: 'Hold', sub: null, state: 'hold' };
   }
+
   const budget = headSlaBudgetMinutes(row);
+  // HTML Open SLA clocks from last modified (not created_at).
+  const clockStart = !closed
+    ? (row.modified_at || row.created_at)
+    : row.created_at;
   const closedAt = itsmClosedAtDisplay(row) || now;
-  const elapsed = minutesBetween(row.created_at, String(row.status || '').toLowerCase() === 'closed' ? closedAt : now);
-  const flag = String(row.sla_breached || '').toLowerCase();
-  const breached = flag === 'true' || flag === 'yes' || flag === '1' || flag === 'breached'
-    || (budget > 0 && elapsed != null && elapsed > budget);
+  const elapsed = minutesBetween(clockStart, closed ? closedAt : now);
+  const statusBreached = itemStatusSaysBreached(row);
+
+  let breached = false;
+  if (closed) {
+    // Closed SLA = frozen Status / flag says breached (HTML report).
+    breached = statusBreached;
+  } else if (isItsmApprovalStep(row)) {
+    // Admin HTML excludes approval steps from Open SLA.
+    breached = false;
+  } else if (isItsmAgentPipelineStep(row) && isItsmSlaStageInProgress(row)) {
+    breached = statusBreached || (budget > 0 && elapsed != null && elapsed > budget);
+  } else {
+    // Non-pipeline open rows: only explicit breach flag/status (display), not created clock.
+    breached = statusBreached;
+  }
+
   if (breached) {
     const over = budget > 0 && elapsed != null ? Math.max(0, elapsed - budget) : elapsed;
     return {
@@ -361,7 +440,7 @@ export function itsmSlaDisplay(row: AppRecordRow, now = new Date()): { primary: 
       state: 'breached',
     };
   }
-  if (String(row.status || '').toLowerCase() === 'closed' || String(row.status || '').toLowerCase() === 'rejected') {
+  if (closed) {
     return {
       primary: 'Not Breached',
       sub: elapsed != null && budget > 0

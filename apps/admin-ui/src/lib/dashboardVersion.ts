@@ -1,7 +1,10 @@
 /** Bump this on each dashboard KPI / MIS / filter change so we can revert by version. */
-export const DASHBOARD_VERSION = '2026.11.16-itsm-no-department';
+export const DASHBOARD_VERSION = '2026.11.17-pm-sla-dates';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'Project Management: SLA uses Asia/Kolkata calendar dates. Open past the due date, or closed after the due date. Due today is not breached. Rejected and blank due dates are excluded. At Risk is the next 3 days. BOT and test tasks stay included unless excluded.',
+  'IT Help Desk: SLA Breached KPI matches HTML report Admin rules (nested Closure_Time minutes + real current_step; closed = Status breached).',
+  'IT Help Desk: redeployed monika-changes (Behalf Of, Employee_entity Entity, Top users / Recurring cards, no Department).',
   'IT Help Desk: removed Department filter from dashboard and Records (Entity + Company remain).',
   'IT Help Desk: Entity filter uses Kissflow Employee_entity / user_details_lookup Entity (Adrenalin via Kissflow), then process Entity.',
   'IT Help Desk dashboard: Top users / Requester Name / inventory use Behalf Of Name (not Fazulahemed / Raised By); live cache schema bumped so the update applies after Refresh.',

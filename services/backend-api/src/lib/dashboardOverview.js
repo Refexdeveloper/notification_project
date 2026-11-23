@@ -405,7 +405,7 @@ async function queryWithTimeout(pool, sql, params, timeoutMs = 12000) {
     }),
   ]);
   try {
-    await client.query(`SET LOCAL statement_timeout = ${Math.max(1000, timeoutMs)}`);
+    await client.query(`SET statement_timeout = ${Math.max(1000, Number(timeoutMs) || 25000)}`);
     return await client.query(sql, params);
   } finally {
     client.release();

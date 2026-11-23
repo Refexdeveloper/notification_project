@@ -605,53 +605,226 @@ else
   USER_TABLE_ACTIVITY_FILTER_SQL="AND (a.open_count > 0 OR a.closed_count > 0)"
 fi
 
-# Domain schedules: the ticket-join user SQL hits the 60s cap and the table goes out empty.
-# Roster is IT Agent app-role members on this company's email domain, not every user at that domain.
-# Per-user open/closed stay on the live SLA overlay.
+# Domain schedules: avoid full-table scans (60s timeout emptied Kavis MIS).
+# Fast path = latest user snapshot + email ILIKE @domain; seed To-list contacts always included
+# (Kavis: Jon + Vidhya; ModePro: Pradip). Per-user open/closed filled from live Kissflow overlay.
 if [[ -n "${ENTITY_EMAIL_DOMAIN}" ]]; then
-  log "User table: @${ENTITY_EMAIL_DOMAIN} IT agent roster (skip ticket-join SQL)"
+  log "User table: @${ENTITY_EMAIL_DOMAIN} company users (latest snapshot + seed contacts)"
+  case "${ENTITY_MATCH_TOKEN}" in
+    kavis)
+      ENTITY_SEED_USERS_JSON='[{"user_id":"jon.hudanich@kavispharma.com","user_name":"Jon Hudanich","user_email":"jon.hudanich@kavispharma.com","last_sign_in":null,"ever_logged_in":false,"open_count":0,"closed_count":0,"sla_breached_count":0},{"user_id":"vidhya.kumar@kavispharma.com","user_name":"Vidhya Kumar","user_email":"vidhya.kumar@kavispharma.com","last_sign_in":null,"ever_logged_in":false,"open_count":0,"closed_count":0,"sla_breached_count":0}]'
+      ;;
+    modepro)
+      ENTITY_SEED_USERS_JSON='[{"user_id":"pradip.kakade@modepro.com","user_name":"Pradip Kakade","user_email":"pradip.kakade@modepro.com","last_sign_in":null,"ever_logged_in":false,"open_count":0,"closed_count":0,"sla_breached_count":0}]'
+      ;;
+    extrovis)
+      ENTITY_SEED_USERS_JSON='[{"user_id":"nagesh.boyina@extrovis.com","user_name":"Nagesh Boyina","user_email":"nagesh.boyina@extrovis.com","last_sign_in":null,"ever_logged_in":false,"open_count":0,"closed_count":0,"sla_breached_count":0},{"user_id":"balaraju.ilaveni@extrovis.com","user_name":"Balaraju Ilaveni","user_email":"balaraju.ilaveni@extrovis.com","last_sign_in":null,"ever_logged_in":false,"open_count":0,"closed_count":0,"sla_breached_count":0},{"user_id":"vishnu.gullapally@extrovis.com","user_name":"Vishnu Gullapally","user_email":"vishnu.gullapally@extrovis.com","last_sign_in":null,"ever_logged_in":false,"open_count":0,"closed_count":0,"sla_breached_count":0},{"user_id":"koti.patchava@extrovis.com","user_name":"Koteswara Rao Patchava","user_email":"koti.patchava@extrovis.com","last_sign_in":null,"ever_logged_in":false,"open_count":0,"closed_count":0,"sla_breached_count":0},{"user_id":"rajendra.g@extrovis.com","user_name":"Gundeboyina Rajendra","user_email":"rajendra.g@extrovis.com","last_sign_in":null,"ever_logged_in":false,"open_count":0,"closed_count":0,"sla_breached_count":0},{"user_id":"upendrakumar.boddu@extrovis.com","user_name":"Upendra Kumar Boddu","user_email":"upendrakumar.boddu@extrovis.com","last_sign_in":null,"ever_logged_in":false,"open_count":0,"closed_count":0,"sla_breached_count":0},{"user_id":"kishore.yepuri@extrovis.com","user_name":"Kishore Yepuri","user_email":"kishore.yepuri@extrovis.com","last_sign_in":null,"ever_logged_in":false,"open_count":0,"closed_count":0,"sla_breached_count":0}]'
+      ;;
+    *)
+      ENTITY_SEED_USERS_JSON='[]'
+      ;;
+  esac
+  # Name comes from the directory row or its Kissflow payload. A Kissflow id is not a name.
+  # Last sign-in uses the stored timestamp and payload fallback, not a full-account Kissflow refresh.
+  ENTITY_USER_NAME_SQL="COALESCE(
+    CASE
+      WHEN NULLIF(trim(u.user_name), '') IS NOT NULL
+       AND NULLIF(trim(u.user_name), '') <> u.user_id
+       AND u.user_name !~ '^[Uu][Ss][A-Za-z0-9_-]{6,}\$'
+       AND u.user_name !~ '^[A-Za-z]{2}-[A-Za-z0-9_-]{6,}\$'
+      THEN NULLIF(trim(u.user_name), '')
+      ELSE NULL
+    END,
+    NULLIF(trim(u.source_payload->>'Name'), ''),
+    NULLIF(trim(u.source_payload->>'name'), ''),
+    NULLIF(trim(u.source_payload->>'FullName'), ''),
+    NULLIF(trim(concat_ws(' ', NULLIF(trim(u.source_payload->>'FirstName'), ''), NULLIF(trim(u.source_payload->>'LastName'), ''))), '')
+  )"
   USERS_JSON="$(echo "
 \pset tuples_only on
 \pset format unaligned
-SELECT COALESCE(json_agg(t), '[]'::json) FROM (
-  SELECT DISTINCT ON (lower(trim(coalesce(u.email, u.user_id))))
-    u.user_id,
-    NULLIF(trim(u.user_name), '') AS user_name,
-    to_char(u.last_sign_in AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD HH24:MI') AS last_sign_in,
-    COALESCE(u.ever_logged_in, false) AS ever_logged_in,
+WITH latest AS (
+  SELECT snapshot_at
+  FROM engagement_reporting.\"user\"
+  WHERE environment = 'production'
+  ORDER BY snapshot_at DESC
+  LIMIT 1
+)
+SELECT COALESCE(json_agg(t ORDER BY t.user_name), '[]'::json) FROM (
+  SELECT DISTINCT ON (email_key)
+    user_id,
+    user_name,
+    user_email,
+    last_sign_in,
+    ever_logged_in,
     0 AS open_count,
     0 AS closed_count,
     0 AS sla_breached_count
+  FROM (
+    SELECT
+      u.user_id,
+      ${ENTITY_USER_NAME_SQL} AS user_name,
+      lower(trim(coalesce(
+        nullif(trim(u.email), ''),
+        nullif(trim(u.source_payload->>'Email'), ''),
+        nullif(trim(u.source_payload->>'email'), '')
+      ))) AS user_email,
+      lower(trim(coalesce(nullif(trim(u.email), ''), u.user_id))) AS email_key,
+      ${REPORT_USER_LAST_SIGN_IN_IST_SQL} AS last_sign_in,
+      (${REPORT_USER_LAST_SIGN_IN_SQL}) AS signin_ts,
+      COALESCE(u.ever_logged_in, false) OR (${REPORT_USER_LAST_SIGN_IN_SQL}) IS NOT NULL AS ever_logged_in,
+      u.snapshot_at
+    FROM engagement_reporting.\"user\" u
+    JOIN latest l ON u.snapshot_at = l.snapshot_at
+    WHERE u.environment = 'production'
+      AND (
+        lower(trim(coalesce(u.email, ''))) LIKE '%@${ENTITY_EMAIL_DOMAIN_SQL}'
+        OR lower(trim(coalesce(u.source_payload->>'Email', ''))) LIKE '%@${ENTITY_EMAIL_DOMAIN_SQL}'
+      )
+  ) named
+  WHERE user_name IS NOT NULL
+    AND user_name !~ '^[Uu][Ss][A-Za-z0-9_-]{6,}\$'
+    AND user_name !~ '^[A-Za-z]{2}-[A-Za-z0-9_-]{6,}\$'
+  ORDER BY email_key, signin_ts DESC NULLS LAST, snapshot_at DESC
+) t;
+" | PGOPTIONS="-c statement_timeout=20000" psql "host=${PGHOST} port=${PGPORT} dbname=${PGDATABASE} user=${PGUSER}" 2>/dev/null | tr -d "\r" | grep -v "^Output format" || true)"
+  USERS_JSON="$(printf '%s' "${USERS_JSON}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  if [[ -z "${USERS_JSON}" || "${USERS_JSON}" != \[* ]]; then
+    log "WARNING: entity user query did not return a JSON array (${#USERS_JSON} bytes) — user table starts empty"
+    USERS_JSON='[]'
+  fi
+  # Merge seed contacts (Jon/Vidhya/…) so MIS never drops known company users.
+  merged_users="$(jq -c --argjson seed "${ENTITY_SEED_USERS_JSON}" '
+    def ident: ((.user_email // .user_id // "") | tostring | ascii_downcase);
+    def named: select((.user_name // "") | tostring | length > 0);
+    (if type == "array" then . else [] end | [.[] | named]) as $db
+    | (($seed // []) | if type == "array" then . else [] end | [.[] | named]) as $seed_rows
+    | ($db | map(ident)) as $have
+    | ($db + [ $seed_rows[] | select((. | ident) as $id | ($have | index($id)) == null) ])
+    | sort_by(.user_name // "")
+  ' <<< "${USERS_JSON}" 2>/dev/null || true)"
+  if [[ -n "${merged_users}" && "${merged_users}" == \[* ]]; then
+    USERS_JSON="${merged_users}"
+  fi
+  unset merged_users
+  # Fill a blank last sign-in from any stored snapshot (the latest ingest often has none).
+  signin_ids="$(jq -r '[.[] | .user_id, .user_email | select(. != null and . != "")] | unique | .[0:40] | join(",")' <<<"${USERS_JSON}" 2>/dev/null || true)"
+  signin_ids="${signin_ids//\'/\'\'}"
+  if [[ -n "${signin_ids}" ]]; then
+    signin_json="$(echo "
+\pset tuples_only on
+\pset format unaligned
+SELECT COALESCE(json_agg(json_build_object(
+  'user_id', user_id,
+  'email', email,
+  'last_sign_in', last_sign_in
+)), '[]'::json) FROM (
+  SELECT DISTINCT ON (u.user_id)
+    u.user_id,
+    lower(trim(coalesce(u.email, ''))) AS email,
+    to_char((${REPORT_USER_LAST_SIGN_IN_SQL}) AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD HH24:MI') AS last_sign_in
   FROM engagement_reporting.\"user\" u
   WHERE u.environment = 'production'
-    AND split_part(lower(trim(coalesce(
-          nullif(trim(u.email), ''),
-          nullif(trim(u.source_payload->>'Email'), ''),
-          nullif(trim(u.source_payload->>'email'), ''),
-          ''
-        ))), '@', 2) = '${ENTITY_EMAIL_DOMAIN_SQL}'
-    AND NULLIF(trim(u.user_name), '') IS NOT NULL
-    AND NULLIF(trim(u.user_name), '') <> u.user_id
-    AND u.user_name !~ '^[Uu][Ss][A-Za-z0-9_-]{6,}$'
-    AND EXISTS (
-      SELECT 1
-      FROM engagement_reporting.principal_user pu
-      JOIN engagement_reporting.principal p
-        ON p.environment = pu.environment
-       AND p.application_id = pu.application_id
-       AND p.principal_id = pu.principal_id
-       AND p.principal_type = pu.principal_type
-       AND p.is_current = true
-      WHERE pu.user_id = u.user_id
-        AND pu.application_id = '${ITSM_APP_ID}'
-        AND pu.valid_to IS NULL
-        AND pu.principal_type = 'APP_ROLE'
-        AND lower(coalesce(p.principal_name, p.principal_id, '')) LIKE '%agent%'
-        AND lower(coalesce(p.principal_name, p.principal_id, '')) NOT LIKE '%refex%'
+    AND (
+      u.user_id = ANY (string_to_array('${signin_ids}', ','))
+      OR lower(trim(coalesce(u.email, ''))) = ANY (string_to_array('${signin_ids}', ','))
     )
-  ORDER BY lower(trim(coalesce(u.email, u.user_id))), COALESCE(u.last_sign_in, u.snapshot_at) DESC NULLS LAST
-) t;
-" | PGOPTIONS="${ITSM_PGOPTIONS:-}" psql "host=${PGHOST} port=${PGPORT} dbname=${PGDATABASE} user=${PGUSER}" 2>/dev/null | tr -d "\r" | grep -v "^Output format" || true)"
+    AND (${REPORT_USER_LAST_SIGN_IN_SQL}) IS NOT NULL
+  ORDER BY u.user_id, (${REPORT_USER_LAST_SIGN_IN_SQL}) DESC
+) s;
+" | PGOPTIONS="-c statement_timeout=15000" psql "host=${PGHOST} port=${PGPORT} dbname=${PGDATABASE} user=${PGUSER}" 2>/dev/null | tr -d "\r" | grep -v "^Output format" || true)"
+    signin_json="$(printf '%s' "${signin_json}" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    if [[ "${signin_json}" == \[* ]]; then
+      merged_users="$(jq -c --argjson sign "${signin_json}" '
+        def blank: (. == null or . == "");
+        map(
+          . as $u
+          | ([ $sign[] | select(
+              (.user_id // "") == ($u.user_id // "")
+              or ((.email // "") != "" and (.email == (($u.user_email // "") | ascii_downcase)))
+              or ((.email // "") != "" and (.email == (($u.user_id // "") | ascii_downcase)))
+            ) ] | .[0]) as $hit
+          | if (($u.last_sign_in | blank) and (($hit.last_sign_in // "") != "")) then
+              .last_sign_in = $hit.last_sign_in | .ever_logged_in = true
+            else . end
+        )
+      ' <<<"${USERS_JSON}" 2>/dev/null || true)"
+      if [[ -n "${merged_users}" && "${merged_users}" == \[* ]]; then
+        USERS_JSON="${merged_users}"
+      fi
+      unset merged_users
+    fi
+  fi
+  # Only the few roster users still missing a sign-in. A full process refresh hangs this email.
+  if [[ -n "${KISSFLOW_KEY:-}" && -n "${KISSFLOW_SECRET:-}" ]]; then
+    missing_ids="$(jq -r '[.[] | select((.last_sign_in // "") == "" or .last_sign_in == null) | .user_id // empty | select(test("^[Uu][Ss]"))] | unique | .[0:6] | .[]' <<<"${USERS_JSON}" 2>/dev/null || true)"
+    if [[ -n "${missing_ids}" ]]; then
+      signin_work="$(mktemp -d)"
+      signin_i=0
+      while IFS= read -r signin_uid; do
+        [[ -z "${signin_uid}" ]] && continue
+        signin_i=$((signin_i + 1))
+        REFRESH_CURL_MAX_TIME=8 refresh_user_last_sign_in_fetch_one "${signin_uid}" "${signin_work}/${signin_i}.json" &
+      done <<<"${missing_ids}"
+      wait || true
+      fetched_users="$(cat "${signin_work}"/*.json 2>/dev/null | node -e '
+        const chunks = [];
+        process.stdin.on("data", (d) => chunks.push(d));
+        process.stdin.on("end", () => {
+          const out = [];
+          for (const line of Buffer.concat(chunks).toString().split(/\n/)) {
+            if (!line.trim()) continue;
+            let row;
+            try { row = JSON.parse(line); } catch { continue; }
+            let stamp = "";
+            if (row.last_sign_in) {
+              const when = new Date(row.last_sign_in);
+              if (!Number.isNaN(when.getTime())) {
+                stamp = new Intl.DateTimeFormat("sv-SE", {
+                  timeZone: "Asia/Kolkata",
+                  year: "numeric", month: "2-digit", day: "2-digit",
+                  hour: "2-digit", minute: "2-digit", hour12: false,
+                }).format(when).replace("T", " ");
+              }
+            }
+            out.push({
+              user_id: row.user_id || "",
+              user_name: String(row.user_name || "").trim(),
+              email: String(row.email || "").toLowerCase(),
+              last_sign_in: stamp,
+            });
+          }
+          process.stdout.write(JSON.stringify(out));
+        });
+      ' 2>/dev/null || true)"
+      rm -rf "${signin_work}"
+      if [[ "${fetched_users}" == \[* && "${fetched_users}" != "[]" ]]; then
+        merged_users="$(jq -c --argjson live "${fetched_users}" '
+          def is_id: test("^[Uu][Ss][A-Za-z0-9_-]{6,}$") or test("^[A-Za-z]{2}-[A-Za-z0-9_-]{6,}$");
+          def clean:
+            (. // "" | tostring | gsub("^\\s+|\\s+$"; "")) as $n
+            | if ($n | length) > 0 and ($n | is_id | not) then $n else "" end;
+          map(
+            . as $u
+            | ([ $live[] | select(
+                (.user_id // "") == ($u.user_id // "")
+                or ((.email // "") != "" and (.email == (($u.user_email // "") | ascii_downcase)))
+              ) ] | .[0]) as $hit
+            | if ($hit | type) == "object" then
+                (if (($u.user_name | clean) == "" and ($hit.user_name | clean) != "") then .user_name = ($hit.user_name | clean) else . end)
+                | (if (((.last_sign_in // "") == "" or .last_sign_in == null) and (($hit.last_sign_in // "") != "")) then
+                    .last_sign_in = $hit.last_sign_in | .ever_logged_in = true
+                  else . end)
+              else . end
+          )
+        ' <<<"${USERS_JSON}" 2>/dev/null || true)"
+        if [[ -n "${merged_users}" && "${merged_users}" == \[* ]]; then
+          USERS_JSON="${merged_users}"
+        fi
+        unset merged_users
+      fi
+    fi
+  fi
 else
 USERS_JSON="$(echo "
 \pset tuples_only on
@@ -694,6 +867,29 @@ activity AS (
     SUM(open_count)::int AS open_count,
     SUM(closed_count)::int AS closed_count
   FROM (
+    -- Open: live `_current_assigned_to` User principals (MIS Assigned To).
+    SELECT
+      an.user_id,
+      MAX(NULLIF(trim(an.display_name), '')) AS display_name,
+      MAX(NULLIF(trim(an.user_email), '')) AS user_email,
+      count(DISTINCT an.instance_id)::int AS open_count,
+      0 AS closed_count
+    FROM assignee_name an
+    JOIN engagement_reporting.item i
+      ON i.instance_id = an.instance_id AND i.snapshot_at = an.snapshot_at
+    WHERE ${ENTITY_SCOPE_SQL}
+      AND i.snapshot_run_id = (SELECT snapshot_run_id FROM latest)
+      AND i.process_status = 'InProgress'
+      AND lower(trim(coalesce(i.current_step, i.source_payload->>'_current_step', ''))) NOT LIKE '%it tech reopen%'
+      AND lower(trim(coalesce(i.current_step, i.source_payload->>'_current_step', ''))) NOT LIKE '%reopen window%'
+      AND lower(trim(coalesce(i.current_step, i.source_payload->>'_current_step', ''))) NOT LIKE '%employee feedback%'
+      AND an.user_id IS NOT NULL
+      AND trim(an.user_id) <> ''
+    GROUP BY an.user_id
+
+    UNION ALL
+
+    -- Fallback open: item_assignment USER rows when payload assignee was missing at ingest.
     SELECT
       ia.principal_id AS user_id,
       MAX(COALESCE(
@@ -722,16 +918,32 @@ activity AS (
       AND ia.snapshot_run_id = (SELECT snapshot_run_id FROM latest)
       AND ia.principal_id IS NOT NULL
       AND trim(ia.principal_id) <> ''
+      AND NOT EXISTS (
+        SELECT 1 FROM assignee_name an2
+        WHERE an2.instance_id = ia.instance_id
+          AND an2.snapshot_at = ia.snapshot_at
+          AND an2.user_id = ia.principal_id
+      )
     GROUP BY ia.principal_id
 
     UNION ALL
 
+    -- Closed: Closed By / solver (not requester `_created_by`).
     SELECT
-      (i.source_payload->'_created_by'->>'_id') AS user_id,
-      MAX(NULLIF(trim(i.source_payload->'_created_by'->>'Name'), '')) AS display_name,
+      COALESCE(
+        NULLIF(trim(i.source_payload->'Closed_By'->>'_id'), ''),
+        NULLIF(trim(i.source_payload->'ClosedBy'->>'_id'), ''),
+        NULLIF(trim(i.source_payload->'Resolved_By'->>'_id'), '')
+      ) AS user_id,
       MAX(COALESCE(
-        NULLIF(trim(i.source_payload->'_created_by'->>'Email'), ''),
-        NULLIF(trim(i.source_payload->'_created_by'->>'email'), '')
+        NULLIF(trim(i.source_payload->'Closed_By'->>'Name'), ''),
+        NULLIF(trim(i.source_payload->'ClosedBy'->>'Name'), ''),
+        NULLIF(trim(i.source_payload->'Resolved_By'->>'Name'), '')
+      )) AS display_name,
+      MAX(COALESCE(
+        NULLIF(trim(i.source_payload->'Closed_By'->>'Email'), ''),
+        NULLIF(trim(i.source_payload->'ClosedBy'->>'Email'), ''),
+        NULLIF(trim(i.source_payload->'Resolved_By'->>'Email'), '')
       )) AS user_email,
       0 AS open_count,
       count(*)::int AS closed_count
@@ -742,43 +954,54 @@ activity AS (
         i.process_status = 'Completed'
         OR (
           i.process_status = 'InProgress'
-          AND lower(trim(coalesce(i.current_step, i.source_payload->>'_current_step', ''))) LIKE '%it tech reopen%'
+          AND (
+            lower(trim(coalesce(i.current_step, i.source_payload->>'_current_step', ''))) LIKE '%it tech reopen%'
+            OR lower(trim(coalesce(i.current_step, i.source_payload->>'_current_step', ''))) LIKE '%reopen window%'
+            OR lower(trim(coalesce(i.current_step, i.source_payload->>'_current_step', ''))) LIKE '%employee feedback%'
+          )
         )
       )
-      AND NULLIF(trim(i.source_payload->'_created_by'->>'_id'), '') IS NOT NULL
+      AND COALESCE(
+        NULLIF(trim(i.source_payload->'Closed_By'->>'_id'), ''),
+        NULLIF(trim(i.source_payload->'ClosedBy'->>'_id'), ''),
+        NULLIF(trim(i.source_payload->'Resolved_By'->>'_id'), '')
+      ) IS NOT NULL
     GROUP BY 1
   ) raw
   GROUP BY user_id
 ),
 sla_by_user AS (
-  -- Same attribution as activity: open → current assignee; closed → creator.
+  -- Same attribution as activity: open → current assignee; closed → Closed By.
   SELECT
     user_id,
     SUM(sla_count)::int AS sla_breached_count
   FROM (
     SELECT
-      ia.principal_id AS user_id,
-      count(*)::int AS sla_count
-    FROM engagement_reporting.item_assignment ia
+      an.user_id,
+      count(DISTINCT an.instance_id)::int AS sla_count
+    FROM assignee_name an
     JOIN engagement_reporting.item i
-      ON i.instance_id = ia.instance_id AND i.snapshot_at = ia.snapshot_at
-    WHERE ia.principal_type = 'USER'
-      AND ${ENTITY_SCOPE_SQL}
+      ON i.instance_id = an.instance_id AND i.snapshot_at = an.snapshot_at
+    WHERE ${ENTITY_SCOPE_SQL}
+      AND i.snapshot_run_id = (SELECT snapshot_run_id FROM latest)
       AND i.process_status = 'InProgress'
       AND lower(trim(coalesce(i.current_step, i.source_payload->>'_current_step', ''))) NOT LIKE '%it tech reopen%'
-      AND ia.snapshot_run_id = (SELECT snapshot_run_id FROM latest)
-      AND ia.principal_id IS NOT NULL
-      AND trim(ia.principal_id) <> ''
+      AND an.user_id IS NOT NULL
+      AND trim(an.user_id) <> ''
       AND (i.source_payload->'Closure_Time'->>'Closure_Time')::numeric IS NOT NULL
       AND (${REPORT_ITEM_CREATED_AT_I_SQL}) IS NOT NULL
       AND EXTRACT(EPOCH FROM (now() - (${REPORT_ITEM_CREATED_AT_I_SQL}))) / 60
           > (i.source_payload->'Closure_Time'->>'Closure_Time')::numeric
-    GROUP BY ia.principal_id
+    GROUP BY an.user_id
 
     UNION ALL
 
     SELECT
-      (i.source_payload->'_created_by'->>'_id') AS user_id,
+      COALESCE(
+        NULLIF(trim(i.source_payload->'Closed_By'->>'_id'), ''),
+        NULLIF(trim(i.source_payload->'ClosedBy'->>'_id'), ''),
+        NULLIF(trim(i.source_payload->'Resolved_By'->>'_id'), '')
+      ) AS user_id,
       count(*)::int AS sla_count
     FROM engagement_reporting.item i
     WHERE ${ENTITY_SCOPE_SQL}
@@ -790,7 +1013,11 @@ sla_by_user AS (
           AND lower(trim(coalesce(i.current_step, i.source_payload->>'_current_step', ''))) LIKE '%it tech reopen%'
         )
       )
-      AND NULLIF(trim(i.source_payload->'_created_by'->>'_id'), '') IS NOT NULL
+      AND COALESCE(
+        NULLIF(trim(i.source_payload->'Closed_By'->>'_id'), ''),
+        NULLIF(trim(i.source_payload->'ClosedBy'->>'_id'), ''),
+        NULLIF(trim(i.source_payload->'Resolved_By'->>'_id'), '')
+      ) IS NOT NULL
       AND (i.source_payload->'Closure_Time'->>'Closure_Time')::numeric IS NOT NULL
       AND (${REPORT_ITEM_COMPLETED_AT_I_SQL}) IS NOT NULL
       AND EXTRACT(EPOCH FROM (
@@ -806,6 +1033,11 @@ SELECT COALESCE(json_agg(t), '[]'::json) FROM (
   SELECT
     ${USER_TABLE_ID_SQL} AS user_id,
     resolved.user_name,
+    lower(trim(coalesce(
+      nullif(trim(u.email), ''),
+      nullif(trim(u.source_payload->>'Email'), ''),
+      nullif(trim(a.user_email), '')
+    ))) AS user_email,
     ${REPORT_USER_LAST_SIGN_IN_IST_SQL} AS last_sign_in,
     COALESCE(u.ever_logged_in, false) AS ever_logged_in,
     COALESCE(a.open_count, 0) AS open_count,
@@ -847,50 +1079,83 @@ fi
 LIVE_SLA_OK="false"
 if report_live_itsm_sla "${ITSM_PROCESS_ID}" "${ENTITY_FILTER}"; then
   LIVE_SLA_OK="true"
-  sla_by_user_json="${REPORT_LIVE_SLA_BY_USER_JSON}"
-  [[ -n "${sla_by_user_json}" ]] || sla_by_user_json='{}'
-  USERS_JSON="$(jq -c --argjson by "${sla_by_user_json}" '
+  sla_by_user_json="$(report_json_object "${REPORT_LIVE_SLA_BY_USER_JSON:-}")"
+  merged_users="$(jq -c --argjson by "${sla_by_user_json}" '
     map(.sla_breached_count = ($by[(.user_id // "") | tostring] // 0))
-  ' <<< "${USERS_JSON}")"
+  ' <<< "${USERS_JSON}" 2>/dev/null || true)"
+  if [[ -n "${merged_users}" && "${merged_users}" == \[* ]]; then
+    USERS_JSON="${merged_users}"
+  else
+    log "WARNING: live SLA-by-user overlay skipped; ticket SLA cards still use live totals"
+  fi
+  unset merged_users
 fi
 
 log "Rendering HTML report"
 
+build_mis_user_table() {
 TODAY_IST="$(TZ='Asia/Kolkata' date +'%Y-%m-%d')"
 ROWS_HTML="$(jq -r --arg today "${TODAY_IST}" '
   def is_kissflow_id:
-    type == "string" and test("^[Uu][Ss][A-Za-z0-9_-]{6,}$");
+    type == "string" and (test("^[Uu][Ss][A-Za-z0-9_-]{6,}$") or test("^[A-Za-z]{2}-[A-Za-z0-9_-]{6,}$"));
+  def esc:
+    tostring | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+  def person_name:
+    (.user_name // "" | tostring) as $n
+    | (.user_email // "" | tostring) as $e
+    | if ($n | length) > 0 and (($n | is_kissflow_id) | not) then $n
+      elif ($e | test("@")) then $e
+      else "" end;
   def signed_today:
     ((.value.last_sign_in // "") | tostring | startswith($today));
   def row_bg:
     if signed_today then "#dcfce7" elif (.key % 2 == 0) then "#faf9f7" else "#ffffff" end;
-  def signin_style:
-    if signed_today then "padding:12px 14px; border-bottom:1px solid #bbf7d0; color:#166534 !important; font-weight:bold;"
-    else "padding:12px 14px; border-bottom:1px solid #ececea; color:#1a1a1a !important;" end;
   [ .[]
-    | select((.user_name // "") | tostring | length > 0)
-    | select((.user_name | is_kissflow_id | not))
+    | select((person_name | length) > 0)
+    | select(
+        (.user_name // "" | tostring | ascii_downcase | gsub("[^a-z0-9]+"; "")) as $n
+        | (.user_email // .email // "" | tostring | ascii_downcase) as $e
+        | ($n == "ithelpdesk" or $n == "itsmbot" or $n == "itsmsa" or $n == "itagents" or $n == "itagentsextrovis" or ($n | endswith("bot")) or ($e | startswith("helpdesk@")))
+        | not
+      )
   ] as $rows
   | if ($rows | length) == 0 then
-    "<tr style=\"background-color:#ffffff;\" bgcolor=\"#ffffff\"><td colspan=\"5\" style=\"padding:16px 14px; border-bottom:1px solid #ececea; color:#64748b !important; text-align:center;\">No users with open or closed tickets in this snapshot.</td></tr>"
+    "<tr style=\"background-color:#ffffff;\" bgcolor=\"#ffffff\"><td colspan=\"5\" bgcolor=\"#ffffff\" style=\"padding:16px 14px; border-bottom:1px solid #ececea; color:#64748b; text-align:center;\"><font color=\"#64748b\">No users with open or closed tickets in this snapshot.</font></td></tr>"
   else
     $rows | to_entries | map(
       "<tr style=\"background-color:" + row_bg + ";\" bgcolor=\"" + row_bg + "\">" +
-      "<td style=\"padding:12px 14px; border-bottom:1px solid #ececea; color:#1a1a1a !important;\">" + (.value.user_name // "Unknown") + "</td>" +
-      "<td style=\"" + signin_style + "\">" + ((.value.last_sign_in // "") | if . == "" or . == "Never" then "-" else . end) + "</td>" +
-      "<td style=\"padding:12px 14px; border-bottom:1px solid #ececea; color:#1a1a1a !important;\" align=\"center\"><b>" + (.value.open_count | tostring) + "</b></td>" +
-      "<td style=\"padding:12px 14px; border-bottom:1px solid #ececea; color:#1a1a1a !important;\" align=\"center\">" + (.value.closed_count | tostring) + "</td>" +
-      "<td style=\"padding:12px 14px; border-bottom:1px solid #ececea; color:#c8102e !important;\" align=\"center\"><b>" + ((.value.sla_breached_count // 0) | tostring) + "</b></td>" +
+      "<td bgcolor=\"" + row_bg + "\" style=\"padding:12px 14px; border-bottom:1px solid #ececea; color:#1a1a1a; font-size:13px; line-height:1.4; word-break:break-word;\"><font color=\"#1a1a1a\">" + ((.value | person_name) | esc) + "</font></td>" +
+      (if signed_today then
+        "<td bgcolor=\"#dcfce7\" style=\"padding:12px 14px; border-bottom:1px solid #bbf7d0; color:#166534; font-size:13px; line-height:1.4;\"><font color=\"#166534\"><b>"
+      else
+        "<td bgcolor=\"" + row_bg + "\" style=\"padding:12px 14px; border-bottom:1px solid #ececea; color:#1a1a1a; font-size:13px; line-height:1.4;\"><font color=\"#1a1a1a\">"
+      end) +
+      (((.value.last_sign_in // "") | if . == "" or . == "Never" then "-" else . end) | esc) +
+      (if signed_today then "</b></font></td>" else "</font></td>" end) +
+      "<td bgcolor=\"" + row_bg + "\" style=\"padding:12px 14px; border-bottom:1px solid #ececea; color:#1a1a1a; font-size:13px;\" align=\"center\"><font color=\"#1a1a1a\"><b>" + (.value.open_count | tostring) + "</b></font></td>" +
+      "<td bgcolor=\"" + row_bg + "\" style=\"padding:12px 14px; border-bottom:1px solid #ececea; color:#1a1a1a; font-size:13px;\" align=\"center\"><font color=\"#1a1a1a\">" + (.value.closed_count | tostring) + "</font></td>" +
+      "<td bgcolor=\"" + row_bg + "\" style=\"padding:12px 14px; border-bottom:1px solid #ececea; color:#c8102e; font-size:13px;\" align=\"center\"><font color=\"#c8102e\"><b>" + ((.value.sla_breached_count // 0) | tostring) + "</b></font></td>" +
       "</tr>"
     ) | join("")
   end
 ' <<< "${USERS_JSON}")"
 MIS_COUNTS="$(jq -c --arg today "${TODAY_IST}" '
   def is_kissflow_id:
-    type == "string" and test("^[Uu][Ss][A-Za-z0-9_-]{6,}$");
+    type == "string" and (test("^[Uu][Ss][A-Za-z0-9_-]{6,}$") or test("^[A-Za-z]{2}-[A-Za-z0-9_-]{6,}$"));
+  def person_name:
+    (.user_name // "" | tostring) as $n
+    | (.user_email // "" | tostring) as $e
+    | if ($n | length) > 0 and (($n | is_kissflow_id) | not) then $n
+      elif ($e | test("@")) then $e
+      else "" end;
   [ .[]
-    | select((.user_name // "") | tostring | length > 0)
-    | select((.user_name | is_kissflow_id | not))
+    | select((person_name | length) > 0)
+    | select(
+        (.user_name // "" | tostring | ascii_downcase | gsub("[^a-z0-9]+"; "")) as $n
+        | (.user_email // .email // "" | tostring | ascii_downcase) as $e
+        | ($n == "ithelpdesk" or $n == "itsmbot" or $n == "itsmsa" or $n == "itagents" or $n == "itagentsextrovis" or ($n | endswith("bot")) or ($e | startswith("helpdesk@")))
+        | not
+      )
   ] as $rows
   | {
       total: ($rows | length),
@@ -918,6 +1183,9 @@ SIGNIN_PCT="$(jq '
   if (.total // 0) <= 0 then 0 else ((.signed_in_today // 0) * 100 / .total) | floor end
 ' <<< "${MIS_COUNTS}")"
 SIGNIN_RATE_TODAY="${SIGNIN_PCT}"
+}
+build_mis_user_table
+
 NEVER_LOGGED_IN="$(jq -r '.never_logged_in' <<< "${SUMMARY_JSON}")"
 OPENED_TODAY="$(jq -r '.opened_today // 0' <<< "${SUMMARY_JSON}")"
 CLOSED_TODAY="$(jq -r '.closed_today // 0' <<< "${SUMMARY_JSON}")"
@@ -925,16 +1193,141 @@ CLOSED_TODAY="$(jq -r '.closed_today // 0' <<< "${SUMMARY_JSON}")"
 TOTAL_TICKETS="$(jq -r '.total_tickets // 0' <<< "${SUMMARY_JSON}")"
 TOTAL_OPEN="$(jq -r '.open_tickets // 0' <<< "${SUMMARY_JSON}")"
 TOTAL_CLOSED="$(jq -r '.closed_tickets // 0' <<< "${SUMMARY_JSON}")"
-if report_live_today_kpis "${ITSM_PROCESS_ID}" "${ITSM_APP_ID}" "${ENTITY_FILTER}"; then
+if LIVE_KPI_TIMEOUT_SEC=480 report_live_today_kpis "${ITSM_PROCESS_ID}" "${ITSM_APP_ID}" "${ENTITY_FILTER}"; then
   log "Live Kissflow ticket KPIs: total=${REPORT_LIVE_TOTAL_TICKETS:-?} open=${REPORT_LIVE_OPEN_TICKETS:-?} closed=${REPORT_LIVE_CLOSED_TICKETS:-?} opened_today=${REPORT_LIVE_OPENED_TODAY:-?} closed_today=${REPORT_LIVE_CLOSED_TODAY:-?} (sql total=${TOTAL_TICKETS} open=${TOTAL_OPEN} closed=${TOTAL_CLOSED})"
   OPENED_TODAY="$(report_prefer_live_today "${OPENED_TODAY}" "${REPORT_LIVE_OPENED_TODAY}")"
   CLOSED_TODAY="$(report_prefer_live_today "${CLOSED_TODAY}" "${REPORT_LIVE_CLOSED_TODAY}")"
   TOTAL_TICKETS="$(report_prefer_live_today "${TOTAL_TICKETS}" "${REPORT_LIVE_TOTAL_TICKETS}")"
   TOTAL_OPEN="$(report_prefer_live_today "${TOTAL_OPEN}" "${REPORT_LIVE_OPEN_TICKETS}")"
   TOTAL_CLOSED="$(report_prefer_live_today "${TOTAL_CLOSED}" "${REPORT_LIVE_CLOSED_TICKETS}")"
+  # Fill MIS open/closed from live assignees (entity domain path starts at 0; also fills Refex gaps).
+  # report_json_object drops a second JSON value or a raw newline so --argjson cannot abort the send.
+  open_by="$(report_json_object "${REPORT_LIVE_BY_USER_OPEN_JSON:-}")"
+  closed_by="$(report_json_object "${REPORT_LIVE_BY_USER_CLOSED_JSON:-}")"
+  merged_users="$(jq -c --argjson open "${open_by}" --argjson closed "${closed_by}" '
+    def lookup_id($m):
+      (((.user_id // "") | tostring) as $id
+      | ((.user_email // .email // "") | tostring | ascii_downcase) as $em
+      | ($m[$id] // $m[$em] // 0));
+    def lookup_closed($m):
+      (((.user_id // "") | tostring) as $id
+      | ((.user_email // .email // "") | tostring | ascii_downcase) as $em
+      | ((.user_name // "") | tostring | ascii_downcase) as $nm
+      | ($m[$id] // $m[$em] // (if ($nm | length) > 0 then $m[$nm] else empty end) // 0));
+    map(
+      (lookup_id($open) | tonumber? // 0) as $live_open
+      | (lookup_closed($closed) | tonumber? // 0) as $live_closed
+      | .open_count = (
+          if ($live_open > 0) then $live_open
+          else ((.open_count // 0) | tonumber? // 0)
+          end
+        )
+      | .closed_count = (
+          if ($live_closed > 0) then $live_closed
+          else ((.closed_count // 0) | tonumber? // 0)
+          end
+        )
+    )
+  ' <<< "${USERS_JSON}" 2>/dev/null || true)"
+  if [[ -n "${merged_users}" && "${merged_users}" == \[* ]]; then
+    USERS_JSON="${merged_users}"
+  else
+    log "WARNING: live assignee overlay skipped; ticket KPI cards still use live counts"
+  fi
+  unset merged_users
+  # Non-Refex Tech Helpdesk: put the assignee's real name on the row that already has the count.
+  if [[ "${REPORT_LIVE_BY_USER_PEOPLE_JSON:-}" == \[* ]]; then
+    merged_users="$(jq -c --argjson people "${REPORT_LIVE_BY_USER_PEOPLE_JSON}" '
+      def is_id: test("^[Uu][Ss][A-Za-z0-9_-]{6,}$") or test("^[A-Za-z]{2}-[A-Za-z0-9_-]{6,}$");
+      def clean:
+        (. // "" | tostring | gsub("^\\s+|\\s+$"; "")) as $n
+        | if ($n | length) > 0 and ($n | is_id | not) then $n else "" end;
+      def keys($row):
+        [
+          ($row.user_id // "" | tostring | ascii_downcase),
+          ($row.user_email // $row.email // "" | tostring | ascii_downcase),
+          ($row.id // "" | tostring | ascii_downcase),
+          ($row.email // "" | tostring | ascii_downcase)
+        ] | map(select(length > 0));
+      def norm: ascii_downcase | gsub("[^a-z0-9]+"; "");
+      def person_label: (.user_name // .name // "" | tostring | norm);
+      def same($a; $b):
+        any(keys($a)[]; . as $k | keys($b) | index($k))
+        or ((($a | person_label) | length) > 2 and ($a | person_label) == ($b | person_label));
+      ($people // []) as $people
+      | map(
+          . as $u
+          | ([$people[] | select(same($u; .))] | .[0]) as $hit
+          | if ($hit | type) == "object" then
+              (if (($u.user_name | clean) == "" and ($hit.name | clean) != "") then .user_name = ($hit.name | clean) else . end)
+              | (if (($hit.closed // 0) > 0) then .closed_count = $hit.closed else . end)
+            else . end
+        ) as $rows
+      | $rows + [
+          $people[]
+          | select(((.open // 0) + (.closed // 0)) > 0 and (.name | clean) != "")
+          | select(((.name // "") | ascii_downcase | gsub("[^a-z0-9]+"; "")) as $n | ($n == "ithelpdesk" or $n == "itsmbot" or $n == "itsmsa" or $n == "itagents" or ($n | endswith("bot"))) | not)
+          | select(. as $p | [$rows[] | select(same($p; .))] | length == 0)
+          | {
+              user_id: (.id // .email // .name),
+              user_name: (.name | clean),
+              user_email: (.email // ""),
+              last_sign_in: null,
+              ever_logged_in: false,
+              open_count: (.open // 0),
+              closed_count: (.closed // 0),
+              sla_breached_count: 0
+            }
+        ]
+    ' <<<"${USERS_JSON}" 2>/dev/null || true)"
+    if [[ -n "${merged_users}" && "${merged_users}" == \[* ]]; then
+      USERS_JSON="${merged_users}"
+    else
+      log "WARNING: live assignee names were not merged; existing user rows kept"
+    fi
+    unset merged_users
+  fi
 else
   log "Live Kissflow ticket KPI overlay unavailable — using PostgreSQL snapshot counts"
 fi
+
+# Refex Tech Helpdesk: the user table is the IT Agents Refex role only.
+# Open and closed counts stay on those rows. Last sign-in comes from Kissflow.
+if [[ -z "${ENTITY_EMAIL_DOMAIN}" && "${ITSM_PROCESS_ID}" != *[Ee]xtrovis* && -n "${KISSFLOW_KEY:-}${KISSFLOW_KEY_ID:-}" && -n "${KISSFLOW_SECRET:-}" ]]; then
+  agent_script="${REPO_ROOT}/services/engagement-pipeline/scripts/itsm-refex-agents.js"
+  agent_json="$(node "${agent_script}" 2>/dev/null || true)"
+  if [[ "${agent_json}" == \[* && "${agent_json}" != "[]" ]]; then
+    merged_users="$(jq -c --argjson agents "${agent_json}" '
+      def norm: ascii_downcase | gsub("[^a-z0-9]+"; "");
+      map(
+        . as $u
+        | ([ $agents[] | select(
+            ((.id // "") != "" and (.id == ($u.user_id // "")))
+            or ((.email // "") != "" and (.email == (($u.user_email // "") | ascii_downcase)))
+            or (((.name // "") | norm) != "" and ((.name // "") | norm) == (($u.user_name // "") | norm))
+          )] | .[0]) as $hit
+        | if ($hit | type) == "object" then
+            (if (($hit.last_sign_in // "") != "") then .last_sign_in = $hit.last_sign_in | .ever_logged_in = true else . end)
+            | (if (($hit.email // "") != "" and (($u.user_email // "") == "")) then .user_email = $hit.email else . end)
+            | (if (($hit.id // "") != "" and (($u.user_id // "") == "" or ($u.user_id == $u.user_name))) then .user_id = $hit.id else . end)
+          else empty end
+      )
+    ' <<<"${USERS_JSON}" 2>/dev/null || true)"
+    if [[ -n "${merged_users}" && "${merged_users}" == \[* ]]; then
+      USERS_JSON="${merged_users}"
+      log "Refex MIS users limited to IT Agents Refex ($(jq -r 'length' <<<"${USERS_JSON}"))"
+    else
+      log "WARNING: IT Agents Refex filter did not apply; existing user rows kept"
+    fi
+    unset merged_users
+  else
+    log "WARNING: IT Agents Refex roster was empty; existing user rows kept"
+  fi
+  unset agent_json
+fi
+
+# Rebuild MIS rows after live open/closed counts are applied.
+build_mis_user_table
 
 SLA_BREACHED_OPEN="$(jq -r '.sla_breached_open' <<< "${SUMMARY_JSON}")"
 SLA_BREACHED_CLOSED="$(jq -r '.sla_breached_closed' <<< "${SUMMARY_JSON}")"
@@ -1083,6 +1476,50 @@ PY
   log "Injected SourceBreakdownHtml placeholder into loaded template"
 fi
 
+# Non-Refex Tech Helpdesk: SAP card and SAP agent table, including older published templates.
+if [[ "${ITSM_PROCESS_ID}" == *[Ee]xtrovis* ]] && ! grep -qF '{{SapTickets}}' "${TEMPLATE_SRC}"; then
+  python3 - "${TEMPLATE_SRC}" <<'PY'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+html = path.read_text(encoding="utf-8")
+card = """<tr><td style="padding:8px 32px 8px 32px;" bgcolor="#ffffff">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+<td bgcolor="#eef4ff" width="220" align="center" valign="top" style="background-color:#eef4ff !important; border:1px solid #d5e2f5; border-radius:8px; padding:14px 8px;">
+<div style="font-size:18px; font-weight:bold; color:#1e4f8a !important;">{{SapTickets}}</div>
+<div style="font-size:10px; color:#5b7ba3 !important; margin-top:4px;">SAP Tickets</div>
+<div style="font-size:9px; color:#5b7ba3 !important; margin-top:2px;">Open {{SapOpenTickets}} &middot; Closed {{SapClosedTickets}}</div>
+</td>
+<td></td>
+</tr></table>
+</td></tr>
+"""
+table = """
+<tr><td style="padding:8px 32px 6px 32px; font-size:13.5px; font-weight:bold; color:#1a1a1a !important;" bgcolor="#ffffff">SAP IT Agents</td></tr>
+<tr><td style="padding:8px 32px 20px 32px;" bgcolor="#ffffff">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse; font-size:12.5px;">
+<tr bgcolor="#1e4f8a">
+<td style="padding:12px 14px; color:#ffffff !important; font-weight:bold;">User</td>
+<td style="padding:12px 14px; color:#ffffff !important; font-weight:bold;" align="center">Open Tickets</td>
+<td style="padding:12px 14px; color:#ffffff !important; font-weight:bold;" align="center">Closed Tickets</td>
+</tr>
+{{SapAgentTableHtml}}
+</table></td></tr>
+"""
+if "{{SourceBreakdownHtml}}" in html and "{{SapTickets}}" not in html:
+    html = html.replace("{{SourceBreakdownHtml}}", card + "{{SourceBreakdownHtml}}", 1)
+user_at = html.find("{{UserTableHtml}}")
+if user_at >= 0 and "{{SapAgentTableHtml}}" not in html:
+    table_end = html.find("</table>", user_at)
+    row_end = html.find("</tr>", table_end if table_end >= 0 else user_at)
+    if row_end >= 0:
+        insert_at = row_end + len("</tr>")
+        html = html[:insert_at] + table + html[insert_at:]
+path.write_text(html, encoding="utf-8")
+PY
+  log "Added SAP ticket card and SAP IT agent table for ${ITSM_PROCESS_ID}"
+fi
+
 # Strip leftover Opened Today source chips (source lives in Ticket source panels only).
 if grep -qF '{{OpenedTodaySourceHtml}}' "${TEMPLATE_SRC}" || grep -qiF 'Source today' "${TEMPLATE_SRC}"; then
   python3 - "${TEMPLATE_SRC}" <<'PY'
@@ -1101,6 +1538,28 @@ html = re.sub(
 path.write_text(html, encoding="utf-8")
 PY
   log "Removed source chips from Opened Today KPI card"
+fi
+
+SAP_TICKETS="${REPORT_LIVE_SAP_TICKETS:-0}"
+SAP_OPEN_TICKETS="${REPORT_LIVE_SAP_OPEN:-0}"
+SAP_CLOSED_TICKETS="${REPORT_LIVE_SAP_CLOSED:-0}"
+SAP_AGENT_TABLE_HTML="$(jq -r '
+  def esc: tostring | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+  if length == 0 then
+    "<tr bgcolor=\"#ffffff\"><td colspan=\"3\" bgcolor=\"#ffffff\" style=\"padding:16px 14px; border-bottom:1px solid #ececea; color:#64748b; text-align:center;\"><font color=\"#64748b\">No SAP tickets in this snapshot.</font></td></tr>"
+  else
+    to_entries | map(
+      (if (.key % 2 == 0) then "#faf9f7" else "#ffffff" end) as $bg
+      | "<tr style=\"background-color:" + $bg + ";\" bgcolor=\"" + $bg + "\">" +
+        "<td bgcolor=\"" + $bg + "\" style=\"padding:12px 14px; border-bottom:1px solid #ececea; color:#1a1a1a; font-size:13px; line-height:1.4; word-break:break-word;\"><font color=\"#1a1a1a\">" + (.value.name | esc) + "</font></td>" +
+        "<td bgcolor=\"" + $bg + "\" style=\"padding:12px 14px; border-bottom:1px solid #ececea; color:#1a1a1a; font-size:13px;\" align=\"center\"><font color=\"#1a1a1a\"><b>" + ((.value.open // 0) | tostring) + "</b></font></td>" +
+        "<td bgcolor=\"" + $bg + "\" style=\"padding:12px 14px; border-bottom:1px solid #ececea; color:#1a1a1a; font-size:13px;\" align=\"center\"><font color=\"#1a1a1a\">" + ((.value.closed // 0) | tostring) + "</font></td>" +
+        "</tr>"
+    ) | join("")
+  end
+' <<< "${REPORT_LIVE_SAP_AGENTS_JSON:-[]}" 2>/dev/null || printf '%s' '')"
+if [[ -z "${SAP_AGENT_TABLE_HTML}" ]]; then
+  SAP_AGENT_TABLE_HTML='<tr bgcolor="#ffffff"><td colspan="3" bgcolor="#ffffff" style="padding:16px 14px; color:#64748b; text-align:center;"><font color="#64748b">No SAP tickets in this snapshot.</font></td></tr>'
 fi
 
 # Match Admin UI preview: template name → subject → default.
@@ -1137,6 +1596,10 @@ jq -n \
   --arg SourceBreakdownHtml "${SOURCE_BREAKDOWN_HTML}" \
   --arg OpenedTodaySourceHtml "${OPENED_TODAY_SOURCE_HTML}" \
   --arg UserTableHtml "${ROWS_HTML}" \
+  --arg SapTickets "${SAP_TICKETS}" \
+  --arg SapOpenTickets "${SAP_OPEN_TICKETS}" \
+  --arg SapClosedTickets "${SAP_CLOSED_TICKETS}" \
+  --arg SapAgentTableHtml "${SAP_AGENT_TABLE_HTML}" \
   --arg PendingDetailHtml "${PENDING_DETAIL_HTML}" \
   --arg ReportBody "$(
     if [[ -n "${ENTITY_FILTER}" ]]; then
@@ -1177,6 +1640,10 @@ jq -n \
     SourceBreakdownHtml: $SourceBreakdownHtml,
     OpenedTodaySourceHtml: $OpenedTodaySourceHtml,
     UserTableHtml: $UserTableHtml,
+    SapTickets: $SapTickets,
+    SapOpenTickets: $SapOpenTickets,
+    SapClosedTickets: $SapClosedTickets,
+    SapAgentTableHtml: $SapAgentTableHtml,
     PendingDetailHtml: $PendingDetailHtml,
     ReportBody: $ReportBody
   }' > "${VARS_JSON}"
