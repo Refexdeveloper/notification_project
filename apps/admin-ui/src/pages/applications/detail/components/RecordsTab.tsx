@@ -26,10 +26,8 @@ import {
   assignedRecordLabel,
   companyCountsFromRecords,
   departmentCountsFromRecords,
-  websiteCountsFromRecords,
   ensureFilterOption,
   entityCountsFromRecords,
-  itsmEntityFieldCountsFromRecords,
   filterAppRecords,
   stampRecordsWithAssigneeCompany,
   summarizeAppRecords,
@@ -60,7 +58,6 @@ import {
   PM_DASH_COLUMNS,
   PM_SLA_FILTER_OPTIONS,
   pmSlaDisplay,
-  pmSlaTone,
 } from '@/lib/pmSla';
 import {
   isTravelDeadlineSlaProcess,
@@ -114,7 +111,6 @@ export default function RecordsTab({ app, embed = false }: Props) {
   const backendAppId = resolveBackendApplicationId(app);
   const itsmCompanyMode = /itsm|service_management/i.test(String(app.appId || app.id || backendAppId || ''));
   const travelMode = /travel|expense_and_travel/i.test(String(app.appId || app.id || backendAppId || ''));
-  const leadMode = /lead/i.test(String(app.appId || app.id || backendAppId || ''));
   const pmMode = /project_management|project_tracker/i.test(String(app.appId || app.id || backendAppId || ''));
   const emsMode = !travelMode && resolveNeAppKind(backendAppId, app.displayName || app.name) === 'expense';
   const { id: routeAppId } = useParams<{ id: string }>();
@@ -215,7 +211,7 @@ export default function RecordsTab({ app, embed = false }: Props) {
   const filteredRows = useMemo(() => {
     if (!inventoryReady) return [];
     const scoped = filterAppRecords(stampedInventory, {
-      entity: (itsmCompanyMode || emsMode) ? 'all' : entity,
+      entity,
       company,
       department: (emsMode || travelMode || pmMode) ? department : undefined,
       status,
@@ -224,7 +220,6 @@ export default function RecordsTab({ app, embed = false }: Props) {
       dateTo: resolvedDates.to,
       itsmCompanyMode,
       travelMode,
-      leadWebsiteMode: leadMode,
       activityDates: period === 'daily',
     });
     // Count Category+Sub Category frequency in the date/entity scope (before column filters).
@@ -310,7 +305,6 @@ export default function RecordsTab({ app, embed = false }: Props) {
     app.id,
     backendAppId,
     itsmCompanyMode,
-    leadMode,
     travelMode,
     columnFilters,
     dateColumnFilters,
@@ -355,50 +349,29 @@ export default function RecordsTab({ app, embed = false }: Props) {
   }, [filteredRows.length, pageSize]);
 
   const entityOptions = useMemo(() => {
-    if (itsmCompanyMode) {
-      const rows = itsmEntityFieldCountsFromRecords(stampedInventory);
-      return ensureFilterOption(
-        [{ id: 'all', label: 'All entities' }, ...rows.map((r) => ({ id: r.id, label: r.label, count: r.count }))],
-        entity,
-      );
-    }
-    const mode = travelMode ? 'refex_venwind' : 'all_buckets';
-    const rows = entityCountsFromRecords(stampedInventory, { itsmCompanyMode, travelMode });
+    // Same Entity filter on every app Records tab: Refex / Extrovis / Venwind.
+    const rows = entityCountsFromRecords(stampedInventory, { itsmCompanyMode });
     const counts: Record<string, number> = {};
     for (const r of rows) counts[r.id] = r.count;
     return ensureFilterOption(
-      buildEntityBucketOptions(counts, { mode, allLabel: 'All entities' }),
+      buildEntityBucketOptions(counts, { mode: 'all_buckets', allLabel: 'All entities' }),
       entity,
     );
-  }, [entity, stampedInventory, itsmCompanyMode, travelMode]);
+  }, [entity, stampedInventory, itsmCompanyMode]);
 
   const companyOptions = useMemo(() => {
-    if (leadMode) {
-      const rows = websiteCountsFromRecords(stampedInventory);
-      return sortCompanyFilterOptions(ensureFilterOption(
-        [{ id: 'all', label: 'All websites' }, ...rows.map((r) => ({ id: r.id, label: r.label }))],
-        company,
-      ));
-    }
-    const companyEntity = (itsmCompanyMode || emsMode) ? 'all' : entity;
+    // Same Company catalog on every app, scoped by Entity.
+    const companyEntity = entity === 'refex' || entity === 'extrovis' || entity === 'venwind'
+      ? entity
+      : 'all';
     const rows = companyCountsFromRecords(stampedInventory, { itsmCompanyMode, entity: companyEntity });
-    // ITSM + Travel + EMS: full company catalog (not only companies present in tickets).
-    if (itsmCompanyMode || travelMode || emsMode) {
-      const counts: Record<string, number> = {};
-      for (const r of rows) counts[r.id] = r.count;
-      return sortCompanyFilterOptions(ensureFilterOption(
-        buildRefexCompanyOptions(counts, { allLabel: 'All companies', entity: companyEntity }),
-        company,
-      ));
-    }
-    if (!rows.length) {
-      return buildRefexCompanyOptions({}, { allLabel: 'All companies', entity: companyEntity });
-    }
+    const counts: Record<string, number> = {};
+    for (const r of rows) counts[r.id] = r.count;
     return sortCompanyFilterOptions(ensureFilterOption(
-      [{ id: 'all', label: 'All companies' }, ...rows.map((r) => ({ id: r.id, label: r.label }))],
+      buildRefexCompanyOptions(counts, { allLabel: 'All companies', entity: companyEntity }),
       company,
     ));
-  }, [company, emsMode, entity, stampedInventory, itsmCompanyMode, leadMode, travelMode]);
+  }, [company, entity, stampedInventory, itsmCompanyMode]);
 
   const departmentOptions = useMemo(() => {
     // IT Help Desk: no Department filter.
@@ -414,7 +387,7 @@ export default function RecordsTab({ app, embed = false }: Props) {
       );
     }
     const scoped = filterAppRecords(stampedInventory, {
-      entity: emsMode ? 'all' : entity,
+      entity,
       company,
       itsmCompanyMode,
       travelMode,
@@ -435,8 +408,8 @@ export default function RecordsTab({ app, embed = false }: Props) {
     () => uniquePersonLabels(stampedInventory.map((row) => row.requested_by)),
     [stampedInventory],
   );
-  // Expense Management + IT Help Desk Records: no Entity here; IT Help Desk also hides Department.
-  const showEntity = !leadMode && !itsmCompanyMode && !emsMode;
+  // Same Entity + Company on every app Records tab.
+  const showEntity = true;
   const showCompany = true;
   const showDepartment = !itsmCompanyMode && departmentOptions.length > 0;
   const showAssigned = assigneeOptions.length > 0;
@@ -507,7 +480,7 @@ export default function RecordsTab({ app, embed = false }: Props) {
         { id: 'requested_by', label: 'Requested by' },
         { id: 'status', label: 'Status' },
         { id: 'entity', label: 'Entity' },
-        { id: leadMode ? 'website' : 'company_name', label: leadMode ? 'Website' : 'Company name' },
+        { id: 'company_name', label: 'Company name' },
         { id: 'created_at', label: 'Created' },
       ];
 
@@ -542,7 +515,7 @@ export default function RecordsTab({ app, embed = false }: Props) {
       company={company}
       onCompanyChange={showCompany ? handleCompanyChange : undefined}
       companyOptions={showCompany ? companyOptions : undefined}
-      companyLabel={leadMode ? 'Website' : 'Company'}
+      companyLabel="Company"
       department={department}
       onDepartmentChange={showDepartment ? setDepartment : undefined}
       departmentOptions={showDepartment ? departmentOptions : undefined}
@@ -930,15 +903,17 @@ export default function RecordsTab({ app, embed = false }: Props) {
                             ? 'border-rose-200 bg-rose-50 text-rose-700'
                             : sla.state === 'hold'
                               ? 'border-slate-200 bg-slate-100 text-slate-600'
-                              : sla.state === 'ok'
+                              : sla.state === 'ok' || primary === 'On track' || primary === 'Not Breached'
                                 ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                                 : 'border-slate-200 bg-slate-50 text-slate-600';
                           return (
-                            <td key={col.id} className={cellPad}>
-                              <span className={`inline-flex rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${tone}`}>
-                                {primary}
-                              </span>
-                              {sla.sub ? <p className="mt-1 text-[11px] text-slate-500">{sla.sub}</p> : null}
+                            <td key={col.id} className={`${cellPad} align-top`}>
+                              <div className="min-w-[5.5rem]">
+                                <span className={`inline-flex max-w-full whitespace-normal break-words rounded-md border px-1.5 py-0.5 text-[11px] font-semibold leading-snug ${tone}`}>
+                                  {primary}
+                                </span>
+                                {sla.sub ? <p className="mt-1 text-[11px] font-medium tabular-nums text-slate-500">{sla.sub}</p> : null}
+                              </div>
                             </td>
                           );
                         }
@@ -971,9 +946,14 @@ export default function RecordsTab({ app, embed = false }: Props) {
                         if (pmMode && col.id === 'sla') {
                           const sla = pmSlaDisplay(row);
                           const primary = sla.primary || '—';
+                          const tone = sla.state === 'breached'
+                            ? 'border-rose-200 bg-rose-50 text-rose-700'
+                            : sla.state === 'ok'
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : 'border-slate-200 bg-slate-50 text-slate-500';
                           return (
                             <td key={col.id} className={cellPad}>
-                              <span className={`inline-flex rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${pmSlaTone(sla.state)}`}>
+                              <span className={`inline-flex rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${tone}`}>
                                 {primary}
                               </span>
                             </td>

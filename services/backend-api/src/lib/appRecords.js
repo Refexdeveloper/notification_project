@@ -2903,6 +2903,8 @@ function buildLiveRecordRows(allItems, applicationId) {
         ? (pickDateTime(raw, ITSM_EXPECTED_AT_KEYS) || null)
         : ems
           ? (emsDetails.expected_at || pickDateTime(raw, ['Deadline', 'ExpectedAt', 'Expected_At']) || null)
+          : solar
+            ? (pickDateTime(raw, ['Deadline', 'ExpectedAt', 'Expected_At', 'SLA_Deadline']) || null)
           : pm
             ? (pickDateTime(raw, ['End_Date', 'fetch_End_date', 'Deadline', 'ExpectedAt', 'Expected_At']) || null)
             : travel
@@ -3130,11 +3132,15 @@ async function loadKissflowRecords(pool, {
         } catch {
           /* keep cache rows — extras overlay is display-only */
         }
-        try {
-          const reportExtras = await loadItsmReportCloserById(environment);
-          all = applyItsmMisExtras(all, reportExtras);
-        } catch {
-          /* report overlay is display-only — keep snapshot/cache rows */
+        // Live Kissflow report closer overlay is expensive (dual process reports).
+        // Only on explicit force_live refresh — cache inventory stays fast for landing.
+        if (forceLive) {
+          try {
+            const reportExtras = await loadItsmReportCloserById(environment);
+            all = applyItsmMisExtras(all, reportExtras);
+          } catch {
+            /* report overlay is display-only — keep snapshot/cache rows */
+          }
         }
       }
       const filtered = dedupeRecords(filterRecordRows(all, {

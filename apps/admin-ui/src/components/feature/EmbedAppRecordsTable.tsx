@@ -8,13 +8,14 @@ import {
 import { displayDashText, displayPersonCell, displayWhen, formatInr, isBlankDash } from '@/lib/dashboardEmpty';
 import {
   ITSM_CEO_RECORD_COLUMNS,
+  isItsmSlaBreached,
   itsmClosedAtDisplay,
   itsmExpandTiles,
   itsmRecordCellText,
   itsmReopenedStamp,
   itsmSlaDisplay,
 } from '@/lib/itsmRecordDisplay';
-import { emsExpandTiles, isEmsCoreColumn } from '@/lib/emsRecordDisplay';
+import { emsExpandTiles, isEmsCoreColumn, isEmsSlaBreached } from '@/lib/emsRecordDisplay';
 import {
   annotateTravelBookingFareRows,
   annotateTravelExpenseAmountRows,
@@ -22,12 +23,16 @@ import {
   formatDeviationPct,
   isTravelBookingRow,
   isTravelCoreColumn,
+  isTravelDeadlineSlaBreached,
+  isTravelDeadlineSlaProcess,
   travelExpandTiles,
   travelPurposeText,
   travelRouteSummary,
   travelSlaLabel,
   type TravelPackKind,
 } from '@/lib/travelRecordDisplay';
+import { isTravelAirSlaBreached } from '@/lib/travelAirSla';
+import { isSolarSlaBreached } from '@/lib/solarCategory';
 import TravelFareTrendCell from '@/components/feature/TravelFareTrendCell';
 import TravelSlaCell from '@/components/feature/TravelSlaCell';
 import TravelRouteBanner from '@/components/feature/TravelRouteBanner';
@@ -104,16 +109,25 @@ type Props = {
   dataSource?: string;
   entity?: string;
   company?: string;
+  department?: string;
   status?: string;
   assigned?: string;
   assignedId?: string;
+  /** Top users drill — Requester Name / Behalf Of only. */
+  requester?: string;
+  ticketKind?: 'sr' | 'incident' | null;
   dateFrom?: string;
   dateTo?: string;
   todayKind?: 'opened' | 'closed';
   itsmCompanyMode?: boolean;
   travelMode?: boolean;
   travelPackKind?: TravelPackKind | null;
+  travelSlaFocus?: 'breached' | null;
+  itsmSlaFocus?: 'breached' | null;
+  emsSlaFocus?: 'breached' | null;
   emsMode?: boolean;
+  solarSlaFocus?: 'breached' | null;
+  solarMode?: boolean;
   leadWebsiteMode?: boolean;
   activityDates?: boolean;
   filterAnimating?: boolean;
@@ -123,6 +137,8 @@ type Props = {
   onTextQueryChange?: (value: string) => void;
   /** Rows after header + MIS column filters, without KPI status — parent recounts cards. */
   onColumnScopedRowsChange?: (payload: { kpiRows: AppRecordRow[]; sourceRows: AppRecordRow[]; active: boolean }) => void;
+  occurrenceFocus?: { key: string; label: string } | null;
+  onOccurrenceFocusChange?: (next: { key: string; label: string } | null) => void;
 };
 
 export default function EmbedAppRecordsTable({
@@ -131,16 +147,24 @@ export default function EmbedAppRecordsTable({
   dataSource,
   entity = 'all',
   company = 'all',
+  department = 'all',
   status = 'all',
   assigned,
   assignedId,
+  requester,
+  ticketKind = null,
   dateFrom,
   dateTo,
   todayKind,
   itsmCompanyMode = false,
   travelMode = false,
   travelPackKind = null,
+  travelSlaFocus = null,
+  itsmSlaFocus = null,
+  emsSlaFocus = null,
   emsMode = false,
+  solarSlaFocus = null,
+  solarMode = false,
   leadWebsiteMode = false,
   activityDates = false,
   filterAnimating = false,
@@ -159,7 +183,7 @@ export default function EmbedAppRecordsTable({
     setPage(0);
     setColumnFilters({});
     setDateFilters({});
-  }, [entity, company, status, assigned, assignedId, dateFrom, dateTo, todayKind]);
+  }, [entity, company, department, status, assigned, assignedId, requester, ticketKind, dateFrom, dateTo, todayKind, travelSlaFocus, itsmSlaFocus, emsSlaFocus, solarSlaFocus]);
 
   useEffect(() => {
     setPage(0);
@@ -174,20 +198,39 @@ export default function EmbedAppRecordsTable({
 
   const scoped = useMemo(
     () => {
-      const rows = filterAppRecords(fareReadyInventory, {
-      entity,
-      company,
-      status,
-      assigned,
+      let rows = filterAppRecords(fareReadyInventory, {
+        entity,
+        company,
+        department,
+        status,
+        assigned,
         assignedId,
-      dateFrom,
-      dateTo,
+        requester,
+        ticketKind: ticketKind || undefined,
+        dateFrom,
+        dateTo,
         todayKind,
-      itsmCompanyMode,
-      travelMode,
+        itsmCompanyMode,
+        travelMode,
         leadWebsiteMode,
         activityDates,
       });
+      if (travelMode && travelSlaFocus === 'breached' && !(columnFilters.sla && columnFilters.sla !== 'all')) {
+        rows = rows.filter((row) => (
+          travelPackKind === 'advance' || travelPackKind === 'expense' || isTravelDeadlineSlaProcess(row.process_id)
+            ? isTravelDeadlineSlaBreached(row)
+            : isTravelAirSlaBreached(row)
+        ));
+      }
+      if (itsmCompanyMode && itsmSlaFocus === 'breached' && !(columnFilters.sla && columnFilters.sla !== 'all')) {
+        rows = rows.filter((row) => isItsmSlaBreached(row));
+      }
+      if (emsMode && emsSlaFocus === 'breached' && !(columnFilters.sla && columnFilters.sla !== 'all')) {
+        rows = rows.filter((row) => isEmsSlaBreached(row));
+      }
+      if (solarMode && solarSlaFocus === 'breached' && !(columnFilters.sla && columnFilters.sla !== 'all')) {
+        rows = rows.filter((row) => isSolarSlaBreached(row));
+      }
       if (!itsmCompanyMode) return rows;
       return [...rows].sort((a, b) => {
         const right = new Date(String(b.created_at || 0)).getTime() || 0;
@@ -196,7 +239,7 @@ export default function EmbedAppRecordsTable({
         return String(b.request_id || '').localeCompare(String(a.request_id || ''));
       });
     },
-    [fareReadyInventory, entity, company, status, assigned, assignedId, dateFrom, dateTo, todayKind, itsmCompanyMode, travelMode, leadWebsiteMode, activityDates],
+    [fareReadyInventory, entity, company, department, status, assigned, assignedId, requester, ticketKind, dateFrom, dateTo, todayKind, itsmCompanyMode, travelMode, travelPackKind, emsMode, solarMode, leadWebsiteMode, activityDates, travelSlaFocus, itsmSlaFocus, emsSlaFocus, solarSlaFocus, columnFilters.sla],
   );
 
   const columns: AppRecordColumn[] = columnsProp?.length
@@ -689,15 +732,17 @@ export default function EmbedAppRecordsTable({
                           ? 'border-rose-200 bg-rose-50 text-rose-700'
                           : sla.state === 'hold'
                             ? 'border-slate-200 bg-slate-100 text-slate-600'
-                            : sla.state === 'ok'
+                            : sla.state === 'ok' || primary === 'On track' || primary === 'Not Breached'
                               ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                               : 'border-slate-200 bg-slate-50 text-slate-600';
                         return (
-                          <td key={col.id} className="px-5 py-2.5">
-                            <span className={`inline-flex rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${tone}`}>
-                              {primary}
-                            </span>
-                            {sla.sub ? <p className="mt-1 text-[11px] text-slate-500">{sla.sub}</p> : null}
+                          <td key={col.id} className="px-5 py-2.5 align-top">
+                            <div className="min-w-[5.5rem]">
+                              <span className={`inline-flex max-w-full whitespace-normal break-words rounded-md border px-1.5 py-0.5 text-[11px] font-semibold leading-snug ${tone}`}>
+                                {primary}
+                              </span>
+                              {sla.sub ? <p className="mt-1 text-[11px] font-medium tabular-nums text-slate-500">{sla.sub}</p> : null}
+                            </div>
                           </td>
                         );
                       }

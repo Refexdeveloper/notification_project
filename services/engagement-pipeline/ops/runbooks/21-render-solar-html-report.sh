@@ -84,6 +84,13 @@ tasks AS (
     current_step,
     (${REPORT_ITEM_CREATED_AT_SQL}) AS created_at,
     (${REPORT_ITEM_COMPLETED_AT_SQL}) AS completed_at,
+    -- Same as Solar / Expense dashboard SLA: Kissflow Deadline while open.
+    COALESCE(
+      $(report_kf_ts_sql "source_payload->'Deadline'"),
+      $(report_kf_ts_sql "source_payload->'ExpectedAt'"),
+      $(report_kf_ts_sql "source_payload->'Expected_At'"),
+      $(report_kf_ts_sql "source_payload->'SLA_Deadline'")
+    ) AS deadline_at,
     NULLIF(trim(COALESCE(
       CASE
         WHEN lower(trim(COALESCE(
@@ -211,6 +218,13 @@ SELECT json_build_object(
     SELECT count(*) FROM tasks
     WHERE completed_at IS NOT NULL
       AND (completed_at AT TIME ZONE 'Asia/Kolkata')::date = (now() AT TIME ZONE 'Asia/Kolkata')::date
+  ),
+  'sla_breached', (
+    SELECT count(*) FROM tasks
+    WHERE process_status = 'InProgress'
+      AND deadline_at IS NOT NULL
+      AND deadline_at < now()
+      AND lower(coalesce(process_status, '')) !~ '(reject|cancel|withdraw)'
   ),
   'operation_total', (SELECT count(*) FROM tasks WHERE cat = 'operation'),
   'operation_open', (SELECT count(*) FROM tasks WHERE cat = 'operation'
@@ -368,6 +382,7 @@ SOLAR_OPEN="$(jq -r '.open_requests // 0' <<< "${SOLAR_SUMMARY_JSON}")"
 SOLAR_CLOSED="$(jq -r '.closed_requests // 0' <<< "${SOLAR_SUMMARY_JSON}")"
 SOLAR_OPENED_TODAY="$(jq -r '.opened_today // 0' <<< "${SOLAR_SUMMARY_JSON}")"
 SOLAR_CLOSED_TODAY="$(jq -r '.closed_today // 0' <<< "${SOLAR_SUMMARY_JSON}")"
+SOLAR_SLA_BREACHED="$(jq -r '.sla_breached // 0' <<< "${SOLAR_SUMMARY_JSON}")"
 if report_live_today_kpis "${SOLAR_PROCESS_ID}" "${SOLAR_APP_ID}" ""; then
   log "Live Kissflow ticket KPIs: total=${REPORT_LIVE_TOTAL_TICKETS:-?} open=${REPORT_LIVE_OPEN_TICKETS:-?} closed=${REPORT_LIVE_CLOSED_TICKETS:-?} opened_today=${REPORT_LIVE_OPENED_TODAY:-?}"
   SOLAR_OPENED_TODAY="$(report_prefer_live_today "${SOLAR_OPENED_TODAY}" "${REPORT_LIVE_OPENED_TODAY}")"
@@ -427,10 +442,10 @@ report_template_load_html "${TEMPLATE_SRC}" || stop "Failed to load Solar report
 report_template_emphasize_users_kpi "${TEMPLATE_SRC}"
 
 SEED_TEMPLATE="${REPO_ROOT}/db/seeds/solar-reinvestment-template.html"
-# Force seed layout when published Admin UI HTML is missing Operation vs Finance addon.
+# Force seed layout when published Admin UI HTML is missing Operation vs Finance or SLA Breached.
 if [[ -f "${SEED_TEMPLATE}" ]]; then
-  if ! grep -qF '{{CategorySectionsHtml}}' "${TEMPLATE_SRC}"; then
-    log "Published Solar template missing CategorySectionsHtml — using seed layout (Operation vs Finance)"
+  if ! grep -qF '{{CategorySectionsHtml}}' "${TEMPLATE_SRC}" || ! grep -qF '{{SlaBreachedTotal}}' "${TEMPLATE_SRC}"; then
+    log "Published Solar template missing CategorySectionsHtml and/or SlaBreachedTotal — using seed layout"
     cp "${SEED_TEMPLATE}" "${TEMPLATE_SRC}"
   fi
 fi
@@ -446,19 +461,21 @@ jq -n \
   --arg TotalRequests "${SOLAR_TOTAL}" \
   --arg OpenRequests "${SOLAR_OPEN}" \
   --arg ClosedRequests "${SOLAR_CLOSED}" \
+  --arg SlaBreachedTotal "${SOLAR_SLA_BREACHED:-0}" \
   --arg OpenedToday "${SOLAR_OPENED_TODAY}" \
   --arg ClosedToday "${SOLAR_CLOSED_TODAY}" \
   --arg TotalUsers "${SOLAR_TOTAL_USERS}" \
   --arg SignedInToday "${SOLAR_SIGNED_IN_TODAY}" \
   --arg UserTableHtml "${SOLAR_ROWS_HTML}" \
   --arg CategorySectionsHtml "${SOLAR_CATEGORY_HTML}" \
-  --arg ReportBody "Solar Expense Hub · Reinvestment Request. Operation vs Finance matches the Solar Expense Hub dashboard (Operation = Start → HO Review → VP Approval, Closed = moved to Finance; Finance = BU Approval onward). Rejected uses the last real step. Drafts excluded." \
+  --arg ReportBody "Solar Expense Hub · Reinvestment Request. Operation vs Finance matches the Solar Expense Hub dashboard (Operation = Start → HO Review → VP Approval, Closed = moved to Finance; Finance = BU Approval onward). SLA Breached = open requests past Kissflow Deadline (same as the Solar dashboard). Rejected uses the last real step. Drafts excluded." \
   '{
     ReportTitle: $ReportTitle,
     ReportDate: $ReportDate,
     TotalRequests: $TotalRequests,
     OpenRequests: $OpenRequests,
     ClosedRequests: $ClosedRequests,
+    SlaBreachedTotal: $SlaBreachedTotal,
     OpenedToday: $OpenedToday,
     ClosedToday: $ClosedToday,
     TotalUsers: $TotalUsers,

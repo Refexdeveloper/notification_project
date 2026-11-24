@@ -310,9 +310,10 @@ export function buildPreviewSampleData(context: PreviewContext = {}): Record<str
     base.UserTableHtml = samplePmUserTableHtml();
     base.SignedInToday = '1';
     base.TotalUsers = '2';
+    base.SlaBreachedTotal = '3';
     base.CategorySectionsHtml = sampleSolarCategorySectionsHtml();
     base.ReportBody =
-      'Solar Expense Hub · Reinvestment Request. Operation vs Finance matches the Solar Expense Hub dashboard (Operation Closed = moved to Finance; Rejected uses the last real step). Drafts excluded.';
+      'Solar Expense Hub · Reinvestment Request. Operation vs Finance matches the Solar Expense Hub dashboard (Operation Closed = moved to Finance; Rejected uses the last real step). SLA Breached = open past Kissflow Deadline. Drafts excluded.';
   } else if (kind === 'lead') {
     const company =
       resolveLeadCompany(`${context.templateName || ''} ${context.subject || ''}`)?.groupName
@@ -501,6 +502,7 @@ export const PLACEHOLDER_HINTS_BY_APP: Record<TemplateAppKind, string[]> = {
     'TotalRequests',
     'OpenRequests',
     'ClosedRequests',
+    'SlaBreachedTotal',
     'TotalUsers',
     'SignedInToday',
     'OpenedToday',

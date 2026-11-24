@@ -228,3 +228,65 @@ export function solarRowMatchesPack(
   if (pack === 'operation') return cat === 'Operation' && bucket === metric;
   return cat === 'Finance' && bucket === metric;
 }
+
+function solarDeadlineMs(row: {
+  expected_at?: string | null;
+  deadline?: string | null;
+  Deadline?: string | null;
+  source_payload?: Record<string, unknown> | null;
+}): number {
+  const payload = row?.source_payload || null;
+  const candidates = [
+    row?.expected_at,
+    row?.deadline,
+    row?.Deadline,
+    payload?.Deadline,
+    payload?.ExpectedAt,
+    payload?.Expected_At,
+    payload?.SLA_Deadline,
+  ];
+  for (const value of candidates) {
+    if (value == null || value === '') continue;
+    const ms = Date.parse(String(value));
+    if (Number.isFinite(ms)) return ms;
+  }
+  return NaN;
+}
+
+/**
+ * Solar SLA Breached — same rule as Expense Management dashboard:
+ * Kissflow Deadline (expected_at) is past due while the request is still open.
+ */
+export function isSolarSlaBreached(
+  row: {
+    status?: string | null;
+    status_raw?: string | null;
+    expected_at?: string | null;
+    deadline?: string | null;
+    Deadline?: string | null;
+    source_payload?: Record<string, unknown> | null;
+  },
+  nowMs: number = Date.now(),
+): boolean {
+  const due = solarDeadlineMs(row);
+  if (!Number.isFinite(due)) return false;
+  const status = String(row.status || row.status_raw || '').toLowerCase();
+  if (status.includes('complet') || status === 'closed' || status === 'done' || status.includes('reject')) {
+    return false;
+  }
+  return due < nowMs;
+}
+
+export function countSolarSlaBreached(
+  rows: Array<{
+    status?: string | null;
+    status_raw?: string | null;
+    expected_at?: string | null;
+    deadline?: string | null;
+    Deadline?: string | null;
+    source_payload?: Record<string, unknown> | null;
+  }>,
+  nowMs: number = Date.now(),
+): number {
+  return (rows || []).filter((row) => isSolarSlaBreached(row, nowMs)).length;
+}

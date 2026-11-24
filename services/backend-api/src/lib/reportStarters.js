@@ -278,7 +278,7 @@ const STARTER_CATALOG = [
     id: 'solar-reinvestment',
     name: 'Solar Reinvestment Request report',
     description:
-      'Solar Expense Hub layout with Total / Open / Closed + Operation vs Finance (Open / Closed / Rejected; Operation Closed = moved to Finance) + MIS user table. Drafts excluded.',
+      'Solar Expense Hub layout with Total / Open / Closed / SLA Breached (past Kissflow Deadline while open) + Operation vs Finance (Open / Closed / Rejected; Operation Closed = moved to Finance) + MIS user table. Drafts excluded.',
     seed_path: 'db/seeds/solar-reinvestment-template.html',
     placeholders: [
       'ReportTitle',
@@ -287,6 +287,7 @@ const STARTER_CATALOG = [
       'SignInRateToday',
       'OpenRequests',
       'ClosedRequests',
+      'SlaBreachedTotal',
       'OpenedToday',
       'ClosedToday',
       'CategorySectionsHtml',

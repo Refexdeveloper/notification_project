@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   classifySolarCategory,
   classifySolarCategoryFromRow,
+  countSolarSlaBreached,
+  isSolarSlaBreached,
   solarPackCountsFromRecords,
   solarRowMatchesPack,
 } from './solarCategory';
@@ -85,5 +87,28 @@ describe('classifySolarCategory', () => {
     expect(solarRowMatchesPack({ current_step: 'BU Approval', status: 'open' }, 'operation', 'closed')).toBe(true);
     expect(solarRowMatchesPack({ current_step: 'HO Review', status: 'rejected' }, 'operation', 'rejected')).toBe(true);
     expect(solarRowMatchesPack({ current_step: 'BU Approval', status: 'rejected' }, 'finance', 'rejected')).toBe(true);
+  });
+});
+
+describe('isSolarSlaBreached', () => {
+  const now = Date.parse('2026-11-24T12:00:00+05:30');
+
+  it('counts open past Deadline only', () => {
+    expect(isSolarSlaBreached({
+      status: 'open',
+      expected_at: '2026-11-20T10:00:00+05:30',
+    }, now)).toBe(true);
+    expect(isSolarSlaBreached({
+      status: 'closed',
+      expected_at: '2026-11-20T10:00:00+05:30',
+    }, now)).toBe(false);
+    expect(isSolarSlaBreached({
+      status: 'open',
+      expected_at: '2026-11-25T10:00:00+05:30',
+    }, now)).toBe(false);
+    expect(countSolarSlaBreached([
+      { status: 'open', expected_at: '2026-11-20T10:00:00+05:30' },
+      { status: 'open', expected_at: '2026-11-25T10:00:00+05:30' },
+    ], now)).toBe(1);
   });
 });

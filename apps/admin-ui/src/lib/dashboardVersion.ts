@@ -1,10 +1,16 @@
 /** Bump this on each dashboard KPI / MIS / filter change so we can revert by version. */
-export const DASHBOARD_VERSION = '2026.11.17-pm-sla-dates';
+export const DASHBOARD_VERSION = '2026.11.20-itsm-closed-excludes-rejected';
 
 export const DASHBOARD_VERSION_NOTES = [
-  'Project Management: SLA uses Asia/Kolkata calendar dates. Open past the due date, or closed after the due date. Due today is not breached. Rejected and blank due dates are excluded. At Risk is the next 3 days. BOT and test tasks stay included unless excluded.',
-  'IT Help Desk: SLA Breached KPI matches HTML report Admin rules (nested Closure_Time minutes + real current_step; closed = Status breached).',
-  'IT Help Desk: redeployed monika-changes (Behalf Of, Employee_entity Entity, Top users / Recurring cards, no Department).',
+  'IT Help Desk: Top users Closed (incl. Top 10 service request) counts/filters Ticket Status closed only — rejected excluded from Closed list.',
+  'IT Help Desk: SLA Breached card uses the same production rules (flag for closed; tech-work In Progress elapsed>budget; approval steps excluded).',
+  'IT Help Desk: Top users Open / Closed / SLA Breached drills match card counts (Requester + issue type + SR/Incident kind + status/SLA).',
+  'IT Help Desk: Top users Open keeps Requester Name filter (not cleared by MIS User dropdown) so only that user’s open tickets show.',
+  'IT Help Desk: Top users Open / Closed drill filters Records by Requester Name + issue type + status bucket (matches card counts).',
+  'IT Help Desk: Top 10 service request / Top 10 incident / Recurring user names use Requester Name.',
+  'IT Help Desk: Top 10 service request / Top 10 incident / Recurring user names use Raised By (not Behalf Of).',
+  'All dashboards: same Entity (Refex / Extrovis / Venwind) + Company catalog filters, including EMS and Lead (Website filter replaced by Company).',
+  'Solar Expense: SLA Breached KPI card (Kissflow Deadline → expected_at); click filters Records; SLA column on table.',
   'IT Help Desk: removed Department filter from dashboard and Records (Entity + Company remain).',
   'IT Help Desk: Entity filter uses Kissflow Employee_entity / user_details_lookup Entity (Adrenalin via Kissflow), then process Entity.',
   'IT Help Desk dashboard: Top users / Requester Name / inventory use Behalf Of Name (not Fazulahemed / Raised By); live cache schema bumped so the update applies after Refresh.',

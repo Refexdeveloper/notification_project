@@ -399,6 +399,7 @@ function itemStatusSaysBreached(row: AppRecordRow): boolean {
  * (`count-itsm-sla-kpis.js` / aasik_ITSM IT Admin):
  * Open: agent pipeline + InProgress + (status breached OR now−modified > Closure_Time).
  * Closed: Status / SLA flag says breached (no created→now fallback for the KPI).
+ * MIS cell caption matches aasik_ITSM: "Xm left" / "Exceeded by …".
  */
 export function itsmSlaDisplay(row: AppRecordRow, now = new Date()): { primary: string; sub: string | null; state: 'breached' | 'ok' | 'hold' | 'none' } {
   const form = stageToken(row.form_status);

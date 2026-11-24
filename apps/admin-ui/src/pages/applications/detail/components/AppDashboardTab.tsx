@@ -64,6 +64,7 @@ import { countTravelDeadlineSlaBreached, travelColumnsForPack, type TravelPackKi
 import { countTravelAirSlaBreached } from '@/lib/travelAirSla';
 import { countPmSla, PM_DASH_COLUMNS, type PmSlaReport } from '@/lib/pmSla';
 import {
+  countSolarSlaBreached,
   solarPackCountsFromRecords,
   solarRowMatchesPack,
 } from '@/lib/solarCategory';
@@ -502,6 +503,8 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const [company, setCompany] = useState('all');
   const [department, setDepartment] = useState('all');
   const [userFilter, setUserFilter] = useState('all');
+  /** Top users / Recurring drill — Requester Name (not MIS User / assignee). */
+  const [recordsRequester, setRecordsRequester] = useState<string | null>(null);
   const [period, setPeriod] = useState<DatePresetId>('fy');
   const [calendarYear, setCalendarYear] = useState(() => currentIstYear());
   const [calendarMonth, setCalendarMonth] = useState(() => currentIstMonth());
@@ -718,6 +721,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       setCompany('all');
       setDepartment('all');
       setUserFilter('all');
+      setRecordsRequester(null);
       setRecordsStatus('all');
       setKpiFocus(null);
     },
@@ -728,6 +732,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setCompany(next);
     setDepartment('all');
     setUserFilter('all');
+    setRecordsRequester(null);
     setRecordsStatus('all');
     setKpiFocus(null);
   }, []);
@@ -735,6 +740,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const handleDepartmentChange = useCallback((next: string) => {
     setDepartment(next);
     setUserFilter('all');
+    setRecordsRequester(null);
     setRecordsStatus('all');
     setKpiFocus(null);
   }, []);
@@ -744,6 +750,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setCompany('all');
     setDepartment('all');
     setUserFilter('all');
+    setRecordsRequester(null);
     setPeriod('fy');
     setDateFrom('');
     setDateTo('');
@@ -862,13 +869,12 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const filterInventory = useMemo(() => {
     if (!periodScopedInventory.length) return [] as AppRecordRow[];
     return filterAppRecords(periodScopedInventory, {
-      // Expense Management: Entity filter removed — always all.
-      // IT Help Desk: Entity = Kissflow Entity field (or legacy Refex/Extrovis).
-      entity: isEmsLayout ? 'all' : entity,
+      // Same Entity buckets (Refex / Extrovis / Venwind) on every dashboard.
+      entity,
       itsmCompanyMode,
       travelMode,
     });
-  }, [entity, isEmsLayout, itsmCompanyMode, periodScopedInventory, travelMode]);
+  }, [entity, itsmCompanyMode, periodScopedInventory, travelMode]);
 
   const companyScopedRecords = useMemo(() => {
     if (!useClientInventory) return [] as AppRecordRow[];
@@ -876,9 +882,9 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       company,
       itsmCompanyMode,
       travelMode,
-      leadWebsiteMode: leadMode,
+      // Lead Tracker uses Company catalog (same as other apps), not Website.
     });
-  }, [company, filterInventory, itsmCompanyMode, leadMode, travelMode, useClientInventory]);
+  }, [company, filterInventory, itsmCompanyMode, travelMode, useClientInventory]);
 
   const scopeRecords = useMemo(() => {
     // IT Help Desk: Department filter removed — always all departments.
@@ -952,9 +958,10 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setTopIssueDrillKey((prev) => {
       if (prev === overallKey) {
         setTicketIssueFocus(null);
+        setRecordsRequester(null);
         return null;
       }
-      setUserFilter(user.name);
+      setRecordsRequester(user.name);
       setTicketIssueFocus(null);
       return overallKey;
     });
@@ -964,7 +971,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     metric: ItsmIssueDrillMetric,
   ) => {
     const overallKey = itsmTopUserOverallKey(user.key);
-    setUserFilter(user.name);
+    setRecordsRequester(user.name);
     setTicketIssueFocus(null);
     setRecurringDrillKey(null);
     setRecurringDrillMetric(null);
@@ -1002,9 +1009,10 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setTopIssueDrillKey((prev) => {
       if (prev === drillKey) {
         setTicketIssueFocus(null);
+        setRecordsRequester(null);
         return null;
       }
-      setUserFilter(name);
+      setRecordsRequester(name);
       setTicketIssueFocus({ key: issue.key, label: issue.label });
       return drillKey;
     });
@@ -1016,7 +1024,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   ) => {
     const userKey = personDedupeKey(name);
     const drillKey = `${userKey}::${issue.key}`;
-    setUserFilter(name);
+    setRecordsRequester(name);
     setTicketIssueFocus({ key: issue.key, label: issue.label });
     setRecurringDrillKey(null);
     setRecurringDrillMetric(null);
@@ -1050,7 +1058,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setTopIssueDrillMetric(null);
     setRecurringDrillMetric(null);
     setTicketIssueFocus(null);
-    setUserFilter('all');
+    setRecordsRequester(null);
     setRecurringDrillKey((prev) => {
       if (prev === drillKey) {
         setRecurringMonthFocus(null);
@@ -1070,7 +1078,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     const drillKey = itsmRecurringMonthDrillKey(month.key);
     setTopIssueDrillKey(null);
     setTopIssueDrillMetric(null);
-    setUserFilter('all');
+    setRecordsRequester(null);
     setTicketIssueFocus(null);
     setRecurringMonthFocus(month);
     setRecurringDrillKey(drillKey);
@@ -1110,10 +1118,11 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setRecurringDrillKey((prev) => {
       if (prev === row.key) {
         setTicketIssueFocus(null);
+        setRecordsRequester(null);
         setRecurringMonthFocus(null);
         return null;
       }
-      setUserFilter(row.userName);
+      setRecordsRequester(row.userName);
       setTicketIssueFocus({ key: row.issue.key, label: row.issue.label });
       setRecurringMonthFocus(month);
       return row.key;
@@ -1132,7 +1141,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     };
     setTopIssueDrillKey(null);
     setTopIssueDrillMetric(null);
-    setUserFilter(row.userName);
+    setRecordsRequester(row.userName);
     setTicketIssueFocus({ key: row.issue.key, label: row.issue.label });
     setRecurringMonthFocus(month);
     setRecurringDrillKey(row.key);
@@ -1326,75 +1335,36 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const hasMoreMisUsers = displayedMisUsers.length > pagedMisUsers.length;
 
   const entityOptions = useMemo(() => {
-    // IT Help Desk: every distinct Kissflow entity field value
-    // (Employee_entity / Entity — Adrenalin via Kissflow).
-    if (itsmCompanyMode) {
-      const allSource = stampedInventory.length ? stampedInventory : recordInventory;
-      const periodSource = periodScopedInventory.length ? periodScopedInventory : allSource;
-      const allRows = itsmEntityFieldCountsFromRecords(allSource);
-      const periodCounts = new Map(
-        itsmEntityFieldCountsFromRecords(periodSource).map((r) => [r.id.toLowerCase(), r.count]),
-      );
-      return ensureFilterOption(
-        [
-          { id: 'all', label: 'All entities' },
-          ...allRows.map((r) => ({
-            id: r.id,
-            label: r.label,
-            count: periodCounts.get(r.id.toLowerCase()) || 0,
-          })),
-        ],
-        entity,
-      );
-    }
-    // Always keep Refex/Extrovis (or Venwind) in the list, even at count 0, so the
-    // native select cannot snap back to All when a period has no rows for one entity.
+    // Same Entity filter on every dashboard: Refex / Extrovis / Venwind.
+    // Keep buckets at count 0 so the select cannot snap back to All.
     const source = periodScopedInventory.length ? periodScopedInventory : recordInventory;
-    const mode = travelMode ? 'refex_venwind' : 'all_buckets';
-    const rows = entityCountsFromRecords(source, { itsmCompanyMode, travelMode });
+    const rows = entityCountsFromRecords(source, { itsmCompanyMode });
     const counts: Record<string, number> = {};
     for (const r of rows) counts[r.id] = r.count;
     return ensureFilterOption(
-      buildEntityBucketOptions(counts, { mode, allLabel: 'All entities' }),
+      buildEntityBucketOptions(counts, { mode: 'all_buckets', allLabel: 'All entities' }),
       entity,
     );
-  }, [entity, itsmCompanyMode, periodScopedInventory, recordInventory, stampedInventory, travelMode]);
+  }, [entity, itsmCompanyMode, periodScopedInventory, recordInventory]);
 
   const companyOptions = useMemo(() => {
     const source = filterInventory.length ? filterInventory : stampedInventory;
-    if (leadMode) {
-      const rows = websiteCountsFromRecords(source);
-      return sortCompanyFilterOptions(ensureFilterOption(
-        [{ id: 'all', label: 'All websites' }, ...rows.map((r) => ({ id: r.id, label: r.label }))],
-        company,
-      ));
-    }
-    // EMS: no Entity filter → full catalog.
-    // ITSM: Entity is Kissflow Entity field → keep full company catalog (bucket ids still scope).
-    // Other apps: Company list follows Entity bucket.
-    const companyEntity = isEmsLayout
-      ? 'all'
-      : itsmCompanyMode
-        ? (entity === 'refex' || entity === 'extrovis' || entity === 'venwind' ? entity : 'all')
-        : entity;
+    // Same Company catalog on every dashboard, scoped by Entity bucket.
+    const companyEntity = entity === 'refex' || entity === 'extrovis' || entity === 'venwind'
+      ? entity
+      : 'all';
     const rows = companyCountsFromRecords(source, { itsmCompanyMode, entity: companyEntity });
-    if (itsmCompanyMode || travelMode || isEmsLayout) {
-      const counts: Record<string, number> = {};
-      for (const r of rows) counts[r.id] = r.count;
-      return sortCompanyFilterOptions(ensureFilterOption(
-        buildRefexCompanyOptions(counts, {
-          includeAll: true,
-          allLabel: 'All companies',
-          entity: companyEntity,
-        }),
-        company,
-      ));
-    }
+    const counts: Record<string, number> = {};
+    for (const r of rows) counts[r.id] = r.count;
     return sortCompanyFilterOptions(ensureFilterOption(
-      [{ id: 'all', label: 'All companies' }, ...rows.map((r) => ({ id: r.id, label: r.label }))],
+      buildRefexCompanyOptions(counts, {
+        includeAll: true,
+        allLabel: 'All companies',
+        entity: companyEntity,
+      }),
       company,
     ));
-  }, [company, entity, filterInventory, isEmsLayout, itsmCompanyMode, leadMode, stampedInventory, travelMode]);
+  }, [company, entity, filterInventory, itsmCompanyMode, stampedInventory]);
 
   const departmentOptions = useMemo(() => {
     // IT Help Desk: no Department filter.
@@ -1518,6 +1488,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setAdoptionOpen(false);
     setTopIssueUsersFocus(null);
     setTicketIssueFocus(null);
+    setRecordsRequester(null);
     setKpiFocus((prev) => {
       const next = prev === focus ? null : focus;
       if (
@@ -1545,6 +1516,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setAdoptionOpen(false);
     setTopIssueUsersFocus(null);
     setTicketIssueFocus(null);
+    setRecordsRequester(null);
     setTravelPackFocus((prev) => {
       if (prev?.key === key && prev?.metric === metric) {
         setRecordsStatus('all');
@@ -1636,6 +1608,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setPmPackFocus(null);
     setAdoptionOpen(false);
     setRecurringIssuesOpen(false);
+    setRecordsRequester(null);
     setRecurringDrillKey(null);
     setRecurringDrillMetric(null);
     setRecurringMonthFocus(null);
@@ -1695,11 +1668,12 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     ),
     [itsmCompanyMode, recordInventory, ticketKpiRows, useClientInventory],
   );
-  const kpiSlaBreached = useMemo(() => {
+    const kpiSlaBreached = useMemo(() => {
     if (itsmCompanyMode) return countItsmSlaBreached(ticketKpiRows);
     if (isEmsLayout) return countEmsSlaBreached(ticketKpiRows);
+    if (isSolarLayout) return countSolarSlaBreached(ticketKpiRows);
     return 0;
-  }, [isEmsLayout, itsmCompanyMode, ticketKpiRows]);
+  }, [isEmsLayout, isSolarLayout, itsmCompanyMode, ticketKpiRows]);
   const pmSla = useMemo((): PmSlaReport | null => {
     if (!isPmLayout) return null;
     if (kpiRecords.length) return countPmSla(kpiRecords, { excludeBot: pmExcludeBot });
@@ -1739,7 +1713,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   }
 
   // Expense Management + Lead: hide Entity. IT Help Desk and other apps show Entity.
-  const showEntityFilter = !isEmsLayout && !leadMode;
+  const showEntityFilter = true;
   const showCompanyDropdown = showCompanyFilter;
   // IT Help Desk: no Department filter (Travel / EMS / PM still show it).
   const showDepartmentFilter = !itsmCompanyMode && departmentOptions.length > 0;
@@ -2023,7 +1997,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
               </div>
             ) : travelMode ? (
               <div className="space-y-5">
-                <div className={neKpiBalancedGridClass(10)}>
+                <div className={neKpiBalancedGridClass(isSolarLayout ? 11 : 10)}>
                   <KpiCard
                     label={totalLabel}
                     value={displayDashCount(kpiTotal)}
@@ -2518,6 +2492,17 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                   active={kpiFocus === 'closed_today'}
                   onClick={() => handleKpiClick('closed_today')}
                 />
+                {isSolarLayout ? (
+                  <KpiCard
+                    label="SLA Breached"
+                    value={displayDashCount(kpiSlaBreached)}
+                    styleIndex={3}
+                    embed
+                    appKind={appKind}
+                    active={kpiFocus === 'sla_breached'}
+                    onClick={() => handleKpiClick('sla_breached')}
+                  />
+                ) : null}
                 {!isP2pLayout ? (
                   <EmbedKpiCard
                     label="Adoption · overall"
@@ -2704,7 +2689,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                 activeIssueKey={topIssueDrillKey}
                 activeMetric={topIssueDrillMetric}
                 title="Top users · Service Request"
-                hint="Names are Behalf Of (actual user), not Raised By · click for Open / Closed / SLA"
+                hint="Names are Requester Name · click for Open / Closed / SLA"
                 sectionId={ITSM_TOP_SR_USERS_ID}
               />
             ) : null}
@@ -2720,7 +2705,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                 activeIssueKey={topIssueDrillKey}
                 activeMetric={topIssueDrillMetric}
                 title="Top users · Incident"
-                hint="Names are Behalf Of (actual user), not Raised By · click for Open / Closed / SLA"
+                hint="Names are Requester Name · click for Open / Closed / SLA"
                 sectionId={ITSM_TOP_INCIDENT_USERS_ID}
               />
             ) : null}
@@ -2768,8 +2753,14 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
               company={company}
               department={department}
               status={recordsStatus}
-              assigned={assignedFilterName}
-              assignedId={assignedFilterId}
+              assigned={recordsRequester ? undefined : assignedFilterName}
+              assignedId={recordsRequester ? undefined : assignedFilterId}
+              requester={recordsRequester || undefined}
+              ticketKind={
+                itsmCompanyMode && (topIssueUsersFocus === 'sr' || topIssueUsersFocus === 'incident')
+                  ? topIssueUsersFocus
+                  : null
+              }
               dateFrom={recurringMonthFocus?.from || resolvedDates.from || undefined}
               dateTo={recurringMonthFocus?.to || resolvedDates.to || undefined}
               todayKind={todayKind}
@@ -2777,10 +2768,16 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
               travelMode={travelMode}
               travelPackKind={travelMode ? travelPackFocus?.key || null : null}
               travelSlaFocus={travelMode && travelPackFocus?.metric === 'sla_breached' ? 'breached' : null}
-              itsmSlaFocus={itsmCompanyMode && kpiFocus === 'sla_breached' ? 'breached' : null}
+              itsmSlaFocus={
+                itsmCompanyMode && (kpiFocus === 'sla_breached' || topIssueDrillMetric === 'sla_breached')
+                  ? 'breached'
+                  : null
+              }
               emsSlaFocus={isEmsLayout && kpiFocus === 'sla_breached' ? 'breached' : null}
               emsMode={isEmsLayout}
-              leadWebsiteMode={leadMode}
+              solarSlaFocus={isSolarLayout && kpiFocus === 'sla_breached' ? 'breached' : null}
+              solarMode={isSolarLayout}
+              leadWebsiteMode={false}
               activityDates={recurringMonthFocus ? false : activityDates}
               filterAnimating={false}
               inventoryLoading={inventoryLoading}

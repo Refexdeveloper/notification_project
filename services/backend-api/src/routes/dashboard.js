@@ -247,7 +247,10 @@ router.get('/application/:applicationId/records', async (req, res) => {
 
     // Same timeout pattern as app dashboard KPIs. Records used to hold a
     // Cloud SQL connection until Cloud Run died, which emptied every table.
-    const timeoutMs = req.query.force_live === '1' || req.query.live === '1' ? 90000 : 25000;
+    // Full inventory (Tech Helpdesk) needs more than 25s when cache overlays run.
+    const timeoutMs = req.query.force_live === '1' || req.query.live === '1' || req.query.inventory === '1' || req.query.inventory === 'true'
+      ? 90000
+      : 25000;
     const payload = await withPoolClient(async (client) => {
       // SET LOCAL is a no-op outside an explicit transaction — use session SET.
       await client.query(`SET statement_timeout = ${Number(timeoutMs)}`);
