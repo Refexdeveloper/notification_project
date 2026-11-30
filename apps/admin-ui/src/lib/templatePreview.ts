@@ -62,6 +62,23 @@ function sampleTravelProcessSectionsHtml(): string {
   );
 }
 
+function sampleTravelDeskStageConversionHtml(): string {
+  const card = (value: string, label: string, hint: string, bg: string, border: string, color: string) =>
+    `<td width="23%" align="center" valign="top" style="background:${bg}; border:1px solid ${border}; border-radius:10px; padding:20px 8px;"><div style="font-size:26px; font-weight:bold; color:${color};">${value}</div><div style="font-size:11px; color:${color}; margin-top:6px; font-weight:bold; text-transform:uppercase; letter-spacing:0.3px;">${label}</div><div style="font-size:10px; color:${color}; margin-top:4px;">${hint}</div></td>`;
+  return (
+    '<tr><td style="padding:26px 32px 6px 32px;" bgcolor="#ffffff"><div style="font-size:12px; font-weight:bold; color:#8a8a8a !important; text-transform:uppercase; letter-spacing:0.5px;">Stage conversion</div><div style="font-size:11px; color:#8a8a8a !important; margin-top:3px;">Where open requests are waiting · plus fully completed count</div></td></tr>' +
+    '<tr><td style="padding:10px 32px 8px 32px;" bgcolor="#ffffff"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>' +
+    card('36', 'Completed', 'Full journey done', 'linear-gradient(180deg,#f4fbf5 0%,#e0f5e8 100%)', '#c7ead4', '#146c43') +
+    '<td width="2.5%"></td>' +
+    card('4', 'Booking', 'At booking stage', 'linear-gradient(180deg,#fffaf2 0%,#fdecd0 100%)', '#f0d9a8', '#9a7a3a') +
+    '<td width="2.5%"></td>' +
+    card('3', 'Travel Desk', 'At travel desk', 'linear-gradient(180deg,#f2f6fb 0%,#dfeafa 100%)', '#bcd6f0', '#3468a8') +
+    '<td width="2.5%"></td>' +
+    card('2', 'Manager Approval', 'At manager approval', 'linear-gradient(180deg,#faf5ff 0%,#ede9fe 100%)', '#ddd6fe', '#6d28d9') +
+    '</tr></table></td></tr>'
+  );
+}
+
 function sampleSolarCategorySectionsHtml(): string {
   const section = (title: string, subtitle: string, accent: string, open: string, closed: string, rejected: string) => {
     const header = accent === 'finance' ? '#92400e' : '#075985';
@@ -345,6 +362,9 @@ export function buildPreviewSampleData(context: PreviewContext = {}): Record<str
     base.ReportBody = 'Expense Management covers pending and closed claims from Kissflow.';
   } else if (kind === 'travel') {
     const travelUsers = sampleTravelUserTableHtml();
+    const travelDesk =
+      /travel\s*desk/i.test(`${context.templateName || ''} ${context.subject || ''} ${reportTitle}`) ||
+      /travel-desk/i.test(`${context.templateName || ''}`);
     base.UserTableHtml = travelUsers;
     base.UserTableSectionHtml = sampleTravelUserTableSectionHtml(travelUsers);
     base.PendingDetailsHtml = '';
@@ -361,8 +381,22 @@ export function buildPreviewSampleData(context: PreviewContext = {}): Record<str
     base.OverallSummaryHtml = '';
     base.EntitySectionsHtml = '';
     base.ProcessSectionsHtml = sampleTravelProcessSectionsHtml();
+    base.StageConversionHtml = '';
     base.ReportBody =
       'Venwind only. Combines Travel Request, Travel Expense, and Travel Advance from live Kissflow data. Refex and Venwind are never mixed.';
+    if (travelDesk) {
+      base.ReportTitle = 'Refex Travel Desk Daily Usage Report';
+      base.EntityName = 'Refex';
+      base.EntityScope = 'Refex travel requests only';
+      base.ProcessSectionsHtml = '';
+      base.StageConversionHtml = sampleTravelDeskStageConversionHtml();
+      base.RejectedRequests = '3';
+      base.TotalUsers = '12';
+      base.SignedInToday = '4';
+      base.UsersWithPending = '3';
+      base.ReportBody =
+        'Refex only. Travel Desk = Travel Request process. Does not include Travel Advance or Travel Expense. Venwind is never mixed.';
+    }
   }
 
   if (rilRmcRequested(context)) {
@@ -560,6 +594,7 @@ export const PLACEHOLDER_HINTS_BY_APP: Record<TemplateAppKind, string[]> = {
     'TotalRequests',
     'PendingRequests',
     'CompletedRequests',
+    'RejectedRequests',
     'UsersWithPending',
     'SlaBreachedTotal',
     'SlaBreachedOpen',
@@ -569,6 +604,7 @@ export const PLACEHOLDER_HINTS_BY_APP: Record<TemplateAppKind, string[]> = {
     'OpenedToday',
     'ClosedToday',
     'ProcessSectionsHtml',
+    'StageConversionHtml',
     'UserTableHtml',
     'UserTableSectionHtml',
     'PendingDetailsHtml',

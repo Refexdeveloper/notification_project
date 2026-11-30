@@ -267,8 +267,13 @@ classified AS (
       NULLIF(trim(i.source_payload->'Created_By'->>'Name'), '')
     ) AS requester_name,
     NULLIF(trim(coalesce(
-      i.source_payload->>'_current_step',
+      CASE
+        WHEN jsonb_typeof(i.source_payload->'_current_step') = 'object'
+          THEN i.source_payload->'_current_step'->>'Name'
+        ELSE i.source_payload->>'_current_step'
+      END,
       i.source_payload->>'_stage',
+      i.source_payload->>'_activity_name',
       i.stage,
       ''
     )), '') AS pending_step,
@@ -401,6 +406,37 @@ SELECT json_build_object(
     SELECT count(*) FROM scoped
     WHERE sla_dashboard_breached
       AND status_bucket = 'completed'
+  ),
+  'stage_counts', json_build_object(
+    'completed', (SELECT count(*) FROM scoped WHERE status_bucket = 'completed'),
+    'booking', (
+      SELECT count(*) FROM scoped
+      WHERE status_bucket = 'pending'
+        AND lower(coalesce(pending_step, '')) ~ 'booking|booked'
+    ),
+    'travel_desk', (
+      SELECT count(*) FROM scoped
+      WHERE status_bucket = 'pending'
+        AND lower(coalesce(pending_step, '')) ~ 'travel[[:space:]_-]*desk'
+    ),
+    'manager_approval', (
+      SELECT count(*) FROM scoped
+      WHERE status_bucket = 'pending'
+        AND lower(coalesce(pending_step, '')) ~ 'manager'
+        AND lower(coalesce(pending_step, '')) ~ 'approv'
+    ),
+    'other', (
+      SELECT count(*) FROM scoped
+      WHERE status_bucket = 'pending'
+        AND NOT (
+          lower(coalesce(pending_step, '')) ~ 'booking|booked'
+          OR lower(coalesce(pending_step, '')) ~ 'travel[[:space:]_-]*desk'
+          OR (
+            lower(coalesce(pending_step, '')) ~ 'manager'
+            AND lower(coalesce(pending_step, '')) ~ 'approv'
+          )
+        )
+    )
   ),
   'by_process', COALESCE((
     SELECT json_agg(row_to_json(p) ORDER BY p.sort_order)
@@ -712,14 +748,27 @@ report_template_load_html "${TEMPLATE_SRC}" || stop "Failed to load Travel repor
 report_template_emphasize_users_kpi "${TEMPLATE_SRC}"
 
 SEED_TEMPLATE="${REPO_ROOT}/db/seeds/travel-engagement-template.html"
+TRAVEL_DESK_MODE=0
+case "$(printf '%s' "${SUBJECT:-} ${TEMPLATE_NAME:-} ${REPORT_TITLE:-}" | tr '[:upper:]' '[:lower:]')" in
+  *travel\ desk*) TRAVEL_DESK_MODE=1 ;;
+esac
 case "${ENTITY_FILTER:-}" in
   RIL_RMC|ril_rmc) SEED_TEMPLATE="${REPO_ROOT}/db/seeds/travel-ril-rmc-template.html" ;;
-  [Rr]efex*) SEED_TEMPLATE="${REPO_ROOT}/db/seeds/travel-refex-template.html" ;;
+  [Rr]efex*)
+    if [[ "${TRAVEL_DESK_MODE}" == "1" ]]; then
+      SEED_TEMPLATE="${REPO_ROOT}/db/seeds/travel-desk-refex-template.html"
+    else
+      SEED_TEMPLATE="${REPO_ROOT}/db/seeds/travel-refex-template.html"
+    fi
+    ;;
   [Vv]enwind*) SEED_TEMPLATE="${REPO_ROOT}/db/seeds/travel-venwind-template.html" ;;
 esac
 # Always prefer seed layout when published Admin UI HTML is missing required KPI placeholders.
 if [[ -f "${SEED_TEMPLATE}" ]]; then
-  if ! grep -qF '{{ProcessSectionsHtml}}' "${TEMPLATE_SRC}" \
+  if [[ "${TRAVEL_DESK_MODE}" == "1" ]]; then
+    log "Travel Desk schedule — using seed layout (${SEED_TEMPLATE})"
+    cp "${SEED_TEMPLATE}" "${TEMPLATE_SRC}"
+  elif ! grep -qF '{{ProcessSectionsHtml}}' "${TEMPLATE_SRC}" \
     || ! grep -qF '{{OpenedToday}}' "${TEMPLATE_SRC}" \
     || ! grep -qF '{{TotalRequests}}' "${TEMPLATE_SRC}" \
     || grep -qF 'Payment Request + Expense + Travel' "${TEMPLATE_SRC}" \
@@ -743,6 +792,9 @@ fi
 if [[ "${ENTITY_FILTER_NORM}" == "ril_rmc" ]]; then
   REPORT_TITLE="RMC - Travel Management - Report"
 fi
+if [[ "${TRAVEL_DESK_MODE}" == "1" ]]; then
+  REPORT_TITLE="Refex Travel Desk Daily Usage Report"
+fi
 
 FILTER_NOTES=()
 if [[ "${STATUS_FILTER}" != "all" ]]; then
@@ -761,6 +813,8 @@ fi
 
 if [[ "${ENTITY_FILTER_NORM}" == "ril_rmc" ]]; then
   REPORT_BODY="${FILTER_NOTE}"
+elif [[ "${TRAVEL_DESK_MODE}" == "1" ]]; then
+  REPORT_BODY="Refex only. Travel Desk = Travel Request process. Does not include Travel Advance or Travel Expense. Venwind is never mixed.${FILTER_NOTE}"
 else
   REPORT_BODY="${ENTITY_NAME} only. Combines Travel Request, Travel Expense, and Travel Advance from live Kissflow data. Refex and Venwind are never mixed.${FILTER_NOTE}"
 fi

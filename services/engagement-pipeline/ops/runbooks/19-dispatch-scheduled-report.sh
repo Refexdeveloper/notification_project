@@ -262,16 +262,30 @@ dispatch_travel_usage_report() {
   export REPORT_SLUG="travel"
   export APPLICATION_NAME="Travel Management"
   export PROCESS_NAME="Travel Management (combined)"
+  local travel_desk=0
+  case "$(printf '%s' "${SUBJECT:-} ${SCHEDULE_NAME:-} ${TEMPLATE_NAME:-}" | tr '[:upper:]' '[:lower:]')" in
+    *travel\ desk*) travel_desk=1 ;;
+  esac
   export SUBJECT="${SUBJECT:-Kissflow - ${ENTITY_FILTER:-Venwind} Travel Management Daily Usage Report}"
   if [[ "$(printf '%s' "${ENTITY_FILTER:-}" | tr '[:upper:]' '[:lower:]')" == "ril_rmc" ]]; then
     export SUBJECT="RMC - Travel Management - Report ($(LC_TIME=C TZ=Asia/Kolkata date +'%d-%b-%Y'))"
   fi
-  if [[ "$(printf '%s' "${ENTITY_FILTER:-}" | tr '[:upper:]' '[:lower:]')" == "ril_rmc" ]]; then
+  if [[ "${travel_desk}" == "1" ]]; then
+    export SUBJECT="${SUBJECT:-Refex Travel Desk Daily Usage Report}"
+    if [[ "${SUBJECT}" != *[Tt]ravel*[Dd]esk* ]]; then
+      export SUBJECT="Refex Travel Desk Daily Usage Report"
+    fi
+    export APPLICATION_NAME="Travel Desk"
+    export PROCESS_NAME="Travel Request"
+    export REPORT_BODY="Refex only. Travel Desk = Travel Request process. Does not include Travel Advance or Travel Expense."
+    export TRAVEL_PROCESS_IDS="${TRAVEL_PROCESS_IDS:-Travel_Management_A02}"
+  elif [[ "$(printf '%s' "${ENTITY_FILTER:-}" | tr '[:upper:]' '[:lower:]')" == "ril_rmc" ]]; then
     export REPORT_BODY="RIL_RMC only. Travel Request, Travel Expense, and Travel Advance whose entity code is RIL_RMC. Venwind and Refex reports exclude this entity code."
+    export TRAVEL_PROCESS_IDS="${TRAVEL_PROCESS_IDS:-Advance_Payment_Request_Process_A01 Expense_Management_A03 Travel_Management_A02}"
   else
     export REPORT_BODY="${ENTITY_FILTER:-Venwind} only. Combines Travel Request, Travel Expense, and Travel Advance."
+    export TRAVEL_PROCESS_IDS="${TRAVEL_PROCESS_IDS:-Advance_Payment_Request_Process_A01 Expense_Management_A03 Travel_Management_A02}"
   fi
-  export TRAVEL_PROCESS_IDS="${TRAVEL_PROCESS_IDS:-Advance_Payment_Request_Process_A01 Expense_Management_A03 Travel_Management_A02}"
   local latest="${REPO_ROOT}/templates/generated/travel-report-latest.html"
   local render_script="${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/24-render-travel-html-report.sh"
   if [[ "${TEST_SEND}" == "true" ]]; then

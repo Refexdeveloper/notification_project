@@ -35,6 +35,7 @@ const SCHEDULE_CLOUD_JOB_NAMES = {
   'e7a22909-59b9-422a-84fc-95ad5a49b8d6': 'ne-schedule-e7a22909-59b9-422a-84fc-95ad5a49b8d6',
   'd4cc8f6d-c3da-4bc2-9f9b-ca0ae159fffe': 'sch-refex-travel-daily',
   'c5c3cc0c-2702-4018-a9eb-10fea3bde379': 'sch-refex-travel-daily-refex',
+  'd0e1f2a3-b4c5-4d6e-9f2a-3b4c5d6e7f80': 'sch-refex-travel-desk-refex',
   'e4e4e4e4-e4e4-4e4e-8e4e-e4e4e4e4e4e4': 'sch-ril-rmc-travel-daily',
   'c4c4c4c4-c4c4-4c4c-8c4c-c4c4c4c4c4c4': 'sch-ril-rmc-expense-daily',
   'd4d4d4d4-d4d4-4d4d-8d4d-d4d4d4d4d4d4': 'sch-ril-rmc-pm-daily',

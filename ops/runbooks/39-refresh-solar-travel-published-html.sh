@@ -156,6 +156,7 @@ publish_seed_html "Solar Reinvestment Request Report" "db/seeds/solar-reinvestme
 publish_seed_html "Travel Management Report" "db/seeds/travel-engagement-template.html"
 publish_seed_html "Travel Venwind Report" "db/seeds/travel-venwind-template.html"
 publish_seed_html "Travel Refex Report" "db/seeds/travel-refex-template.html"
+publish_seed_html "Travel Desk Refex Report" "db/seeds/travel-desk-refex-template.html"
 
 ensure_travel_schedule \
   "Daily Venwind Travel Management report" \

@@ -72,6 +72,7 @@ function main() {
     UserTableHtml: str(htmlParts.UserTableHtml),
     UserTableSectionHtml: str(htmlParts.UserTableSectionHtml),
     ProcessSectionsHtml: str(htmlParts.ProcessSectionsHtml),
+    StageConversionHtml: str(htmlParts.StageConversionHtml),
     PendingDetailsHtml: str(htmlParts.PendingDetailsHtml),
     PendingDetailHtml: str(process.env.TRAVEL_META_PENDING_DETAIL || ''),
     SlaAnalysisHtml: str(htmlParts.SlaAnalysisHtml),

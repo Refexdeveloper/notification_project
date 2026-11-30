@@ -48,6 +48,16 @@ function main() {
     sla_breached_closed: Number(summary.sla_breached_closed || 0),
     sla_breached_total: Number(summary.sla_breached_open || 0) + Number(summary.sla_breached_closed || 0),
     by_process: Array.isArray(summary.by_process) ? summary.by_process : [],
+    stage_counts:
+      summary.stage_counts && typeof summary.stage_counts === 'object'
+        ? summary.stage_counts
+        : {
+            completed: Number(summary.completed || 0),
+            booking: 0,
+            travel_desk: 0,
+            manager_approval: 0,
+            other: Number(summary.pending || 0),
+          },
     total_users: rows.length,
     users_with_pending: rows.filter((row) => Number(row.pending_count || 0) > 0).length,
     signed_in_today: rows.filter((row) => String(row.last_sign_in || '').startsWith(today)).length,
