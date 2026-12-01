@@ -85,6 +85,7 @@ Rendered in Access surfaces (`/access` workspace + app `?tab=access`):
 - Inventory builder: `apps/admin-ui/src/services/accessInventory.ts`
 - **Hard isolation:** never edit `EngagementTab`, Dashboard, Records, Connect, Templates, Schedules, Sent, Settings, Global Users, or mail HTML for Access work. Additive wiring only (`backendSurface` tab id, detail `activeTab === 'access'`, `/access` route/nav). Catalog / session-key fallbacks belong on Access surfaces only — not in shared Applications list loaders.
 - **Credential persistence:** Access **Save to DB & use** writes Kissflow keys to PostgreSQL `engagement_reporting.kissflow_api_credential` via `PUT /api/v1/settings/kissflow` (admin only). Requires migration `004-kissflow-api-credentials.sql`. Session storage remains for immediate inventory; DB is the durable store after deploy.
+- **System apps only:** `/access` inventories **every application already registered in Notification Engine**. Users/AppRoles/groups are pulled automatically from Kissflow APIs — never entered one-by-one. Application detail `?tab=access` scopes to that one system app only.
 - Leave `engagement` (Users), Dashboard, Records, and all other tabs unchanged
 - Allowed actions in stage 1: Refresh / Load inventory
 - Forbidden: Activate, Deactivate, Create group, Add members, Assign access

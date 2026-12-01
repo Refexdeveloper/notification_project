@@ -602,3 +602,109 @@ export async function loadAccessInventory(app: KissflowApplication): Promise<Acc
       'Stage 1 analysis only. Account roles, application roles, and groups are kept separate. No activate/deactivate/group mutations. STOP for approval before schema or NE writes.',
   };
 }
+
+function mergeAccessInventoryResults(
+  results: AccessInventoryResult[],
+  label = 'All system applications',
+): AccessInventoryResult {
+  if (!results.length) {
+    return {
+      ok: false,
+      pendingDataAccess: true,
+      generatedAt: new Date().toISOString(),
+      applicationLabel: label,
+      summary: {
+        activatedUsers: 0,
+        userRoleRows: 0,
+        groupsObserved: 0,
+        rolesObserved: 0,
+        missingMemberships: 0,
+        recommendedNewGroups: 0,
+      },
+      users: [],
+      segregation: [],
+      roleInventory: [],
+      groups: [],
+      recommendations: [],
+      missingMemberships: [],
+      mappings: [],
+      proposedSchema: [],
+      unresolved: ['No applications available in Notification Engine to inventory.'],
+      errors: ['No applications available in Notification Engine to inventory.'],
+      warning: 'Access inventory uses applications already registered in the system — none were found.',
+    };
+  }
+
+  if (results.length === 1) return results[0];
+
+  const users = results.flatMap((r) => r.users);
+  const segregation = results.flatMap((r) => r.segregation);
+  const roleInventory = results.flatMap((r) => r.roleInventory);
+  const groups = results.flatMap((r) => r.groups);
+  const recommendations = results.flatMap((r) => r.recommendations);
+  const missingMemberships = results.flatMap((r) => r.missingMemberships);
+  const mappings = results.flatMap((r) => r.mappings);
+  const proposedSchema = results.flatMap((r) => r.proposedSchema);
+  const unresolved = [...new Set(results.flatMap((r) => r.unresolved))].slice(0, 120);
+  const errors = [...new Set(results.flatMap((r) => r.errors))];
+  const pendingDataAccess = results.every((r) => r.pendingDataAccess);
+  const ok = results.some((r) => r.ok && !r.pendingDataAccess);
+
+  const emailSet = new Set(
+    users.map((u) => (u.email || u.user || '').toLowerCase()).filter(Boolean),
+  );
+
+  return {
+    ok,
+    pendingDataAccess,
+    generatedAt: new Date().toISOString(),
+    applicationLabel: label,
+    summary: {
+      activatedUsers: emailSet.size,
+      userRoleRows: users.length,
+      groupsObserved: groups.length,
+      rolesObserved: roleInventory.length,
+      missingMemberships: missingMemberships.length,
+      recommendedNewGroups: recommendations.filter((r) => r.isNewGroup).length,
+    },
+    users,
+    segregation,
+    roleInventory,
+    groups,
+    recommendations,
+    missingMemberships,
+    mappings,
+    proposedSchema,
+    unresolved,
+    errors,
+    warning:
+      'Stage 1 analysis only across applications already in Notification Engine. Users are pulled automatically from Kissflow (not entered one-by-one). No mutations.',
+  };
+}
+
+/**
+ * Inventory every application already registered in Notification Engine.
+ * One Kissflow credential set; automatic user/AppRole/group discovery per app.
+ * Does not require manual per-user entry.
+ */
+export async function loadAccessInventoryForSystemApps(
+  apps: KissflowApplication[],
+): Promise<AccessInventoryResult> {
+  const unique = apps.filter((app, index, all) => {
+    const key = `${app.environment}|${app.appId || app.id}`;
+    return all.findIndex((a) => `${a.environment}|${a.appId || a.id}` === key) === index;
+  });
+
+  if (!unique.length) {
+    return mergeAccessInventoryResults([]);
+  }
+
+  const results: AccessInventoryResult[] = [];
+  for (const app of unique) {
+    results.push(await loadAccessInventory(app));
+  }
+  return mergeAccessInventoryResults(
+    results,
+    `All system applications (${unique.length})`,
+  );
+}

@@ -4,11 +4,18 @@ import type { KissflowApplication } from '@/mocks/applications';
 import { Button } from '@/components/ui/Button';
 import {
   loadAccessInventory,
+  loadAccessInventoryForSystemApps,
   type AccessInventoryResult,
 } from '@/services/accessInventory';
 
 interface AccessTabProps {
-  app: KissflowApplication;
+  /** Single app (application detail tab). */
+  app?: KissflowApplication;
+  /**
+   * All applications already registered in Notification Engine.
+   * When provided (Access workspace), inventory runs across every system app automatically.
+   */
+  systemApps?: KissflowApplication[];
 }
 
 function SectionTitle({ children }: { children: string }) {
@@ -36,16 +43,24 @@ function SummaryCard({ label, value }: { label: string; value: number | string }
   );
 }
 
-export default function AccessTab({ app }: AccessTabProps) {
+export default function AccessTab({ app, systemApps }: AccessTabProps) {
   const [loading, setLoading] = useState(true);
   const [result, setResult] = useState<AccessInventoryResult | null>(null);
+  const inventoryApps = systemApps?.length ? systemApps : app ? [app] : [];
+  const scopeLabel = systemApps?.length
+    ? `${systemApps.length} system application${systemApps.length === 1 ? '' : 's'}`
+    : app?.displayName || app?.name || 'Application';
 
   const load = useCallback(async () => {
     setLoading(true);
-    const next = await loadAccessInventory(app);
+    const next = systemApps?.length
+      ? await loadAccessInventoryForSystemApps(systemApps)
+      : app
+        ? await loadAccessInventory(app)
+        : await loadAccessInventoryForSystemApps([]);
     setResult(next);
     setLoading(false);
-  }, [app]);
+  }, [app, systemApps]);
 
   useEffect(() => {
     void load();
@@ -64,20 +79,30 @@ export default function AccessTab({ app }: AccessTabProps) {
             </div>
             <h2 className="mt-2 text-base font-semibold text-slate-900">Access inventory</h2>
             <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-slate-600">
-              Discover activated Kissflow users, application roles, and existing groups for{' '}
-              <span className="font-semibold text-slate-800">{app.displayName || app.name}</span>.
-              Account roles, application roles, and groups are kept separate. No activation,
-              deactivation, group creation, or membership changes in this surface.
+              Automatically pulls Kissflow users, AppRoles, and groups for{' '}
+              <span className="font-semibold text-slate-800">{scopeLabel}</span> already registered
+              in Notification Engine. You do not add users one-by-one. Account roles, application
+              roles, and groups stay separate. No activation, deactivation, group creation, or
+              membership changes.
             </p>
+            {inventoryApps.length > 1 ? (
+              <p className="mt-2 text-[12px] text-slate-500">
+                Scope: {inventoryApps.map((a) => a.displayName || a.name).join(' · ')}
+              </p>
+            ) : null}
           </div>
           <Button
             size="sm"
             variant="secondary"
             onClick={() => void load()}
-            disabled={loading}
+            disabled={loading || inventoryApps.length === 0}
             leftIcon={<RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />}
           >
-            {loading ? 'Loading…' : 'Refresh inventory'}
+            {loading
+              ? 'Loading…'
+              : systemApps?.length
+                ? 'Refresh all system apps'
+                : 'Refresh inventory'}
           </Button>
         </div>
 

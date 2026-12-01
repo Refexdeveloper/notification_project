@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { KeyRound, Shield } from 'lucide-react';
 import Layout from '@/components/feature/Layout';
 import AccessTab from '@/pages/applications/detail/components/AccessTab';
@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/Button';
 import { isBackendApiMode } from '@/services/backendApi';
 import {
   loadApplicationsFromBackend,
-  readCachedApplicationByRouteId,
   stubCatalogApplications,
 } from '@/services/applicationsApi';
 import { getApplications } from '@/mocks/applications';
@@ -29,7 +28,6 @@ export default function AccessPage() {
   const backendMode = isBackendApiMode();
   const [apps, setApps] = useState<KissflowApplication[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedId, setSelectedId] = useState('');
   const [appsWarning, setAppsWarning] = useState<string | null>(null);
   const [creds, setCreds] = useState<KissflowRuntimeCreds>(() => readRuntimeCreds());
   const [credsNonce, setCredsNonce] = useState(0);
@@ -48,7 +46,6 @@ export default function AccessPage() {
       const list = local.length ? local : stubCatalogApplications();
       if (!cancelled) {
         setApps(list);
-        setSelectedId((prev) => prev || list[0]?.id || '');
         setAppsWarning(local.length ? null : 'Using catalog apps (prototype mode).');
         setLoading(false);
       }
@@ -68,10 +65,6 @@ export default function AccessPage() {
       }
       setApps(list);
       setAppsWarning(result.warning || (result.source === 'local' ? 'Using catalog apps.' : null));
-      setSelectedId((prev) => {
-        if (prev && list.some((a) => a.id === prev)) return prev;
-        return list[0]?.id || '';
-      });
 
       if (stored?.configured && stored.access_key_id && stored.access_key_secret) {
         setDbConfigured(true);
@@ -103,14 +96,7 @@ export default function AccessPage() {
     };
   }, [backendMode]);
 
-  const selectedApp = useMemo(() => {
-    if (!selectedId) return undefined;
-    const fromList = apps.find((a) => a.id === selectedId);
-    if (fromList) return fromList;
-    return readCachedApplicationByRouteId(selectedId) || undefined;
-  }, [apps, selectedId]);
-
-  const ready = hasUsableKissflowCreds(selectedApp, creds) || envCredsPresent(creds.environment);
+  const ready = hasUsableKissflowCreds(apps[0], creds) || envCredsPresent(creds.environment);
 
   const saveCreds = async () => {
     setCredsSaving(true);
@@ -162,30 +148,25 @@ export default function AccessPage() {
                 </p>
                 <h1 className="text-lg font-bold tracking-tight text-slate-900">Access</h1>
                 <p className="mt-1 text-[13px] text-slate-600">
-                  Paste Kissflow API details below (or set them in `.env.local`), pick an app, then
-                  refresh inventory. Analysis only — no permission writes.
+                  Separate from Users / Dashboard / mail. Inventories every application already in
+                  Notification Engine — Kissflow users are pulled automatically (not one-by-one).
                 </p>
               </div>
             </div>
-            <div className="min-w-[220px]">
-              <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                Application
-              </label>
-              <select
-                className="h-10 w-full rounded-xl border border-[#D7E2EF] bg-white px-3 text-sm text-slate-800 outline-none focus:ring-2 focus:ring-[#3977BE]/30"
-                value={selectedId}
-                onChange={(e) => setSelectedId(e.target.value)}
-                disabled={loading || apps.length === 0}
-              >
-                {apps.length === 0 ? <option value="">No applications</option> : null}
-                {apps.map((app) => (
-                  <option key={app.id} value={app.id}>
-                    {app.displayName || app.name}
-                  </option>
-                ))}
-              </select>
+            <div className="rounded-xl bg-white/80 px-3 py-2 ring-1 ring-[#D7E2EF]">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                System applications in scope
+              </p>
+              <p className="mt-1 text-sm font-semibold text-slate-900">
+                {loading ? 'Loading…' : `${apps.length} app${apps.length === 1 ? '' : 's'}`}
+              </p>
             </div>
           </div>
+          {!loading && apps.length > 0 ? (
+            <p className="mt-3 text-[12px] text-slate-600">
+              {apps.map((a) => a.displayName || a.name).join(' · ')}
+            </p>
+          ) : null}
           {appsWarning ? (
             <p className="mt-3 text-[12px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
               {appsWarning}
@@ -306,20 +287,20 @@ export default function AccessPage() {
 
         {loading ? (
           <div className="rounded-xl border border-slate-200 bg-white px-4 py-10 text-center text-sm text-slate-500">
-            Loading applications…
+            Loading system applications…
           </div>
-        ) : !selectedApp ? (
+        ) : apps.length === 0 ? (
           <EmptyState
             variant="apps"
-            title="No application selected"
-            description="Catalog apps should appear even without Postgres. If empty, refresh the page."
+            title="No system applications found"
+            description="Access inventories applications already registered in Notification Engine. Connect apps first, then return here."
             primaryLabel="Go to applications"
             onPrimary={() => {
               window.location.assign('/applications');
             }}
           />
         ) : (
-          <AccessTab key={`${selectedApp.id}-${credsNonce}`} app={selectedApp} />
+          <AccessTab key={`system-${apps.length}-${credsNonce}`} systemApps={apps} />
         )}
       </div>
     </Layout>

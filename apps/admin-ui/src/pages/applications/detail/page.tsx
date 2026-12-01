@@ -385,7 +385,7 @@ export default function ApplicationDetail() {
           )}
           {activeTab === 'engagement' && <EngagementTab app={app} />}
           {/* Access is a separate inventory flow — do not fold into Engagement/Users. */}
-          {activeTab === 'access' && <AccessTab app={app} />}
+          {activeTab === 'access' && <AccessTab app={app} systemApps={[app]} />}
           {activeTab === 'records' && <RecordsTab app={app} embed={embed} />}
           {activeTab === 'templates' && <TemplatesTab app={app} />}
           {activeTab === 'schedulers' && <SchedulersTab app={app} />}
