@@ -28,6 +28,7 @@ import SchedulersTab from './components/SchedulersTab';
 import HistoryTab from './components/HistoryTab';
 import SettingsTab from './components/SettingsTab';
 import EngagementTab from './components/EngagementTab';
+import AccessTab from './components/AccessTab';
 import RecordsTab from './components/RecordsTab';
 import { Button } from '@/components/ui/Button';
 import { duration, easeOutSoft, springSnappy } from '@/lib/motion';
@@ -383,6 +384,8 @@ export default function ApplicationDetail() {
             <ResourcesTab app={app} onSynced={() => setAppRevision((n) => n + 1)} />
           )}
           {activeTab === 'engagement' && <EngagementTab app={app} />}
+          {/* Access is a separate inventory flow — do not fold into Engagement/Users. */}
+          {activeTab === 'access' && <AccessTab app={app} />}
           {activeTab === 'records' && <RecordsTab app={app} embed={embed} />}
           {activeTab === 'templates' && <TemplatesTab app={app} />}
           {activeTab === 'schedulers' && <SchedulersTab app={app} />}
