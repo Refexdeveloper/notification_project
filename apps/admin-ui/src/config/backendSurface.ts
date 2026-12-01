@@ -11,6 +11,7 @@ import {
   Layers,
   Settings,
   Table2,
+  Shield,
 } from 'lucide-react';
 import { navigationItems, type NavItem } from '@/mocks/navigation';
 import { isBackendApiMode } from '@/services/backendApi';
@@ -23,6 +24,7 @@ export type AppDetailTabId =
   | 'resources'
   | 'records'
   | 'engagement'
+  | 'access'
   | 'templates'
   | 'schedulers'
   | 'history'
@@ -45,6 +47,7 @@ export const APP_DETAIL_TABS: AppDetailTab[] = [
   { id: 'discovery', label: 'Sync fields', icon: Radar },
   { id: 'resources', label: 'Processes', icon: Layers, prototypeOnly: true },
   { id: 'engagement', label: 'Users', icon: Users },
+  { id: 'access', label: 'Access', icon: Shield },
   { id: 'templates', label: 'Templates', icon: Mail },
   { id: 'schedulers', label: 'Schedules', icon: CalendarClock },
   { id: 'history', label: 'Sent', icon: History },
@@ -60,7 +63,8 @@ export function applicationDetailTabs(): AppDetailTab[] {
   return APP_DETAIL_TABS.filter((tab) => !tab.prototypeOnly);
 }
 
-/** Refexone embed: Dashboard + Records; Project Tracker also gets Users. */
+/** Refexone embed: Dashboard + Records; Project Tracker also gets Users.
+ * Access inventory is intentionally excluded from embed — separate flow only. */
 const EMBED_TAB_IDS = new Set<AppDetailTabId>(['dashboard', 'records']);
 
 export function applicationDetailTabsForEmbed(applicationId?: string): AppDetailTab[] {
@@ -69,6 +73,7 @@ export function applicationDetailTabsForEmbed(applicationId?: string): AppDetail
   if (hay.includes('project_management') || hay.includes('project_management_tracker')) {
     ids.add('engagement'); // Users
   }
+  // Never add 'access' here — Access stays a separate admin surface.
   return APP_DETAIL_TABS.filter((tab) => ids.has(tab.id));
 }
 

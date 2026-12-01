@@ -19,6 +19,7 @@ import EmailSettingsPage from "@/pages/email-settings/page";
 import ExternalApisPage from "@/pages/external-apis/page";
 import CommentMailPage from "@/pages/comment-mail/page";
 import UsersPage from "@/pages/users/page";
+import AccessPage from "@/pages/access/page";
 import PlatformUsersPage from "@/pages/platform-users/page";
 import DatabasePage from "@/pages/database/page";
 import LoginPage from "@/pages/login/page";
@@ -41,6 +42,7 @@ const routes: RouteObject[] = [
   },
   { path: "/applications/:id", element: <ApplicationDetail /> },
   { path: "/users", element: <UsersPage /> },
+  { path: "/access", element: <AccessPage /> },
   { path: "/platform-users", element: <PlatformUsersPage /> },
   { path: "/database", element: <DatabasePage /> },
   { path: "/database/:applicationId", element: <DatabasePage /> },
