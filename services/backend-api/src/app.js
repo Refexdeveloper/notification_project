@@ -24,6 +24,7 @@ const platformUsersRoutes = require('./routes/platformUsers');
 const opsRoutes = require('./routes/ops');
 const settingsSmtpRoutes = require('./routes/settingsSmtp');
 const settingsKissflowRoutes = require('./routes/settingsKissflow');
+const accessInventoryRoutes = require('./routes/accessInventory');
 const externalApisRoutes = require('./routes/externalApis');
 const databaseRoutes = require('./routes/database');
 const commentMailRoutes = require('./routes/commentMail');
@@ -42,6 +43,7 @@ function createApp() {
   api.use('/platform-users', platformUsersRoutes);
   api.use('/settings', settingsSmtpRoutes);
   api.use('/settings', settingsKissflowRoutes);
+  api.use('/access', accessInventoryRoutes);
   api.use('/external-apis', externalApisRoutes);
   api.use('/ops', opsRoutes);
   api.use('/applications', applicationsRoutes);

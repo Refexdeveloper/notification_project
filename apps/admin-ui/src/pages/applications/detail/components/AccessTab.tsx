@@ -7,6 +7,10 @@ import {
   loadAccessInventoryForSystemApps,
   type AccessInventoryResult,
 } from '@/services/accessInventory';
+import {
+  accessInventoryUsesServer,
+  fetchStoredAccessInventory,
+} from '@/services/accessInventoryApi';
 
 interface AccessTabProps {
   /** Single app (application detail tab). */
@@ -51,8 +55,27 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
     ? `${systemApps.length} system application${systemApps.length === 1 ? '' : 's'}`
     : app?.displayName || app?.name || 'Application';
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (refresh = false) => {
     setLoading(true);
+    if (accessInventoryUsesServer()) {
+      const environment =
+        (systemApps?.[0]?.environment || app?.environment || 'Production') === 'Development'
+          ? 'development'
+          : 'production';
+      const applicationId = systemApps?.length ? '' : app?.appId || app?.id || '';
+      const applicationName = systemApps?.length ? '' : app?.displayName || app?.name || '';
+      const stored = await fetchStoredAccessInventory({
+        environment,
+        applicationId,
+        applicationName,
+        refresh,
+      });
+      if (stored) {
+        setResult(stored);
+        setLoading(false);
+        return;
+      }
+    }
     const next = systemApps?.length
       ? await loadAccessInventoryForSystemApps(systemApps)
       : app
@@ -79,11 +102,12 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
             </div>
             <h2 className="mt-2 text-base font-semibold text-slate-900">Access inventory</h2>
             <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-slate-600">
-              Automatically pulls Kissflow users, AppRoles, and groups for{' '}
+              Reads the Kissflow snapshot stored in PostgreSQL{' '}
+              <span className="font-semibold text-slate-800">kissflow_access_inventory</span> for{' '}
               <span className="font-semibold text-slate-800">{scopeLabel}</span> already registered
-              in Notification Engine. You do not add users one-by-one. Account roles, application
-              roles, and groups stay separate. No activation, deactivation, group creation, or
-              membership changes.
+              in Notification Engine. Refresh pulls users, AppRoles, and groups read-only. Account
+              roles, application roles, and groups stay separate. No activation, deactivation, group
+              creation, or membership changes.
             </p>
             {inventoryApps.length > 1 ? (
               <p className="mt-2 text-[12px] text-slate-500">
@@ -94,7 +118,7 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
           <Button
             size="sm"
             variant="secondary"
-            onClick={() => void load()}
+            onClick={() => void load(true)}
             disabled={loading || inventoryApps.length === 0}
             leftIcon={<RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />}
           >
@@ -150,10 +174,10 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
 
       {result?.pendingDataAccess ? (
         <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center text-[13px] text-slate-600">
-          Inventory pending Kissflow API access. On the Access workspace page, paste Access Key ID +
-          Secret and click <strong>Save &amp; use for inventory</strong> (or set them in{' '}
-          <code className="text-[12px]">apps/admin-ui/.env.local</code> and restart Vite). Naming
-          examples below are placeholders only until credentials work.
+          Inventory pending a stored snapshot. Credentials already live in PostgreSQL. Use{' '}
+          <strong>Refresh inventory</strong> to pull Kissflow read-only into{' '}
+          <code className="text-[12px]">kissflow_access_inventory</code>. Naming examples stay
+          placeholders until AppRoles are verified for each application.
         </div>
       ) : null}
 
@@ -479,8 +503,8 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
 
       {result?.generatedAt ? (
         <p className="text-[11px] text-slate-400">
-          Generated {new Date(result.generatedAt).toLocaleString('en-IN')} · read-only inventory ·
-          mutations locked
+          Generated {new Date(result.generatedAt).toLocaleString('en-IN')} · stored in
+          kissflow_access_inventory · read-only · mutations locked
         </p>
       ) : null}
     </div>
