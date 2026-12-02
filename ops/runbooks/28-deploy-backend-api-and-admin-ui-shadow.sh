@@ -339,16 +339,31 @@ build_deploy_live() {
   verify
 }
 
+# If diff touches main/secure paths (not analytics allowlist), email Gowtham (+ CC Pravin/Aasik).
+notify_risk_deploy() {
+  local script="${REPO_ROOT}/ops/runbooks/50-risk-deploy-notify-gowtham.sh"
+  if [[ ! -f "${script}" ]]; then
+    log "WARN: missing ${script} — skip risk notify"
+    return 0
+  fi
+  if [[ "${RISK_NOTIFY:-true}" == "false" ]]; then
+    log "RISK_NOTIFY=false — skip Gowtham risk mail"
+    return 0
+  fi
+  log "Classifying deploy risk (analytics allowlist vs main/secure)…"
+  bash "${script}" || log "WARN: risk notify script exited non-zero (continuing)"
+}
+
 ACTION="${1:-plan}"
 case "${ACTION}" in
   plan) plan ;;
-  build) build_images ;;
-  build-deploy) build_deploy_live ;;
-  deploy) build_images; deploy_backend; deploy_admin_ui; verify ;;
-  deploy-backend) deploy_backend ;;
-  deploy-admin) deploy_admin_ui ;;
+  build) notify_risk_deploy; build_images ;;
+  build-deploy) notify_risk_deploy; build_deploy_live ;;
+  deploy) notify_risk_deploy; build_images; deploy_backend; deploy_admin_ui; verify ;;
+  deploy-backend) notify_risk_deploy; deploy_backend ;;
+  deploy-admin) notify_risk_deploy; deploy_admin_ui ;;
   verify) verify ;;
-  shift-traffic) shift_live_traffic ;;
-  cloud-build) cloud_build ;;
+  shift-traffic) notify_risk_deploy; shift_live_traffic ;;
+  cloud-build) notify_risk_deploy; cloud_build ;;
   *) usage; exit 1 ;;
 esac

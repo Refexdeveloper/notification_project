@@ -14,5 +14,9 @@ apps/admin-ui/src/lib/appDashboardClientFilter.ts
 apps/admin-ui/src/lib/embedMode.ts
 ops/runbooks/46-analytics-mirror-report-lane.md
 ops/runbooks/49-analytics-merge-to-main-check.sh
+ops/runbooks/50-risk-deploy-notify-gowtham.sh
+ops/runbooks/51-ceo-dashboard-reflect.md
+ops/runbooks/51-ceo-dashboard-reflect-check.sh
 ops/runbooks/analytics-allowlist.txt
 .cursor/rules/analytics-mirror-report-lane.mdc
+.cursor/rules/ceo-dashboard-url-parity.mdc

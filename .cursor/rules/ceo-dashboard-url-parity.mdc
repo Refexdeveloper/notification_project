@@ -14,4 +14,6 @@ When a Notification Engine **condition** changes (KPI counts, period, company or
 
 Paths: Tech Helpdesk `/techhelpdesk`, Travel `/travel`, Expense `/expense`, Solar `/solar`.
 
+Analytics mirror UI → live CEO: follow `ops/runbooks/51-ceo-dashboard-reflect.md` (NE alone does not update the CEO host). Risk/non-UI main deploys: notify Gowtham via `ops/runbooks/50-risk-deploy-notify-gowtham.sh`.
+
 Do not change incremental sync, scheduled-email test-send, Me matchers, or fast landing as part of this parity unless the task is about those.

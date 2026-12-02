@@ -69,9 +69,23 @@ bash ops/runbooks/49-analytics-merge-to-main-check.sh origin/main...analytics/re
 - [ ] Admin can still live-refresh (Admin-only)
 - [ ] Merge to `main`
 - [ ] Deploy **Admin UI only** (`28-deploy-backend-api-and-admin-ui-shadow.sh` admin path) — **do not** run `32-deploy-schedule-runner.sh`
-- [ ] CEO dashboard: presentation-only changes go to `refex-ceo-dashboards` separately; KPI condition changes need platform parity redeploy (paths stay `/techhelpdesk`, `/travel`, `/expense`, `/solar`)
+- [ ] CEO live reflect: `bash ops/runbooks/51-ceo-dashboard-reflect-check.sh` then follow [`51-ceo-dashboard-reflect.md`](51-ceo-dashboard-reflect.md)
 
 If check fails → fix PR; **do not merge**.
+
+## Main / secure deploy (Pravin, Aasik) — Gowtham mail
+
+If a deploy/merge touches **anything outside** the analytics allowlist (main DB, APIs, schedulers, ingest):
+
+```bash
+bash ops/runbooks/50-risk-deploy-notify-gowtham.sh origin/main...HEAD
+```
+
+- **To:** `gowtham.s@refex.co.in`  
+- **Cc:** Pravin + Aasik  
+- Runbook **28** also calls this automatically before build/deploy (set `RISK_NOTIFY=false` to skip).
+
+Analytics-only UI diffs do **not** send this mail.
 
 ## Admin handoff (create Analytics access)
 
@@ -92,5 +106,5 @@ Analytics only **consume** mirror data for UI.
 
 ## CEO dashboard note
 
-NE Admin / embed dashboards update when Admin UI deploys after their PR.  
-Kissflow **CEO** URLs are a **separate** host — UI colours there need a CEO-host change + redeploy; number rules need platform parity. Analytics cannot “only fix CEO” from this repo alone.
+NE Admin / embed update after Admin UI deploy.  
+Live CEO (`/techhelpdesk` …) needs [`51-ceo-dashboard-reflect.md`](51-ceo-dashboard-reflect.md) — copy presentation or conditions to `refex-ceo-dashboards` + redeploy.
