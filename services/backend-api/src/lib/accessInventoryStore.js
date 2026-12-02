@@ -127,10 +127,27 @@ function normalizeListedUser(raw) {
 }
 
 async function enrichMissingAppRoles({ environment, accountId, credentials, users }) {
-  const pending = users.filter((user) => user.userId && !user.appRoles.length).slice(0, DETAIL_CAP);
-  const skipped = Math.max(0, users.filter((user) => user.userId && !user.appRoles.length).length - pending.length);
-  for (let i = 0; i < pending.length; i += DETAIL_CONCURRENCY) {
-    const chunk = pending.slice(i, i + DETAIL_CONCURRENCY);
+  const pending = users.filter((user) => user.userId && !user.appRoles.length);
+  if (!pending.length) return { enriched: 0, skipped: 0, appRolesAbsent: false };
+  const probe = pending[0];
+  try {
+    const { data } = await kissflowGetUrl({
+      environment,
+      credentials,
+      urlPath: `/user/2/${encodeURIComponent(accountId)}/${encodeURIComponent(probe.userId)}`,
+    });
+    const roles = data && typeof data === 'object' ? extractAppRoles(data) : [];
+    if (!roles.length && !(data && Object.prototype.hasOwnProperty.call(data, 'AppRoles'))) {
+      return { enriched: 0, skipped: pending.length, appRolesAbsent: true };
+    }
+  } catch {
+    return { enriched: 0, skipped: pending.length, appRolesAbsent: false };
+  }
+
+  const limited = pending.slice(0, DETAIL_CAP);
+  const skipped = Math.max(0, pending.length - limited.length);
+  for (let i = 0; i < limited.length; i += DETAIL_CONCURRENCY) {
+    const chunk = limited.slice(i, i + DETAIL_CONCURRENCY);
     await Promise.all(
       chunk.map(async (user) => {
         try {
@@ -145,7 +162,7 @@ async function enrichMissingAppRoles({ environment, accountId, credentials, user
           user.groups = groups.length ? groups : user.groups;
           user.appRoles = roles.length ? roles : user.appRoles;
           user.status = pickString(data, ['Status', 'status']) || user.status;
-          user.accountRole = pickString(data, ['UserType', 'user_type']) || user.accountRole;
+          user.accountRole = pickString(data, ['UserType', 'user_type', '_user_type']) || user.accountRole;
           user.name = pickString(data, ['Name', 'name']) || user.name;
           user.email = pickString(data, ['Email', 'email']) || user.email;
         } catch {
@@ -154,35 +171,84 @@ async function enrichMissingAppRoles({ environment, accountId, credentials, user
       }),
     );
   }
-  return { enriched: pending.length, skipped };
+  return { enriched: limited.length, skipped, appRolesAbsent: false };
 }
 
-async function fetchGroupDirectory({ environment, accountId, credentials }) {
-  const names = new Set();
-  const errors = [];
-  const candidates = [
-    `/group/2/${encodeURIComponent(accountId)}/list?page_number=1&page_size=1000`,
-    `/group/2/${encodeURIComponent(accountId)}/?page_number=1&page_size=1000`,
-    `/group/2/${encodeURIComponent(accountId)}?page_number=1&page_size=1000`,
-  ];
-  for (const urlPath of candidates) {
-    try {
-      const { data } = await kissflowGetUrl({ environment, credentials, urlPath });
-      const items = Array.isArray(data)
-        ? data
-        : data && typeof data === 'object'
-          ? data.Data || data.data || data.Groups || data.groups || data.Items || data.items || []
-          : [];
-      for (const item of items) {
-        const name = pickString(item, ['Name', 'name', 'DisplayName', 'Title', 'GroupName']);
-        if (name) names.add(name);
-      }
-      if (names.size) break;
-    } catch (err) {
-      if (err.status !== 404) errors.push(`Group list ${urlPath}: ${err.message}`);
-    }
+function listItems(data) {
+  if (Array.isArray(data)) return data;
+  if (data && typeof data === 'object') {
+    return data.Data || data.data || data.Groups || data.groups || data.Items || data.items || [];
   }
-  return { names: [...names].sort((a, b) => a.localeCompare(b)), errors };
+  return [];
+}
+
+async function fetchGroupDirectory({ environment, accountId, credentials, usersById }) {
+  const groups = [];
+  const errors = [];
+  const seen = new Set();
+  for (let page = 1; page <= 20; page += 1) {
+    let data;
+    try {
+      const res = await kissflowGetUrl({
+        environment,
+        credentials,
+        urlPath: `/group/2/${encodeURIComponent(accountId)}/list?page_number=${page}&page_size=200`,
+      });
+      data = res.data;
+    } catch (err) {
+      if (page === 1 && err.status !== 404) errors.push(`Group list: ${err.message}`);
+      break;
+    }
+    const items = listItems(data);
+    if (!items.length) break;
+    for (const item of items) {
+      const name = pickString(item, ['Name', 'name', 'DisplayName', 'Title', 'GroupName']);
+      const id = pickString(item, ['_id', 'Id', 'id']);
+      if (!name || seen.has(name.toLowerCase())) continue;
+      seen.add(name.toLowerCase());
+      const reportedCount = Number(item.UserCount ?? item.user_count);
+      groups.push({
+        id,
+        name,
+        reportedCount: Number.isFinite(reportedCount) ? reportedCount : 0,
+        members: [],
+      });
+    }
+    if (items.length < 200) break;
+  }
+
+  for (const group of groups) {
+    if (!group.id) continue;
+    const members = [];
+    for (let page = 1; page <= 20; page += 1) {
+      try {
+        const { data } = await kissflowGetUrl({
+          environment,
+          credentials,
+          urlPath: `/group/2/${encodeURIComponent(accountId)}/${encodeURIComponent(group.id)}/members?page_number=${page}&page_size=200`,
+        });
+        const items = listItems(data);
+        if (!items.length) break;
+        for (const item of items) {
+          const userId = pickString(item, ['_id', 'Id', 'id']);
+          const known = userId ? usersById.get(userId) : null;
+          members.push({
+            userId,
+            name: (known && known.name) || pickString(item, ['Name', 'name']) || '',
+            email: (known && known.email) || pickString(item, ['Email', 'email']) || '',
+            groups: [group.name],
+          });
+        }
+        if (items.length < 200) break;
+      } catch (err) {
+        if (err.status !== 404) errors.push(`Group members ${group.name}: ${err.message}`);
+        break;
+      }
+    }
+    group.members = members;
+  }
+
+  return { groups, errors };
 }
 
 async function insertSnapshot(environment, status, built, { makeCurrent }) {
@@ -278,7 +344,10 @@ async function refreshAccessInventory(environment) {
         credentials,
         users,
       });
-      if (detail.skipped) {
+      if (detail.appRolesAbsent) {
+        detailNote =
+          'Kissflow user detail has no AppRoles field. Account Roles were left separate and no application access was inferred.';
+      } else if (detail.skipped) {
         detailNote = `AppRole detail fetched for ${detail.enriched} users; ${detail.skipped} left unverified this run (rate-limit guard).`;
       }
     } catch (err) {
@@ -286,20 +355,30 @@ async function refreshAccessInventory(environment) {
     }
   }
 
+  const usersById = new Map(users.filter((user) => user.userId).map((user) => [user.userId, user]));
   const groupDir = await fetchGroupDirectory({
     environment,
     accountId: credentials.accountId,
     credentials,
+    usersById,
   });
   errors.push(...groupDir.errors);
 
   const built = buildAccessInventory({
     apps,
     users,
-    groupNames: groupDir.names,
+    groupNames: (groupDir.groups || []).map((group) => group.name),
+    groupDirectory: groupDir.groups || [],
     errors,
   });
   if (detailNote) built.unresolved = [detailNote, ...(built.unresolved || [])].slice(0, 80);
+  const everyone = (groupDir.groups || []).find((group) => String(group.name || '').toLowerCase() === 'everyone');
+  if (everyone && everyone.reportedCount > users.length) {
+    built.unresolved = [
+      `Kissflow group Everyone reports ${everyone.reportedCount} users. This pull listed ${users.length} from the active user directory.`,
+      ...(built.unresolved || []),
+    ].slice(0, 80);
+  }
   built.generatedAt = startedAt;
 
   const hasRows = (built.users || []).length > 0 || (built.groups || []).length > 0;

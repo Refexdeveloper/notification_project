@@ -89,9 +89,10 @@ function extractGroupNames(raw) {
       return;
     }
     if (typeof val === 'object') {
+      const kind = pickString(val, ['Kind', 'kind']);
+      if (kind && !/group/i.test(kind)) return;
       const label = pickString(val, ['Name', 'name', 'Title', 'DisplayName', 'GroupName']);
       if (label) names.push(label);
-      else if (typeof val._id === 'string' && val._id.trim()) names.push(val._id.trim());
     }
   };
   if (raw && typeof raw === 'object') {
@@ -224,6 +225,8 @@ function buildAccessInventory(input) {
   const userRows = [];
   const roleBuckets = new Map();
   const groupBuckets = new Map();
+  const reportedGroupCounts = new Map();
+  let usersMissingAppRole = 0;
 
   for (const user of active) {
     const accountRole = user.accountRole || 'User';
@@ -231,9 +234,7 @@ function buildAccessInventory(input) {
     let matched = 0;
 
     if (!roles.length) {
-      unresolved.push(
-        `${user.email || user.name}: no AppRoles on user detail — do not infer access from account role (${accountRole}).`,
-      );
+      usersMissingAppRole += 1;
       userRows.push({
         user: user.name || '',
         email: user.email || '',
@@ -298,8 +299,26 @@ function buildAccessInventory(input) {
   for (const name of input.groupNames || []) {
     if (!groupBuckets.has(name)) groupBuckets.set(name, []);
   }
+  for (const group of input.groupDirectory || []) {
+    const name = String(group.name || '').trim();
+    if (!name) continue;
+    const bucket = groupBuckets.get(name) || [];
+    for (const member of group.members || []) {
+      const key = String(member.email || member.userId || member.name || '').toLowerCase();
+      if (!key || bucket.some((row) => String(row.email || row.userId || row.name || '').toLowerCase() === key)) {
+        continue;
+      }
+      bucket.push(member);
+    }
+    groupBuckets.set(name, bucket);
+    if (Number.isFinite(group.reportedCount)) reportedGroupCounts.set(name, group.reportedCount);
+  }
 
-  const apiGroupNames = new Set((input.groupNames || []).map((name) => name.toLowerCase()));
+  const apiGroupNames = new Set(
+    [...(input.groupNames || []), ...(input.groupDirectory || []).map((group) => group.name)]
+      .map((name) => String(name || '').trim().toLowerCase())
+      .filter(Boolean),
+  );
   const existingGroupNames = [...groupBuckets.keys()];
 
   const recommendations = [];
@@ -383,6 +402,16 @@ function buildAccessInventory(input) {
     );
   }
 
+  if (usersMissingAppRole && usersMissingAppRole === active.length) {
+    unresolved.push(
+      `${usersMissingAppRole} activated users have no AppRoles on the Kissflow user record. Account role (UserType / Roles) was not treated as application access.`,
+    );
+  } else if (usersMissingAppRole) {
+    unresolved.push(
+      `${usersMissingAppRole} activated users have no AppRoles. They are listed as unverified and were not copied onto every application.`,
+    );
+  }
+
   if (!groupBuckets.size) {
     unresolved.push(
       'No group memberships found on user records and group list API returned empty.',
@@ -397,15 +426,19 @@ function buildAccessInventory(input) {
       const matchedRec = recommendations.find(
         (row) => !row.exampleOnly && groupNameMatch(name, row.recommendedGroup),
       );
+      const reported = reportedGroupCounts.get(name) || 0;
+      const loaded = members.length;
       return {
         application: matchedRec ? matchedRec.application : 'Account',
         applicationId: matchedRec ? matchedRec.applicationId : '',
         existingGroup: name,
-        currentMembers: members.length,
+        currentMembers: Math.max(loaded, reported),
         memberSample: sample(members, 3),
-        status: onUsers
+        status: loaded
           ? onApi
-            ? 'Listed in group API · members from user records'
+            ? reported > loaded
+              ? 'Listed in group API · member list shorter than UserCount'
+              : 'Listed in group API · members loaded'
             : 'Observed on user records'
           : onApi
             ? 'Listed in group API · membership pending detail'
