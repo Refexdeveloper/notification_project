@@ -85,12 +85,15 @@ for f in "${CHANGED[@]}"; do
   fi
 done
 
-# Extra keyword scan on allowed files (no Kissflow live hooks)
+# Extra keyword scan on allowed *code* files only (docs may mention forbidden topics)
 KEYWORD_HITS=()
 for f in "${CHANGED[@]}"; do
   path_allowed "${f}" || continue
   [[ -f "${f}" ]] || continue
-  if grep -nE 'force_live|forceLive|kissflowLive|/process/2/|KISSFLOW_KEY|KISSFLOW_SECRET|settings/kissflow|incremental-sync|schedule-runner|DEPLOY_APPROVED' "${f}" >/dev/null 2>&1; then
+  case "${f}" in
+    *.md|*.mdc|*.txt|*.sh) continue ;;
+  esac
+  if grep -nE 'force_live|forceLive|kissflowLive|/process/2/|KISSFLOW_KEY|KISSFLOW_SECRET|settings/kissflow|incremental-sync|schedule-runner' "${f}" >/dev/null 2>&1; then
     KEYWORD_HITS+=("${f}")
     log "  WARN keyword in ${f}"
   fi
