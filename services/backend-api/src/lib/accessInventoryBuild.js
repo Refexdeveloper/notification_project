@@ -343,7 +343,9 @@ function buildAccessInventory(input) {
         userSample: sample(bucket.members),
         note: matchedExisting
           ? `Reuse existing group "${matchedExisting}"`
-          : 'Recommended new application-role group (create only after approval)',
+          : bucket.role === 'Member'
+            ? 'Users already stored on this connected application. Named AppRole was not on the user list. Create the group only after approval.'
+            : 'Recommended new application-role group (create only after approval)',
         isNewGroup,
         exampleOnly: false,
       });
@@ -458,10 +460,19 @@ function buildAccessInventory(input) {
     }));
 
   const segregation = apps.map((app) => {
-    const verifiedEmails = new Set();
+    const onApp = new Set();
+    const named = new Set();
     for (const row of userRows) {
-      if (row.applicationId === app.applicationId && row.applicationRole !== '— (unverified)') {
-        verifiedEmails.add((row.email || row.user || '').toLowerCase());
+      if (row.applicationId !== app.applicationId) continue;
+      const key = (row.email || row.user || '').toLowerCase();
+      if (!key) continue;
+      onApp.add(key);
+      if (
+        row.applicationRole
+        && row.applicationRole !== 'Member'
+        && row.applicationRole !== '— (unverified)'
+      ) {
+        named.add(key);
       }
     }
     const distinctRoles = roleInventory.filter((row) => row.applicationId === app.applicationId).length;
@@ -469,11 +480,11 @@ function buildAccessInventory(input) {
     return {
       application: app.applicationName,
       applicationId: app.applicationId,
-      usersWithVerifiedRole: verifiedEmails.size,
-      usersWithoutVerifiedRole: Math.max(0, active.length - verifiedEmails.size),
+      usersWithVerifiedRole: named.size,
+      usersWithoutVerifiedRole: Math.max(0, onApp.size - named.size),
       distinctAppRoles: distinctRoles,
       distinctGroups,
-      note: 'Verified only when the AppRole names this application. An activated account is not treated as access.',
+      note: 'Users are already stored on this connected application. A named AppRole counts as verified. Member means the stored list had no role name.',
     };
   });
 

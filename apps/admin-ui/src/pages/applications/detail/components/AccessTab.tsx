@@ -102,12 +102,13 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
             </div>
             <h2 className="mt-2 text-base font-semibold text-slate-900">Access inventory</h2>
             <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-slate-600">
-              Reads the Kissflow snapshot stored in PostgreSQL{' '}
-              <span className="font-semibold text-slate-800">kissflow_access_inventory</span> for{' '}
-              <span className="font-semibold text-slate-800">{scopeLabel}</span> already registered
-              in Notification Engine. Refresh pulls users, AppRoles, and groups read-only. Account
-              roles, application roles, and groups stay separate. No activation, deactivation, group
-              creation, or membership changes.
+              Uses the user list already stored for each connected application, then saves
+              the result in PostgreSQL{' '}
+              <span className="font-semibold text-slate-800">kissflow_access_inventory</span>.
+              Scope: <span className="font-semibold text-slate-800">{scopeLabel}</span>. Refresh
+              reloads those users and Kissflow groups read-only. Account roles, application roles,
+              and groups stay separate. No activation, deactivation, group creation, or membership
+              changes.
             </p>
             {inventoryApps.length > 1 ? (
               <p className="mt-2 text-[12px] text-slate-500">

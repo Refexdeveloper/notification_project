@@ -9,20 +9,14 @@
 const crypto = require('crypto');
 const { getPool } = require('./db');
 const {
-  fetchAllKissflowUsers,
   kissflowGetUrl,
   resolveKissflowCredentials,
   pickString,
 } = require('./kissflowClient');
 const {
   buildAccessInventory,
-  extractAppRoles,
-  extractGroupNames,
   isActiveStatus,
 } = require('./accessInventoryBuild');
-
-const DETAIL_CAP = 200;
-const DETAIL_CONCURRENCY = 4;
 
 function snapshotFromRow(row) {
   if (!row) return null;
@@ -98,6 +92,92 @@ async function resolveInventoryCredentials(environment) {
   return null;
 }
 
+function roleNamesFromCache(value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => String(item || '').trim()).filter(Boolean);
+  }
+  return [];
+}
+
+function isRawRoleId(value) {
+  return /^Ro[A-Za-z0-9_-]{6,}$/.test(String(value || '').trim());
+}
+
+/**
+ * Users already stored for applications connected in Notification Engine.
+ * Does not read the whole Kissflow account directory.
+ */
+async function loadConnectedAppUsers(environment) {
+  const { rows } = await getPool().query(
+    `SELECT a.application_id,
+            a.application_name,
+            NULLIF(item->>'user_id', '') AS user_id,
+            NULLIF(item->>'user_name', '') AS user_name,
+            NULLIF(item->>'email', '') AS email,
+            COALESCE(NULLIF(item->>'active_status', ''), 'Active') AS status,
+            NULLIF(item->>'user_type', '') AS account_role,
+            COALESCE(item->'role_names', '[]'::jsonb) AS role_names
+       FROM engagement_reporting.application a
+       CROSS JOIN LATERAL jsonb_array_elements(
+         COALESCE(a.source_payload->'engagement_cache'->'items', '[]'::jsonb)
+       ) item
+      WHERE a.environment = $1
+        AND a.is_current = true`,
+    [environment],
+  );
+
+  const { rows: roleRows } = await getPool().query(
+    `SELECT pu.application_id,
+            pu.user_id,
+            COALESCE(NULLIF(p.principal_name, ''), p.principal_id) AS role_name
+       FROM engagement_reporting.principal_user pu
+       JOIN engagement_reporting.principal p
+         ON p.environment = pu.environment
+        AND p.application_id = pu.application_id
+        AND p.principal_id = pu.principal_id
+        AND p.principal_type = pu.principal_type
+      WHERE pu.environment = $1
+        AND pu.valid_to IS NULL
+        AND pu.principal_type = 'APP_ROLE'
+        AND p.is_current = true`,
+    [environment],
+  );
+
+  const rolesByUserApp = new Map();
+  for (const row of roleRows) {
+    if (!row.role_name || isRawRoleId(row.role_name)) continue;
+    const key = `${row.application_id}|${row.user_id}`;
+    const list = rolesByUserApp.get(key) || [];
+    list.push(row.role_name);
+    rolesByUserApp.set(key, list);
+  }
+
+  return rows
+    .filter((row) => row.user_id || row.email || row.user_name)
+    .map((row) => {
+      const storedRoles = [
+        ...roleNamesFromCache(row.role_names),
+        ...(rolesByUserApp.get(`${row.application_id}|${row.user_id}`) || []),
+      ].filter((name) => name && !isRawRoleId(name));
+      const uniqueRoles = [...new Set(storedRoles)];
+      const roleList = uniqueRoles.length ? uniqueRoles : ['Member'];
+      return {
+        userId: row.user_id || '',
+        name: row.user_name || row.email || '',
+        email: row.email || '',
+        status: row.status || 'Active',
+        accountRole: row.account_role || 'User',
+        groups: [],
+        appRoles: roleList.map((name) => ({
+          id: name,
+          name,
+          applicationId: row.application_id,
+          applicationName: row.application_name,
+        })),
+      };
+    });
+}
+
 async function loadRegisteredApps(environment) {
   const { rows } = await getPool().query(
     `SELECT application_id, application_name
@@ -110,68 +190,6 @@ async function loadRegisteredApps(environment) {
     applicationId: row.application_id,
     applicationName: row.application_name,
   }));
-}
-
-function normalizeListedUser(raw) {
-  const userId = pickString(raw, ['_id', 'Id', 'id', 'UserId']);
-  return {
-    userId,
-    name: pickString(raw, ['Name', 'name', 'FirstName']) || pickString(raw, ['Email', 'email']),
-    email: pickString(raw, ['Email', 'email', 'UserName']),
-    status: pickString(raw, ['Status', 'status', '_status']) || 'Active',
-    accountRole: pickString(raw, ['UserType', 'user_type', 'Role', 'role']) || 'User',
-    groups: extractGroupNames(raw),
-    appRoles: extractAppRoles(raw),
-    raw,
-  };
-}
-
-async function enrichMissingAppRoles({ environment, accountId, credentials, users }) {
-  const pending = users.filter((user) => user.userId && !user.appRoles.length);
-  if (!pending.length) return { enriched: 0, skipped: 0, appRolesAbsent: false };
-  const probe = pending[0];
-  try {
-    const { data } = await kissflowGetUrl({
-      environment,
-      credentials,
-      urlPath: `/user/2/${encodeURIComponent(accountId)}/${encodeURIComponent(probe.userId)}`,
-    });
-    const roles = data && typeof data === 'object' ? extractAppRoles(data) : [];
-    if (!roles.length && !(data && Object.prototype.hasOwnProperty.call(data, 'AppRoles'))) {
-      return { enriched: 0, skipped: pending.length, appRolesAbsent: true };
-    }
-  } catch {
-    return { enriched: 0, skipped: pending.length, appRolesAbsent: false };
-  }
-
-  const limited = pending.slice(0, DETAIL_CAP);
-  const skipped = Math.max(0, pending.length - limited.length);
-  for (let i = 0; i < limited.length; i += DETAIL_CONCURRENCY) {
-    const chunk = limited.slice(i, i + DETAIL_CONCURRENCY);
-    await Promise.all(
-      chunk.map(async (user) => {
-        try {
-          const { data } = await kissflowGetUrl({
-            environment,
-            credentials,
-            urlPath: `/user/2/${encodeURIComponent(accountId)}/${encodeURIComponent(user.userId)}`,
-          });
-          if (!data || typeof data !== 'object') return;
-          const groups = extractGroupNames(data);
-          const roles = extractAppRoles(data);
-          user.groups = groups.length ? groups : user.groups;
-          user.appRoles = roles.length ? roles : user.appRoles;
-          user.status = pickString(data, ['Status', 'status']) || user.status;
-          user.accountRole = pickString(data, ['UserType', 'user_type', '_user_type']) || user.accountRole;
-          user.name = pickString(data, ['Name', 'name']) || user.name;
-          user.email = pickString(data, ['Email', 'email']) || user.email;
-        } catch {
-          /* keep the list row */
-        }
-      }),
-    );
-  }
-  return { enriched: limited.length, skipped, appRolesAbsent: false };
 }
 
 function listItems(data) {
@@ -312,57 +330,54 @@ async function insertSnapshot(environment, status, built, { makeCurrent }) {
 async function refreshAccessInventory(environment) {
   const startedAt = new Date().toISOString();
   const credentials = await resolveInventoryCredentials(environment);
-  if (!credentials) {
+  const apps = await loadRegisteredApps(environment);
+  const errors = [];
+  const users = (await loadConnectedAppUsers(environment)).filter((user) => isActiveStatus(user.status));
+  if (!users.length && !credentials) {
     const err = new Error(
-      'Kissflow credentials are not in kissflow_api_credential and no environment fallback is configured.',
+      'No stored users on connected applications, and Kissflow credentials are not available.',
     );
     err.code = 'KISSFLOW_CREDENTIALS_MISSING';
     err.status = 503;
     throw err;
   }
 
-  const apps = await loadRegisteredApps(environment);
-  const errors = [];
-  let rawUsers = [];
-  try {
-    rawUsers = await fetchAllKissflowUsers({
+  const detailNote = users.length
+    ? `Users were taken from the ${apps.length} applications already connected in Notification Engine (${users.length} stored user rows). A user is listed only on those applications, not on every app.`
+    : '';
+
+  const usersById = new Map(users.filter((user) => user.userId).map((user) => [user.userId, user]));
+  let groupDir = { groups: [], errors: [] };
+  if (credentials) {
+    groupDir = await fetchGroupDirectory({
       environment,
       accountId: credentials.accountId,
       credentials,
+      usersById,
     });
-  } catch (err) {
-    errors.push(err.message || 'Kissflow user list failed');
+    errors.push(...groupDir.errors);
+  } else {
+    errors.push('Kissflow credentials unavailable. Existing groups were not refreshed.');
   }
 
-  let users = rawUsers.map(normalizeListedUser).filter((user) => isActiveStatus(user.status));
-  let detailNote = '';
-  if (users.length) {
-    try {
-      const detail = await enrichMissingAppRoles({
-        environment,
-        accountId: credentials.accountId,
-        credentials,
-        users,
-      });
-      if (detail.appRolesAbsent) {
-        detailNote =
-          'Kissflow user detail has no AppRoles field. Account Roles were left separate and no application access was inferred.';
-      } else if (detail.skipped) {
-        detailNote = `AppRole detail fetched for ${detail.enriched} users; ${detail.skipped} left unverified this run (rate-limit guard).`;
+  const groupsByKey = new Map();
+  for (const group of groupDir.groups || []) {
+    for (const member of group.members || []) {
+      for (const key of [member.userId, member.email].filter(Boolean)) {
+        const id = String(key).toLowerCase();
+        const list = groupsByKey.get(id) || [];
+        list.push(group.name);
+        groupsByKey.set(id, list);
       }
-    } catch (err) {
-      errors.push(err.message || 'User detail enrichment failed');
     }
   }
-
-  const usersById = new Map(users.filter((user) => user.userId).map((user) => [user.userId, user]));
-  const groupDir = await fetchGroupDirectory({
-    environment,
-    accountId: credentials.accountId,
-    credentials,
-    usersById,
-  });
-  errors.push(...groupDir.errors);
+  for (const user of users) {
+    const names = [
+      ...(groupsByKey.get(String(user.userId || '').toLowerCase()) || []),
+      ...(groupsByKey.get(String(user.email || '').toLowerCase()) || []),
+    ];
+    user.groups = [...new Set(names)];
+  }
 
   const built = buildAccessInventory({
     apps,
@@ -373,9 +388,9 @@ async function refreshAccessInventory(environment) {
   });
   if (detailNote) built.unresolved = [detailNote, ...(built.unresolved || [])].slice(0, 80);
   const everyone = (groupDir.groups || []).find((group) => String(group.name || '').toLowerCase() === 'everyone');
-  if (everyone && everyone.reportedCount > users.length) {
+  if (everyone) {
     built.unresolved = [
-      `Kissflow group Everyone reports ${everyone.reportedCount} users. This pull listed ${users.length} from the active user directory.`,
+      `Kissflow group Everyone reports ${everyone.reportedCount} account users. This inventory uses only users already stored on connected applications.`,
       ...(built.unresolved || []),
     ].slice(0, 80);
   }
