@@ -22,6 +22,10 @@ server {
         proxy_read_timeout 900s;
     }
 
+    # Cloud Run sits behind HTTPS; do not emit http://host:8080 Location headers.
+    absolute_redirect off;
+    port_in_redirect off;
+
     # Stable Kissflow CEO paths → NE embed (same UI as analytics/report-ui, mirror data).
     location = /techhelpdesk {
         return 302 /applications/production-IT_Service_Management_A00?tab=dashboard&embed=1&mirror=1;
