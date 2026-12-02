@@ -8,6 +8,12 @@ const { normalizeEnvironment } = require('../lib/kissflowClient');
 const { runIncrementalSyncAll } = require('../lib/incrementalSync');
 const { syncScheduleCloudJob, resolveLegacySchedulerId } = require('../lib/cloudSchedulerSync');
 const { dispatchScheduleRunnerAsync } = require('../lib/scheduleRunnerClient');
+const {
+  bootstrapMirrorFromSnapshots,
+  reconcileMirror,
+  applyPendingQueue,
+  mailPresyncIfDirty,
+} = require('../lib/mirrorStore');
 
 const router = express.Router();
 
@@ -335,6 +341,179 @@ router.post('/travel-live-send', async (req, res) => {
     results,
     message: 'Both Travel reports queued to schedule To/Cc recipients. Delivery in 5–15 minutes.',
   }, 202);
+});
+
+/**
+ * POST /api/v1/ops/mirror-bootstrap
+ * One-time / re-runnable copy of latest engagement_reporting snapshots → kissflow_mirror.
+ */
+router.post('/mirror-bootstrap', async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return fail(res, req.correlationId, 'DATABASE_NOT_CONFIGURED', 'PostgreSQL is required', 503);
+  }
+  const cronAuth = authorizeCronOrSession(req);
+  if (!cronAuth) {
+    try {
+      const session = await resolveSession(req);
+      if (!session) {
+        return fail(res, req.correlationId, 'UNAUTHENTICATED', 'Session or sync token required', 401);
+      }
+    } catch (err) {
+      return fail(res, req.correlationId, 'UNAUTHENTICATED', err.message, 401);
+    }
+  }
+
+  const environment = normalizeEnvironment(
+    req.query.environment || req.body?.environment || 'production',
+  );
+  const applicationId = String(req.query.application_id || req.body?.application_id || '').trim() || null;
+
+  try {
+    const result = await bootstrapMirrorFromSnapshots({ environment, applicationId });
+    if (!result.ok) {
+      return fail(res, req.correlationId, result.reason || 'MIRROR_BOOTSTRAP_FAILED', result.reason, 503);
+    }
+    return ok(res, req.correlationId, result);
+  } catch (err) {
+    return fail(res, req.correlationId, 'MIRROR_BOOTSTRAP_FAILED', err.message, 500, true);
+  }
+});
+
+/**
+ * POST /api/v1/ops/mirror-reconcile
+ * Nightly / morning reconcile (00:00 and 05:30 IST) — enqueue deltas + apply.
+ */
+router.post('/mirror-reconcile', async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return fail(res, req.correlationId, 'DATABASE_NOT_CONFIGURED', 'PostgreSQL is required', 503);
+  }
+  const cronAuth = authorizeCronOrSession(req);
+  if (!cronAuth) {
+    try {
+      const session = await resolveSession(req);
+      if (!session) {
+        return fail(res, req.correlationId, 'UNAUTHENTICATED', 'Session or sync token required', 401);
+      }
+    } catch (err) {
+      return fail(res, req.correlationId, 'UNAUTHENTICATED', err.message, 401);
+    }
+  }
+
+  const environment = normalizeEnvironment(
+    req.query.environment || req.body?.environment || 'production',
+  );
+  const applicationId = String(req.query.application_id || req.body?.application_id || '').trim() || null;
+
+  // Return 202 — reconcile can be large.
+  res.status(202);
+  ok(res, req.correlationId, {
+    accepted: true,
+    environment,
+    application_id: applicationId,
+    message: 'Mirror reconcile started in background',
+  });
+
+  setImmediate(() => {
+    reconcileMirror({ environment, applicationId })
+      .then((result) => console.log('[mirror-reconcile]', JSON.stringify(result)))
+      .catch((err) => console.error('[mirror-reconcile]', err.message || err));
+  });
+});
+
+/**
+ * POST /api/v1/ops/mirror-apply-queue
+ * Drain kissflow_mirror.change_queue.
+ */
+router.post('/mirror-apply-queue', async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return fail(res, req.correlationId, 'DATABASE_NOT_CONFIGURED', 'PostgreSQL is required', 503);
+  }
+  const cronAuth = authorizeCronOrSession(req);
+  if (!cronAuth) {
+    try {
+      const session = await resolveSession(req);
+      if (!session) {
+        return fail(res, req.correlationId, 'UNAUTHENTICATED', 'Session or sync token required', 401);
+      }
+    } catch (err) {
+      return fail(res, req.correlationId, 'UNAUTHENTICATED', err.message, 401);
+    }
+  }
+
+  const environment = normalizeEnvironment(
+    req.query.environment || req.body?.environment || 'production',
+  );
+  try {
+    const result = await applyPendingQueue({ environment });
+    return ok(res, req.correlationId, result);
+  } catch (err) {
+    return fail(res, req.correlationId, 'MIRROR_APPLY_FAILED', err.message, 500, true);
+  }
+});
+
+/**
+ * POST /api/v1/ops/mirror-presync
+ * Mail T-2h dirty sync — skip when watermark shows no changes.
+ */
+router.post('/mirror-presync', async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return fail(res, req.correlationId, 'DATABASE_NOT_CONFIGURED', 'PostgreSQL is required', 503);
+  }
+  const cronAuth = authorizeCronOrSession(req);
+  if (!cronAuth) {
+    try {
+      const session = await resolveSession(req);
+      if (!session) {
+        return fail(res, req.correlationId, 'UNAUTHENTICATED', 'Session or sync token required', 401);
+      }
+    } catch (err) {
+      return fail(res, req.correlationId, 'UNAUTHENTICATED', err.message, 401);
+    }
+  }
+
+  const environment = normalizeEnvironment(
+    req.query.environment || req.body?.environment || 'production',
+  );
+  const scheduleId = String(req.query.schedule_id || req.body?.schedule_id || '').trim();
+  let applicationId = String(req.query.application_id || req.body?.application_id || '').trim();
+  let processId = String(req.query.process_id || req.body?.process_id || '').trim() || null;
+  const force = req.body?.force === true || String(req.query.force || '') === 'true';
+
+  try {
+    if (scheduleId && !applicationId) {
+      const { rows } = await getPool().query(
+        `SELECT rdv.config->>'application_id' AS application_id,
+                rdv.config->>'process_id' AS process_id
+         FROM engagement_reporting.report_schedule rs
+         JOIN engagement_reporting.report_definition_version rdv
+           ON rdv.report_definition_version_id = rs.report_definition_version_id
+         WHERE rs.report_schedule_id = $1::uuid
+         LIMIT 1`,
+        [scheduleId],
+      );
+      applicationId = String(rows[0]?.application_id || '').trim();
+      if (!processId) processId = String(rows[0]?.process_id || '').trim() || null;
+    }
+    if (!applicationId) {
+      return fail(res, req.correlationId, 'APPLICATION_ID_REQUIRED', 'application_id or schedule_id required', 400);
+    }
+
+    const result = await mailPresyncIfDirty({
+      environment,
+      applicationId,
+      processId,
+      force,
+    });
+    return ok(res, req.correlationId, {
+      environment,
+      application_id: applicationId,
+      process_id: processId,
+      schedule_id: scheduleId || null,
+      ...result,
+    });
+  } catch (err) {
+    return fail(res, req.correlationId, 'MIRROR_PRESYNC_FAILED', err.message, 500, true);
+  }
 });
 
 module.exports = router;

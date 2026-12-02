@@ -3,6 +3,11 @@
 const GCP_PROJECT = process.env.GCP_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || 'master-diorama-489103-u2';
 const GCP_REGION = process.env.GCP_REGION || 'asia-south1';
 const SCHEDULE_RUNNER_URL = String(process.env.SCHEDULE_RUNNER_URL || '').trim().replace(/\/$/, '');
+const BACKEND_API_URL = String(
+  process.env.BACKEND_URL || process.env.BACKEND_API_URL || 'https://refex-backend-api-645830234926.asia-south1.run.app',
+).trim().replace(/\/$/, '');
+const INCREMENTAL_SYNC_TOKEN =
+  process.env.INCREMENTAL_SYNC_TOKEN || `refex-incremental-sync-${GCP_PROJECT}`;
 const SCHEDULER_SA =
   process.env.SCHEDULER_SA || 'aasik-refex-report-scheduler@master-diorama-489103-u2.iam.gserviceaccount.com';
 
@@ -58,6 +63,35 @@ function jobNameFor(scheduleId, legacySchedulerId) {
     return legacySchedulerId;
   }
   return `ne-schedule-${String(scheduleId).toLowerCase().slice(0, 36)}`;
+}
+
+function presyncJobNameFor(scheduleId) {
+  const sid = String(scheduleId || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 28);
+  return `ne-presync-${sid || 'schedule'}`;
+}
+
+/**
+ * Shift a 5-field cron expression back by `hours` (default 2) for mail T-2h pre-sync.
+ * Supports common forms: "M H * * *", "M H * * D", "M H/…".
+ */
+function shiftCronHoursBack(cronExpression, hours = 2) {
+  const parts = String(cronExpression || '').trim().split(/\s+/);
+  if (parts.length < 5) return null;
+  const minute = parts[0];
+  const hourField = parts[1];
+  if (!/^\d+$/.test(hourField)) {
+    // Ranges / lists / steps — keep minute, use hour-2 when single hour list of one value
+    if (/^\d+(,\d+)*$/.test(hourField)) {
+      const shifted = hourField.split(',').map((h) => {
+        const n = (Number(h) - hours + 24) % 24;
+        return String(n);
+      });
+      return [minute, shifted.join(','), ...parts.slice(2)].join(' ');
+    }
+    return null;
+  }
+  const hour = (Number(hourField) - hours + 24) % 24;
+  return [minute, String(hour), ...parts.slice(2)].join(' ');
 }
 
 /** Stable Cloud Scheduler job names for apps created before PostgreSQL schedule IDs. */
@@ -198,6 +232,70 @@ async function syncScheduleCloudJob(row) {
     await schedulerFetch(`${jobResource}:pause`, { method: 'POST', body: {}, token });
   }
 
+  let presync = null;
+  const presyncCron = shiftCronHoursBack(cron, 2);
+  if (presyncCron && BACKEND_API_URL) {
+    const presyncName = presyncJobNameFor(scheduleId);
+    const presyncResource = `${parent}/jobs/${presyncName}`;
+    const presyncUri =
+      `${BACKEND_API_URL}/api/v1/ops/mirror-presync`
+      + `?environment=production&schedule_id=${encodeURIComponent(scheduleId)}`
+      + `&token=${encodeURIComponent(INCREMENTAL_SYNC_TOKEN)}`;
+    const presyncBody = {
+      name: presyncResource,
+      schedule: presyncCron,
+      timeZone: timezone,
+      attemptDeadline: '1800s',
+      httpTarget: {
+        uri: presyncUri,
+        httpMethod: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Sync-Token': INCREMENTAL_SYNC_TOKEN,
+        },
+        body: Buffer.from(
+          JSON.stringify({
+            environment: 'production',
+            schedule_id: scheduleId,
+          }),
+        ).toString('base64'),
+      },
+    };
+
+    let presyncAction = 'updated';
+    try {
+      await schedulerFetch(`${presyncResource}`, { method: 'GET', token });
+      await schedulerFetch(
+        `${presyncResource}?updateMask=schedule,timeZone,httpTarget,attemptDeadline`,
+        { method: 'PATCH', body: presyncBody, token },
+      );
+    } catch (err) {
+      if (err.status === 404) {
+        await schedulerFetch(`${parent}/jobs`, {
+          method: 'POST',
+          body: presyncBody,
+          token,
+        });
+        presyncAction = 'created';
+      } else {
+        throw err;
+      }
+    }
+
+    if (isActive) {
+      await schedulerFetch(`${presyncResource}:resume`, { method: 'POST', body: {}, token });
+    } else {
+      await schedulerFetch(`${presyncResource}:pause`, { method: 'POST', body: {}, token });
+    }
+
+    presync = {
+      job_name: presyncName,
+      action: presyncAction,
+      schedule: presyncCron,
+      state: isActive ? 'ENABLED' : 'PAUSED',
+    };
+  }
+
   return {
     ok: true,
     job_name: jobName,
@@ -205,6 +303,7 @@ async function syncScheduleCloudJob(row) {
     state: isActive ? 'ENABLED' : 'PAUSED',
     schedule: cron,
     timezone,
+    mail_presync: presync,
   };
 }
 
@@ -213,5 +312,7 @@ module.exports = {
   jobNameFor,
   knownCloudJobName,
   resolveLegacySchedulerId,
+  shiftCronHoursBack,
+  presyncJobNameFor,
   SCHEDULE_CLOUD_JOB_NAMES,
 };

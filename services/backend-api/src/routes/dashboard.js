@@ -10,8 +10,17 @@ const { refreshDashboardLive } = require('../lib/dashboardRefresh');
 const { resolveSession } = require('../lib/session');
 const { isP2pApplication, loadP2pDashboard } = require('../lib/p2pDashboard');
 const { loadApplicationRecords } = require('../lib/appRecords');
+const { isAdminRole, usesMirrorReads } = require('../lib/platformUsers');
 
 const router = express.Router();
+
+async function sessionOrNull(req) {
+  try {
+    return await resolveSession(req);
+  } catch {
+    return null;
+  }
+}
 
 function normalizeEnvironment(value) {
   const lower = String(value || 'production').toLowerCase();
@@ -89,13 +98,25 @@ router.post('/refresh', async (req, res) => {
     return fail(res, req.correlationId, 'DATABASE_NOT_CONFIGURED', 'PostgreSQL is required', 503);
   }
 
+  let session;
   try {
-    const session = await resolveSession(req);
+    session = await resolveSession(req);
     if (!session) {
       return fail(res, req.correlationId, 'UNAUTHENTICATED', 'Session required', 401);
     }
   } catch (err) {
     return fail(res, req.correlationId, 'UNAUTHENTICATED', err.message, 401);
+  }
+
+  // Live Kissflow refresh is Admin-only; analytics/viewer use kissflow_mirror.
+  if (!isAdminRole(session.role)) {
+    return fail(
+      res,
+      req.correlationId,
+      'FORBIDDEN',
+      'Only Admin can refresh live Kissflow data. Analytics/Viewer read kissflow_mirror.',
+      403,
+    );
   }
 
   const environment = normalizeEnvironment(req.query.environment || req.body?.environment);
@@ -164,9 +185,11 @@ router.get('/application/:applicationId', async (req, res) => {
   }
 
   try {
-    const forceFullSql = req.query.full === '1';
+    const session = await sessionOrNull(req);
+    const preferMirror = session ? usesMirrorReads(session.role) : true;
+    const forceFullSql = !preferMirror && req.query.full === '1';
     const preferCache = !forceFullSql && req.query.fast !== '0';
-    const timeoutMs = preferCache ? 25000 : 90000;
+    const timeoutMs = preferCache || preferMirror ? 25000 : 90000;
     const payload = await withPoolClient(async (client) => {
       // SET LOCAL is a no-op outside an explicit transaction — use session SET.
       await client.query(`SET statement_timeout = ${Number(timeoutMs)}`);
@@ -185,6 +208,7 @@ router.get('/application/:applicationId', async (req, res) => {
         preferCache,
         allowStaleCache: req.query.stale !== '0',
         forceFullSql,
+        preferMirror,
       });
     });
     return ok(res, req.correlationId, {
@@ -245,10 +269,15 @@ router.get('/application/:applicationId/records', async (req, res) => {
       });
     }
 
+    const session = await sessionOrNull(req);
+    const adminLive = session && isAdminRole(session.role);
+    const wantLive = req.query.force_live === '1' || req.query.live === '1';
+    // Non-admin never hits Kissflow for records — mirror / snapshot only.
+    const forceLive = Boolean(adminLive && wantLive);
     // Same timeout pattern as app dashboard KPIs. Records used to hold a
     // Cloud SQL connection until Cloud Run died, which emptied every table.
     // Full inventory (Tech Helpdesk) needs more than 25s when cache overlays run.
-    const timeoutMs = req.query.force_live === '1' || req.query.live === '1' || req.query.inventory === '1' || req.query.inventory === 'true'
+    const timeoutMs = forceLive || req.query.inventory === '1' || req.query.inventory === 'true'
       ? 90000
       : 25000;
     const payload = await withPoolClient(async (client) => {
@@ -267,7 +296,7 @@ router.get('/application/:applicationId/records', async (req, res) => {
           dateTo: req.query.date_to || req.query.dateTo || req.query.to,
           limit: req.query.limit,
           offset: req.query.offset,
-          forceLive: req.query.force_live === '1' || req.query.live === '1',
+          forceLive,
           inventory: req.query.inventory === '1' || req.query.inventory === 'true',
         });
       } catch (err) {

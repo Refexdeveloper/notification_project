@@ -80,9 +80,32 @@ export function applicationDetailTabsForEmbed(applicationId?: string): AppDetail
 /** Backend-only sidebar routes (PostgreSQL); prototype mode keeps its own Schedules page. */
 const BACKEND_ONLY_NAV_IDS = new Set(['schedules']);
 
-export function sidebarNavigationItems(): NavItem[] {
-  if (!isBackendApiMode()) return navigationItems.filter((item) => !BACKEND_ONLY_NAV_IDS.has(item.id));
-  return navigationItems.filter((item) => !PROTOTYPE_NAV_IDS.has(item.id));
+/** Analytics role: dashboards / apps / MIS records / users only — no credentials or schedulers. */
+const ANALYTICS_NAV_IDS = new Set(['dashboard', 'applications', 'database', 'users', 'history']);
+
+const ANALYTICS_APP_TAB_IDS = new Set<AppDetailTabId>(['dashboard', 'records', 'engagement', 'history']);
+
+export function sidebarNavigationItems(role?: string): NavItem[] {
+  const upper = String(role || '').toUpperCase();
+  let items: NavItem[];
+  if (!isBackendApiMode()) {
+    items = navigationItems.filter((item) => !BACKEND_ONLY_NAV_IDS.has(item.id));
+  } else {
+    items = navigationItems.filter((item) => !PROTOTYPE_NAV_IDS.has(item.id));
+  }
+  if (upper === 'ANALYTICS') {
+    return items.filter((item) => ANALYTICS_NAV_IDS.has(item.id));
+  }
+  return items;
+}
+
+export function applicationDetailTabsForRole(role?: string, applicationId?: string, embed?: boolean): AppDetailTab[] {
+  if (embed) return applicationDetailTabsForEmbed(applicationId);
+  const tabs = applicationDetailTabs();
+  if (String(role || '').toUpperCase() === 'ANALYTICS') {
+    return tabs.filter((tab) => ANALYTICS_APP_TAB_IDS.has(tab.id));
+  }
+  return tabs;
 }
 
 export function isPrototypeOnlyAppTab(tabId: string): boolean {

@@ -222,6 +222,11 @@ report_json_object() {
 # Sets REPORT_LIVE_* counts and REPORT_LIVE_SOURCE_JSON (source_all / source_opened_today).
 # Args: process_id, application_id (optional), entity_filter (optional).
 report_live_today_kpis() {
+  # Analytics / mirror mail plane: skip Kissflow live overlay when explicitly gated.
+  if [[ "${SKIP_LIVE_KPI_OVERLAY:-}" == "true" || "${USE_MIRROR_FOR_MAIL:-}" == "true" ]]; then
+    log "Skipping live today KPI overlay (SKIP_LIVE_KPI_OVERLAY / USE_MIRROR_FOR_MAIL)"
+    return 1
+  fi
   local process_id="${1:-}"
   local application_id="${2:-}"
   local entity_filter="${3:-}"
@@ -291,6 +296,10 @@ report_live_today_kpis() {
 # REPORT_LIVE_SLA_BY_USER_JSON ({kissflow_user_id: open_breached_count}).
 # Args: process_id, entity_filter (optional).
 report_live_itsm_sla() {
+  if [[ "${SKIP_LIVE_KPI_OVERLAY:-}" == "true" || "${USE_MIRROR_FOR_MAIL:-}" == "true" ]]; then
+    log "Skipping live ITSM SLA overlay (SKIP_LIVE_KPI_OVERLAY / USE_MIRROR_FOR_MAIL)"
+    return 1
+  fi
   local process_id="${1:-}"
   local entity_filter="${2:-}"
   REPORT_LIVE_SLA_OPEN=""

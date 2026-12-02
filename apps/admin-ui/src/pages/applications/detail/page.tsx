@@ -2,8 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  applicationDetailTabs,
-  applicationDetailTabsForEmbed,
+  applicationDetailTabsForRole,
   defaultApplicationTab,
   type AppDetailTabId,
 } from '@/config/backendSurface';
@@ -99,8 +98,8 @@ export default function ApplicationDetail() {
 
   const tabs = useMemo(() => {
     const appKey = app?.appId || id || '';
-    return embed ? applicationDetailTabsForEmbed(appKey) : applicationDetailTabs();
-  }, [embed, app?.appId, id]);
+    return applicationDetailTabsForRole(user?.role, appKey, embed);
+  }, [embed, app?.appId, id, user?.role]);
 
   const activeTab = useMemo(() => {
     const t = searchParams.get('tab') as TabId | null;

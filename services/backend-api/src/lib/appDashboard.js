@@ -1144,12 +1144,17 @@ async function buildDashboardFromEngagementCache(pool, ctx) {
     excludeBot,
   } = ctx;
 
-  const cache = await loadApplicationEngagementCache(pool, environment, applicationId);
+  const cache = ctx.cacheOverride || await loadApplicationEngagementCache(pool, environment, applicationId);
   const solarHasTotals = solar && cache && cache.totals && typeof cache.totals === 'object';
   if (!cache || ((!Array.isArray(cache.records) || !cache.records.length) && !solarHasTotals)) return null;
-  const snapshotAt = solar ? null : await latestApplicationSnapshotAt(pool, environment, applicationId);
-  if (!shouldPreferEngagementCache(cache, { snapshotAt, applicationId })) {
-    if (!allowStale && !solar) return null;
+  const fromMirror = cache.data_source === 'kissflow_mirror' || Boolean(ctx.cacheOverride);
+  const snapshotAt = solar || fromMirror
+    ? null
+    : await latestApplicationSnapshotAt(pool, environment, applicationId);
+  if (!fromMirror) {
+    if (!shouldPreferEngagementCache(cache, { snapshotAt, applicationId })) {
+      if (!allowStale && !solar) return null;
+    }
   }
 
   const cacheRecords = filterEngagementCacheRecords(Array.isArray(cache.records) ? cache.records : []);
@@ -1346,7 +1351,9 @@ async function buildDashboardFromEngagementCache(pool, ctx) {
   ];
 
   const cacheSnapshotAt = cache.fetched_at || cache.snapshot_at || new Date().toISOString();
-  const dataSource = shouldPreferEngagementCache(cache, { snapshotAt }) ? 'live_cache_fast' : 'live_cache_stale';
+  const dataSource = fromMirror
+    ? 'kissflow_mirror'
+    : (shouldPreferEngagementCache(cache, { snapshotAt }) ? 'live_cache_fast' : 'live_cache_stale');
   const cachePortfolio = pm ? buildPmPortfolioFromRecords(filteredRecords) : undefined;
   // Live cache rows historically omitted Project ID, so Projects/Individual stay 0.
   // Fall through to SQL snapshot, which reads Project_ID from source_payload.
@@ -1491,6 +1498,49 @@ async function loadApplicationDashboard(pool, opts) {
     }
   }
 
+  const preferMirror = opts.preferMirror === true;
+  if (preferMirror) {
+    try {
+      const { loadMirrorEngagementShape } = require('./mirrorStore');
+      const mirrorCache = await loadMirrorEngagementShape(pool, environment, applicationId);
+      if (mirrorCache) {
+        const fromMirror = await buildDashboardFromEngagementCache(pool, {
+          environment,
+          applicationId,
+          applicationName,
+          entityFilter,
+          userFilter,
+          processIdFilter,
+          boardIdFilter,
+          effectivePeriod,
+          dateFrom,
+          dateTo,
+          itsm,
+          travel,
+          solar,
+          pm,
+          lead,
+          processRows,
+          boardIds,
+          dataformIds,
+          datasetIds,
+          allowStale: true,
+          excludeBot,
+          cacheOverride: mirrorCache,
+        });
+        if (fromMirror) {
+          fromMirror.data_source = 'kissflow_mirror';
+          fromMirror.data_plane = 'kissflow_mirror';
+          return fromMirror;
+        }
+      }
+    } catch (err) {
+      if (err.code !== '42P01') {
+        console.warn('[appDashboard] mirror read failed, falling back:', err.message || err);
+      }
+    }
+  }
+
   const preferCache = opts.preferCache !== false && !opts.forceFullSql;
   if (preferCache) {
     let fromCache = await buildDashboardFromEngagementCache(pool, {
@@ -1513,7 +1563,7 @@ async function loadApplicationDashboard(pool, opts) {
       boardIds,
       dataformIds,
       datasetIds,
-      allowStale: opts.allowStaleCache === true || solar,
+      allowStale: opts.allowStaleCache === true || solar || preferMirror,
       excludeBot,
     });
     // Do not Kissflow Get-all-items on dashboard GET. Incremental sync / Refresh

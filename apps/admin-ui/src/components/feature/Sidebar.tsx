@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { sidebarNavigationItems } from '@/config/backendSurface';
 import { REFEXONE_LOGO_URL } from '@/constants/branding';
 import { duration, easeOutExpo } from '@/lib/motion';
+import { useAuth } from '@/hooks/AuthContext';
 
 interface SidebarProps {
   collapsed: boolean;
@@ -35,6 +36,7 @@ function SidebarToggleButton({
 export default function Sidebar({ collapsed, onToggle, onHoverChange }: SidebarProps) {
   const location = useLocation();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [hovered, setHovered] = useState<string | null>(null);
 
   const isActive = useCallback(
@@ -79,7 +81,7 @@ export default function Sidebar({ collapsed, onToggle, onHoverChange }: SidebarP
           </p>
         )}
 
-        {sidebarNavigationItems().map((item) => {
+        {sidebarNavigationItems(user?.role).map((item) => {
           const active = isActive(item.path);
           const Icon = item.icon;
           return (

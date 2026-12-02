@@ -3,7 +3,7 @@
 const { getPool, isDatabaseConfigured } = require('./db');
 const { hashPassword } = require('./password');
 
-const PLATFORM_ROLES = ['ADMIN', 'VIEWER'];
+const PLATFORM_ROLES = ['ADMIN', 'VIEWER', 'ANALYTICS'];
 
 async function ensurePlatformRoles(client = getPool()) {
   for (const name of PLATFORM_ROLES) {
@@ -43,7 +43,11 @@ async function loadPlatformUserByLogin(login) {
            FROM engagement_reporting.admin_user_role ur
            INNER JOIN engagement_reporting.admin_role r ON r.admin_role_id = ur.admin_role_id
            WHERE ur.admin_user_id = u.admin_user_id
-           ORDER BY CASE r.name WHEN 'ADMIN' THEN 0 ELSE 1 END
+           ORDER BY CASE r.name
+             WHEN 'ADMIN' THEN 0
+             WHEN 'ANALYTICS' THEN 1
+             ELSE 2
+           END
            LIMIT 1
          ),
          'VIEWER'
@@ -141,7 +145,11 @@ async function loadPlatformUserByEmail(email) {
            FROM engagement_reporting.admin_user_role ur
            INNER JOIN engagement_reporting.admin_role r ON r.admin_role_id = ur.admin_role_id
            WHERE ur.admin_user_id = u.admin_user_id
-           ORDER BY CASE r.name WHEN 'ADMIN' THEN 0 ELSE 1 END
+           ORDER BY CASE r.name
+             WHEN 'ADMIN' THEN 0
+             WHEN 'ANALYTICS' THEN 1
+             ELSE 2
+           END
            LIMIT 1
          ),
          'VIEWER'
@@ -222,12 +230,23 @@ async function ensureBootstrapAdmin() {
 function normalizeRole(role) {
   const upper = String(role || 'VIEWER').trim().toUpperCase();
   if (upper === 'ADMIN') return 'ADMIN';
+  if (upper === 'ANALYTICS') return 'ANALYTICS';
   if (upper === 'VIEWER' || upper === 'OPERATOR' || upper === 'AUDITOR') return 'VIEWER';
   return null;
 }
 
 function isAdminRole(role) {
   return String(role || '').toUpperCase() === 'ADMIN';
+}
+
+function isAnalyticsRole(role) {
+  return String(role || '').toUpperCase() === 'ANALYTICS';
+}
+
+/** Non-admin report plane: dashboards / engagement UI — mirror reads only. */
+function usesMirrorReads(role) {
+  const upper = String(role || '').toUpperCase();
+  return upper === 'ANALYTICS' || upper === 'VIEWER' || upper === 'OPERATOR' || upper === 'AUDITOR';
 }
 
 function normalizeEmailAddress(value) {
@@ -263,7 +282,11 @@ async function loadPlatformUserById(userId, client = getPool()) {
            FROM engagement_reporting.admin_user_role ur
            INNER JOIN engagement_reporting.admin_role r ON r.admin_role_id = ur.admin_role_id
            WHERE ur.admin_user_id = u.admin_user_id
-           ORDER BY CASE r.name WHEN 'ADMIN' THEN 0 ELSE 1 END
+           ORDER BY CASE r.name
+             WHEN 'ADMIN' THEN 0
+             WHEN 'ANALYTICS' THEN 1
+             ELSE 2
+           END
            LIMIT 1
          ),
          'VIEWER'
@@ -287,6 +310,8 @@ module.exports = {
   loadPlatformUserById,
   normalizeRole,
   isAdminRole,
+  isAnalyticsRole,
+  usesMirrorReads,
   normalizeEmailAddress,
   isValidEmailAddress,
   countActiveAdmins,

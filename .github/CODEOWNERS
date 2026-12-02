@@ -1,0 +1,25 @@
+# Platform owners must review paths that affect mail, credentials, ingest, or mirror writers.
+# Analytics UI work should land via analytics/report-ui without touching these paths.
+
+# Default — platform
+* @mohamedaasik
+
+# Analytics-friendly UI (still reviewed; analytics team may author)
+/apps/admin-ui/src/pages/applications/detail/components/AppDashboardTab.tsx @mohamedaasik
+/apps/admin-ui/src/pages/applications/detail/components/RecordsTab.tsx @mohamedaasik
+/apps/admin-ui/src/pages/applications/detail/components/EngagementTab.tsx @mohamedaasik
+
+# Hard platform gates
+/db/migrations/ @mohamedaasik
+/services/backend-api/src/lib/mirrorStore.js @mohamedaasik
+/services/backend-api/src/lib/cloudSchedulerSync.js @mohamedaasik
+/services/backend-api/src/routes/settingsKissflow.js @mohamedaasik
+/services/backend-api/src/routes/ops.js @mohamedaasik
+/services/engagement-pipeline/ @mohamedaasik
+/ops/runbooks/32-deploy-schedule-runner.sh @mohamedaasik
+/ops/runbooks/32-provision-schedulers-from-postgresql.sh @mohamedaasik
+/ops/runbooks/36-schedule-hourly-incremental-sync.sh @mohamedaasik
+/ops/runbooks/47-schedule-mirror-reconcile.sh @mohamedaasik
+/ops/runbooks/48-provision-mail-presync-jobs.sh @mohamedaasik
+/ops/runbooks/load-kissflow-creds.sh @mohamedaasik
+/ops/runbooks/load-smtp-creds.sh @mohamedaasik

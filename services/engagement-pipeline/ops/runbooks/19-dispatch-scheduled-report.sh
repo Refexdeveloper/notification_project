@@ -121,6 +121,40 @@ else
   export BCC="${BCC_LIST}"
 fi
 
+# After Kissflow → engagement_reporting ingest, refresh kissflow_mirror for analytics + mail plane.
+# Prefer backend-api ops (has mirrorStore). Non-fatal if unreachable — T-2h / 05:30 jobs still reconcile.
+apply_kissflow_mirror_for_mail() {
+  if [[ "${TEST_SEND:-false}" == "true" ]]; then
+    return 0
+  fi
+  if [[ "${SKIP_MIRROR_APPLY:-}" == "true" ]]; then
+    return 0
+  fi
+  local backend="${BACKEND_URL:-${BACKEND_API_URL:-}}"
+  local token="${INCREMENTAL_SYNC_TOKEN:-}"
+  if [[ -z "${backend}" || -z "${token}" ]]; then
+    log "Mirror apply skipped (BACKEND_URL / INCREMENTAL_SYNC_TOKEN not set on schedule-runner)"
+    return 0
+  fi
+  log "Refreshing kissflow_mirror for ${APPLICATION_ID} after ingest"
+    if curl -sS -m 120 -X POST \
+    "${backend}/api/v1/ops/mirror-reconcile?environment=${ENVIRONMENT:-production}&application_id=${APPLICATION_ID}&token=${token}" \
+    -H "Content-Type: application/json" \
+    -H "X-Sync-Token: ${token}" \
+    -d "{\"environment\":\"${ENVIRONMENT:-production}\",\"application_id\":\"${APPLICATION_ID}\"}" \
+    >/tmp/ne-mirror-reconcile.json 2>/tmp/ne-mirror-reconcile.err; then
+    log "Mirror reconcile accepted for ${APPLICATION_ID}"
+    # Opt-in: only skip live Kissflow overlay when schedule-runner sets USE_MIRROR_FOR_MAIL=true
+    # (after mirror KPI parity is verified for that app).
+    if [[ "${USE_MIRROR_FOR_MAIL:-false}" == "true" ]]; then
+      export SKIP_LIVE_KPI_OVERLAY=true
+      log "SKIP_LIVE_KPI_OVERLAY=true (mail KPIs from snapshot/mirror plane)"
+    fi
+  else
+    log "WARNING: mirror reconcile call failed (non-fatal): $(head -c 200 /tmp/ne-mirror-reconcile.err 2>/dev/null || true)"
+  fi
+}
+
 report_cache_key() {
   case "${APPLICATION_ID}" in
     Lead_Trcaker_A00)
@@ -219,6 +253,7 @@ dispatch_pm_style_process() {
         stop "Ingest failed and no ${app_name} snapshot exists"
       fi
     fi
+    apply_kissflow_mirror_for_mail
     log "Step 2/3: Rendering ${app_name} report"
     bash "${render_script}"
     log "Step 3/3: Sending ${app_name} report"
@@ -313,6 +348,7 @@ dispatch_travel_usage_report() {
     log "Step 1/3: Incremental Travel sync (delta since last watermark; carry-forward prior items)"
     export FULL_INGEST=false
     ingest_travel_processes || stop "Travel ingest failed for every process"
+    apply_kissflow_mirror_for_mail
     log "Step 2/3: Rendering ${ENTITY_FILTER} Travel usage report"
     bash "${render_script}"
     log "Step 3/3: Sending ${ENTITY_FILTER} Travel usage report"

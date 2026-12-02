@@ -112,4 +112,4 @@ export async function deletePlatformUser(userId: string): Promise<{ ok: boolean;
   return { ok: true };
 }
 
-export const PLATFORM_ROLES = ['ADMIN', 'VIEWER'] as const;
+export const PLATFORM_ROLES = ['ADMIN', 'VIEWER', 'ANALYTICS'] as const;

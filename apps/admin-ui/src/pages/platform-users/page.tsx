@@ -276,7 +276,7 @@ export default function PlatformUsersPage() {
                   >
                     {PLATFORM_ROLES.map((role) => (
                       <option key={role} value={role}>
-                        {role === 'ADMIN' ? 'Admin' : 'Viewer'}
+                        {role === 'ADMIN' ? 'Admin' : role === 'ANALYTICS' ? 'Analytics' : 'Viewer'}
                       </option>
                     ))}
                   </select>
@@ -323,7 +323,7 @@ export default function PlatformUsersPage() {
                         </p>
                         <p className="text-xs text-foreground-500 truncate">{user.email}</p>
                         <p className="text-[11px] text-foreground-400 mt-0.5">
-                          {(user.roles || []).map((r) => (r === 'ADMIN' ? 'Admin' : 'Viewer')).join(', ') ||
+                          {(user.roles || []).map((r) => (r === 'ADMIN' ? 'Admin' : r === 'ANALYTICS' ? 'Analytics' : 'Viewer')).join(', ') ||
                             '—'}{' '}
                           · {user.is_active ? 'Active' : 'Inactive'}
                           {user.has_password === false ? ' · No password' : ''}
@@ -410,7 +410,7 @@ export default function PlatformUsersPage() {
             >
               {PLATFORM_ROLES.map((role) => (
                 <option key={role} value={role}>
-                  {role === 'ADMIN' ? 'Admin' : 'Viewer'}
+                  {role === 'ADMIN' ? 'Admin' : role === 'ANALYTICS' ? 'Analytics' : 'Viewer'}
                 </option>
               ))}
             </select>

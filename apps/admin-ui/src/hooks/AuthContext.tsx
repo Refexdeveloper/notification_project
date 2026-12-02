@@ -16,6 +16,7 @@ interface AuthContextType {
   authMode: 'legacy' | 'backend';
   sessionLoading: boolean;
   isAdmin: boolean;
+  isAnalytics: boolean;
   login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   loginWithToken: (accessToken: string) => Promise<{ success: boolean; error?: string }>;
   loginWithSession: () => Promise<{ success: boolean; error?: string }>;
@@ -188,6 +189,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         authMode,
         sessionLoading,
         isAdmin: String(user?.role || '').toUpperCase() === 'ADMIN',
+        isAnalytics: String(user?.role || '').toUpperCase() === 'ANALYTICS',
         login,
         loginWithToken,
         loginWithSession,
