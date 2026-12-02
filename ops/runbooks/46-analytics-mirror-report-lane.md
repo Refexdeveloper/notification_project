@@ -1,72 +1,96 @@
 # Analytics mirror report lane
 
-Power BI–style lane for the analytics team: **kissflow_mirror + report / CEO presentation only**.
+One branch + one permission lane for analytics members: **mirror DB → dashboard / report UI only**.  
+Real-time Kissflow APIs, Admin settings, schedules, and mail are **restricted**.
 
-Platform owns: Kissflow credentials, ingest, Cloud Scheduler, schedule-runner, SMTP, mirror writers (queue / 00:00 / 05:30 / T-2h).
+## What analytics may do (Cursor)
 
-## Roles
+On branch **`analytics/report-ui`**, using Cursor:
 
-| Platform role | Kissflow live APIs | Data plane | UI |
-|---------------|--------------------|------------|-----|
-| `ADMIN` | Yes (refresh, settings, inventory) | Live + PG | Full Admin UI |
-| `ANALYTICS` | **No** | `kissflow_mirror` only | Dashboard, Applications (cards/MIS/Users), Database, History |
-| `VIEWER` | **No** | `kissflow_mirror` (same read gate) | Broader read-only nav (not analytics-trimmed) |
+| OK | Not OK |
+|----|--------|
+| Change dashboard **colours**, card order, layout, spacing | Call or add Kissflow **live APIs** |
+| Rearrange KPI cards / MIS columns / labels | Touch credentials, Settings, Schedules |
+| Fix report **presentation** from **mirror** data already on screen | Change ingest, schedule-runner, SMTP, Cloud Scheduler |
+| Deploy **Admin UI** after merge (platform or UI-only pipeline) | Deploy schedule-runner / provision schedulers |
 
-Create analytics users in **Platform users** with role **Analytics**.
+Login role: **`ANALYTICS`** (created by Admin under Platform users).  
+Nav is trimmed: Dashboard, Applications (cards/MIS/Users), Database, History — no Settings / Access / Schedules.
 
-## Git branch
+Data plane: backend already serves non-Admin from **`kissflow_mirror`** (no live Kissflow on dashboard GET / refresh).
 
-- Branch: `analytics/report-ui`
-- Base: `main` after mirror + role gates are merged
-- PR review: CODEOWNERS requires platform review on forbidden paths
+## Branch (give this to analytics)
 
-## Allowed paths (analytics may change)
+```text
+analytics/report-ui
+```
 
-- `apps/admin-ui/src/pages/applications/detail/components/AppDashboardTab.tsx`
-- `apps/admin-ui/src/pages/applications/detail/components/RecordsTab.tsx`
-- `apps/admin-ui/src/pages/applications/detail/components/EngagementTab.tsx`
-- KPI / MIS presentation components under `apps/admin-ui/src/components/`
-- Embed presentation helpers that do **not** add Kissflow HTTP
-- Docs under `ops/runbooks/46-analytics-mirror-report-lane.md`
+- Base: `main` (after mirror + ANALYTICS role are on main — commit `7efebe1`+)
+- Analytics open PRs **from this branch only** into `main`
+- Platform reviews via CODEOWNERS on forbidden paths
 
-## Forbidden paths (platform only)
+Cursor rule (auto for allowed UI files): [`.cursor/rules/analytics-mirror-report-lane.mdc`](../../.cursor/rules/analytics-mirror-report-lane.mdc)
 
-- `services/backend-api/src/routes/settingsKissflow.js` and credential migrations
-- `services/backend-api/src/lib/cloudSchedulerSync.js`, `ops/runbooks/32-provision-schedulers*`, `36-schedule-hourly*`, `47-schedule-mirror*`, `48-provision-mail-presync*`
-- `ops/runbooks/32-deploy-schedule-runner.sh`, `services/engagement-pipeline/**` ingest/render/send
-- `services/backend-api/src/lib/mirrorStore.js`, `db/migrations/006-*` (unless platform asks)
-- SMTP / outbox / test-send condition changes
-- Secret Manager / `.env` / Kissflow API keys
+Allowlist file: [`ops/runbooks/analytics-allowlist.txt`](analytics-allowlist.txt)
 
-## Local / deploy
+## Allowed paths (only these)
 
-1. **No Kissflow credentials** in analytics local env.
-2. Point backend at Cloud SQL with **read** access to `kissflow_mirror` (and read for `engagement_reporting` metadata as needed by Admin UI).
-3. Deploy **Admin UI** (and backend-api only if platform merges API changes). **Never** run `32-deploy-schedule-runner.sh` or scheduler provision scripts.
-4. CEO host (`refex-ceo-dashboards`): presentation-only under the same allow/deny; KPI **condition** parity stays platform (see `.cursor/rules/ceo-dashboard-url-parity.mdc`).
+See `analytics-allowlist.txt`. Summary:
 
-## Verify before merge
+- `AppDashboardTab` / `RecordsTab` / `EngagementTab` / dashboard pages
+- KPI card components (`EmbedKpiCard`, etc.), shared UI under `components/ui`
+- Presentation helpers (no new Kissflow HTTP)
+- This runbook + allowlist + analytics Cursor rule
 
-- [ ] Login as `ANALYTICS` — sidebar has no Settings / Schedules / Access / Platform users / External APIs
-- [ ] App detail shows Dashboard / Records / Users / Sent only
-- [ ] Network tab: no Kissflow host calls; dashboard `data_source` / `data_plane` is `kissflow_mirror` when mirror is bootstrapped
-- [ ] Admin login can still POST `/api/v1/dashboard/refresh`
-- [ ] PR does not touch scheduler, credentials, or schedule-runner
+## Forbidden (platform / Admin only)
 
-## Access handoff checklist (platform)
+- Kissflow credentials, `settingsKissflow`, Secret Manager
+- `cloudSchedulerSync`, schedule provision, schedule-runner deploy
+- Ingest / engagement-pipeline / live overlay scripts
+- `mirrorStore` writers, migrations (unless platform asks)
+- SMTP / outbox / test-send conditions
+- KPI **business rules** that must stay equal on CEO host (Opened/Closed Today, entity) — escalate to platform for NE + CEO parity
 
-1. Apply migration: `db/migrations/006-kissflow-mirror-and-analytics-role.sql`
-2. Bootstrap mirror: `DEPLOY_APPROVED=true bash ops/runbooks/46-bootstrap-kissflow-mirror.sh`
-3. Schedule reconcile: `DEPLOY_APPROVED=true bash ops/runbooks/47-schedule-mirror-reconcile.sh`
-4. Mail T-2h companions: `DEPLOY_APPROVED=true bash ops/runbooks/48-provision-mail-presync-jobs.sh` (after backend-api deploy with `cloudSchedulerSync` changes)
-5. Create `ANALYTICS` platform users
-6. Grant Git write to `analytics/*` branches
-7. Cloud SQL: RO role `GRANT USAGE ON SCHEMA kissflow_mirror; GRANT SELECT ON ALL TABLES IN SCHEMA kissflow_mirror TO ne_analytics_ro;`
-8. Do **not** grant Secret Manager Kissflow/SMTP secrets to analytics SA
-9. Open / push branch `analytics/report-ui` for their day-to-day UI work
+## Merge → main (must not affect mail / APIs)
 
-## Mirror sync reminder
+**Before merge, platform or analytics lead runs:**
 
-- **00:00** and **05:30** IST — full reconcile (`47-schedule-mirror-reconcile.sh`)
-- **Mail cron − 2h** — dirty pre-sync only (`/api/v1/ops/mirror-presync`)
-- Scheduled mail still ingests into `engagement_reporting`; then refreshes mirror. Opt-in `USE_MIRROR_FOR_MAIL=true` on schedule-runner skips live KPI overlay after parity is proven.
+```bash
+bash ops/runbooks/49-analytics-merge-to-main-check.sh origin/main...analytics/report-ui
+```
+
+### Merge checklist
+
+- [ ] Branch is `analytics/report-ui` (or PR from it)
+- [ ] `49-analytics-merge-to-main-check.sh` **PASS**
+- [ ] Diff has **no** `services/backend-api`, `engagement-pipeline`, `db/migrations`, scheduler runbooks
+- [ ] No new Kissflow fetch / `force_live` / credential strings
+- [ ] Login as Analytics: cards/MIS look correct; Network tab has **no** Kissflow host
+- [ ] Admin can still live-refresh (Admin-only)
+- [ ] Merge to `main`
+- [ ] Deploy **Admin UI only** (`28-deploy-backend-api-and-admin-ui-shadow.sh` admin path) — **do not** run `32-deploy-schedule-runner.sh`
+- [ ] CEO dashboard: presentation-only changes go to `refex-ceo-dashboards` separately; KPI condition changes need platform parity redeploy (paths stay `/techhelpdesk`, `/travel`, `/expense`, `/solar`)
+
+If check fails → fix PR; **do not merge**.
+
+## Admin handoff (create Analytics access)
+
+1. Platform users → create user → role **Analytics**
+2. Git: write access to `analytics/*` only (optional CODEOWNERS protect `main`)
+3. Point them at this runbook + branch `analytics/report-ui`
+4. Tell them: Cursor may only edit allowlisted UI; run `49-…-check.sh` before asking for merge
+5. Cloud SQL RO on `kissflow_mirror` if they query DB directly — **no** Kissflow/SMTP secrets
+
+## Mirror data (they do not sync)
+
+Platform already runs:
+
+- **00:00** + **05:30** IST reconcile  
+- Mail **T−2h** dirty pre-sync  
+
+Analytics only **consume** mirror data for UI.
+
+## CEO dashboard note
+
+NE Admin / embed dashboards update when Admin UI deploys after their PR.  
+Kissflow **CEO** URLs are a **separate** host — UI colours there need a CEO-host change + redeploy; number rules need platform parity. Analytics cannot “only fix CEO” from this repo alone.

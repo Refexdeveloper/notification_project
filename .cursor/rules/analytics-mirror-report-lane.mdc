@@ -1,0 +1,30 @@
+---
+description: Analytics team — mirror DB dashboards/reports only; no live Kissflow APIs
+globs: apps/admin-ui/src/pages/applications/detail/components/AppDashboardTab.tsx,apps/admin-ui/src/pages/applications/detail/components/RecordsTab.tsx,apps/admin-ui/src/pages/applications/detail/components/EngagementTab.tsx,apps/admin-ui/src/components/feature/EmbedKpiCard.tsx,ops/runbooks/46-analytics-mirror-report-lane.md
+alwaysApply: false
+---
+
+# Analytics lane (mirror only)
+
+When working on branch `analytics/report-ui` or for users with role `ANALYTICS`:
+
+## Allowed
+
+- Dashboard / report **presentation**: colours, card order, grid layout, MIS table columns, labels, spacing
+- Read data that already comes from **`kissflow_mirror`** (backend already gates non-Admin)
+- Follow KPI card contract in `project-tracker-kpi-cards.mdc` (4-up on lg/xl, shared palette)
+
+## Forbidden
+
+- Kissflow live API calls, credentials, Settings, Schedules, ingest, schedule-runner, SMTP
+- Changing KPI **business conditions** (Opened/Closed Today rules, entity filters that diverge from Admin/CEO) without platform + CEO parity
+- Editing `services/backend-api/**`, `services/engagement-pipeline/**`, `db/migrations/**`, scheduler runbooks
+- Adding `force_live`, refresh-to-Kissflow, or new fetch to Kissflow hosts
+
+## Merge
+
+Before merge to `main`, run:
+
+`bash ops/runbooks/49-analytics-merge-to-main-check.sh`
+
+Full handoff: `ops/runbooks/46-analytics-mirror-report-lane.md`
