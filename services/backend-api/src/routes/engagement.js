@@ -12,8 +12,18 @@ const {
 } = require('../lib/engagementCache');
 const { filterDisplayablePeople } = require('../lib/dashboardDisplay');
 const { isP2pApplication, loadP2pDashboard } = require('../lib/p2pDashboard');
+const { resolveSession } = require('../lib/session');
+const { isAdminRole } = require('../lib/platformUsers');
 
 const router = express.Router({ mergeParams: true });
+
+async function sessionOrNull(req) {
+  try {
+    return await resolveSession(req);
+  } catch {
+    return null;
+  }
+}
 
 const APP_ENGAGEMENT_QUERY = `
 WITH app_processes AS (
@@ -342,6 +352,8 @@ router.get('/', async (req, res) => {
   }
 
   const liveRefresh = String(req.query.refresh || '').toLowerCase() === 'live';
+  const session = await sessionOrNull(req);
+  const adminLive = Boolean(session && isAdminRole(session.role));
 
   const mapLiveUsers = (live) =>
     (live.users || []).map((row) => ({
@@ -385,6 +397,15 @@ router.get('/', async (req, res) => {
   };
 
   if (liveRefresh) {
+    if (!adminLive) {
+      return fail(
+        res,
+        req.correlationId,
+        'FORBIDDEN',
+        'Only Admin can refresh live Kissflow engagement. Others read cache / snapshot.',
+        403,
+      );
+    }
     try {
       const live = await fetchLiveAppMetrics(environment, applicationId, { persistCache: true });
       return respondLive(live, 'live');
@@ -457,40 +478,69 @@ router.get('/', async (req, res) => {
       });
     }
 
-    // Cache missing or older than 2h — one live pull, then persist for next visits.
-    try {
-      const live = await fetchLiveAppMetrics(environment, applicationId, { persistCache: true });
-      return respondLive(live, cached ? 'live_stale_refresh' : 'live_bootstrap');
-    } catch (liveErr) {
-      if (cached?.items?.length) {
+    // Cache missing or stale — Admin may live-pull; everyone else stays on stale cache / empty.
+    if (adminLive) {
+      try {
+        const live = await fetchLiveAppMetrics(environment, applicationId, { persistCache: true });
+        return respondLive(live, cached ? 'live_stale_refresh' : 'live_bootstrap');
+      } catch (liveErr) {
+        if (cached?.items?.length) {
+          return ok(res, req.correlationId, {
+            items: cached.items,
+            count: cached.items.length,
+            totals: cached.totals || buildTotals([]),
+            generated_at: cached.fetched_at,
+            snapshot_at: cached.snapshot_at || cached.fetched_at,
+            environment,
+            application_id: applicationId,
+            scope: 'application',
+            data_source: 'cache_stale',
+            warning: `Live refresh failed (${liveErr.message}); showing stale cache.`,
+            cache_ttl_ms: ENGAGEMENT_CACHE_TTL_MS,
+          });
+        }
         return ok(res, req.correlationId, {
-          items: cached.items,
-          count: cached.items.length,
-          totals: cached.totals || buildTotals([]),
-          generated_at: cached.fetched_at,
-          snapshot_at: cached.snapshot_at || cached.fetched_at,
+          items: [],
+          count: 0,
+          totals: buildTotals([]),
+          generated_at: new Date().toISOString(),
           environment,
           application_id: applicationId,
           scope: 'application',
-          data_source: 'cache_stale',
-          warning: `Live refresh failed (${liveErr.message}); showing stale cache.`,
-          cache_ttl_ms: ENGAGEMENT_CACHE_TTL_MS,
+          data_source: 'empty',
+          hint:
+            liveErr.message ||
+            'No engagement data yet. Connect bootstrap syncs fields + related users once; Admin Refresh retries live pull.',
         });
       }
+    }
+
+    if (cached?.items?.length) {
       return ok(res, req.correlationId, {
-        items: [],
-        count: 0,
-        totals: buildTotals([]),
-        generated_at: new Date().toISOString(),
+        items: cached.items,
+        count: cached.items.length,
+        totals: cached.totals || buildTotals([]),
+        generated_at: cached.fetched_at,
+        snapshot_at: cached.snapshot_at || cached.fetched_at,
         environment,
         application_id: applicationId,
         scope: 'application',
-        data_source: 'empty',
-        hint:
-          liveErr.message ||
-          'No engagement data yet. Connect bootstrap syncs fields + related users once; Refresh retries live pull.',
+        data_source: 'cache_stale',
+        hint: 'Serving stale engagement cache. Admin Refresh pulls live Kissflow.',
+        cache_ttl_ms: ENGAGEMENT_CACHE_TTL_MS,
       });
     }
+    return ok(res, req.correlationId, {
+      items: [],
+      count: 0,
+      totals: buildTotals([]),
+      generated_at: new Date().toISOString(),
+      environment,
+      application_id: applicationId,
+      scope: 'application',
+      data_source: 'empty',
+      hint: 'No engagement data yet. Mirror sync or Admin Refresh will populate this list.',
+    });
   } catch (err) {
     if (err.code === '42P01') {
       return ok(res, req.correlationId, {

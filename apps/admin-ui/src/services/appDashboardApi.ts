@@ -307,15 +307,14 @@ export async function loadApplicationDashboard(opts: {
 
   const params = new URLSearchParams();
   params.set('environment', opts.environment || 'production');
-  // Embed / CEO shell: always request mirror-backed KPIs (analytics UI + live CEO share this path).
+  // All dashboard GETs read kissflow_mirror (Admin + Analytics + CEO). Live is POST /refresh only.
+  params.set('mirror', '1');
   try {
     if (typeof window !== 'undefined') {
       const sp = new URLSearchParams(window.location.search);
       const emb = String(sp.get('embed') || '').toLowerCase();
-      const mir = String(sp.get('mirror') || '').toLowerCase();
-      if (emb === '1' || emb === 'true' || emb === 'yes' || mir === '1' || mir === 'true') {
+      if (emb === '1' || emb === 'true' || emb === 'yes') {
         params.set('embed', '1');
-        params.set('mirror', '1');
       }
     }
   } catch {

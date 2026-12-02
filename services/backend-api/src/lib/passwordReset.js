@@ -33,6 +33,16 @@ async function requestPasswordReset(login, uiOrigin) {
   }
   const user = await loadPlatformUserByLogin(login);
   if (!user || !user.is_active) return { queued: true };
+
+  // Fail fast if SMTP is missing so we do not leave a dangling reset token.
+  const { loadSmtpAuth } = require('./smtpTransactional');
+  const smtp = await loadSmtpAuth();
+  if (!smtp.user || !smtp.pass) {
+    const err = new Error('SMTP is not configured');
+    err.code = 'SMTP_NOT_CONFIGURED';
+    throw err;
+  }
+
   const token = crypto.randomBytes(32).toString('hex');
   const expires = new Date(Date.now() + RESET_TTL_MS);
   await ensureResetColumns();
@@ -43,12 +53,22 @@ async function requestPasswordReset(login, uiOrigin) {
     [user.id, hashResetToken(token), expires],
   );
   const resetUrl = `${uiOrigin}/reset-password?token=${encodeURIComponent(token)}`;
-  await sendTransactionalMail({
-    to: user.email,
-    subject: 'Reset your Notification Engine password',
-    text: `Reset your password using this link (valid for 30 minutes):\n${resetUrl}\n\nIf you did not request this, ignore this email.`,
-    html: `<p>Reset your Notification Engine password using this link (valid for 30 minutes):</p><p><a href="${resetUrl}">${resetUrl}</a></p><p>If you did not request this, ignore this email.</p>`,
-  });
+  try {
+    await sendTransactionalMail({
+      to: user.email,
+      subject: 'Reset your Notification Engine password',
+      text: `Reset your password using this link (valid for 30 minutes):\n${resetUrl}\n\nIf you did not request this, ignore this email.`,
+      html: `<p>Reset your Notification Engine password using this link (valid for 30 minutes):</p><p><a href="${resetUrl}">${resetUrl}</a></p><p>If you did not request this, ignore this email.</p>`,
+    });
+  } catch (err) {
+    await getPool().query(
+      `UPDATE engagement_reporting.admin_user
+       SET password_reset_token_hash = NULL, password_reset_expires_at = NULL
+       WHERE admin_user_id = $1::uuid`,
+      [user.id],
+    );
+    throw err;
+  }
   return { queued: true };
 }
 

@@ -168,6 +168,7 @@ export async function loadApplicationRecords(opts: {
   if (opts.limit != null) params.set('limit', String(opts.limit));
   if (opts.offset != null) params.set('offset', String(opts.offset));
   if (opts.forceLive) params.set('force_live', '1');
+  else params.set('mirror', '1');
 
   const path = `/dashboard/application/${encodeURIComponent(appId)}/records?${params.toString()}`;
   const result = await apiV1Fetch<AppRecordsResponse>(path, { cache: 'no-store' }, { timeoutMs: 25000 });
@@ -213,6 +214,7 @@ export async function loadApplicationRecordInventory(opts: {
   params.set('environment', toDbEnvironment(opts.environment));
   params.set('inventory', '1');
   if (opts.forceLive) params.set('force_live', '1');
+  else params.set('mirror', '1');
 
   const path = `/dashboard/application/${encodeURIComponent(appId)}/records?${params.toString()}`;
   // EMS/travel inventories can exceed 45s on cold/live_cache rebuild; keep client waiting.

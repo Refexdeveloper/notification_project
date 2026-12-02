@@ -16,6 +16,7 @@ import { withRuntimeKissflowCreds } from '@/services/kissflowRuntimeCreds';
 
 export type AccessUserRow = {
   user: string;
+  userId?: string;
   email: string;
   application: string;
   applicationRole: string;

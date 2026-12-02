@@ -87,9 +87,9 @@ Rendered in Access surfaces (`/access` workspace + app `?tab=access`):
 - **Credential persistence:** Access **Save to DB & use** writes Kissflow keys to PostgreSQL `engagement_reporting.kissflow_api_credential` via `PUT /api/v1/settings/kissflow` (admin only). Requires migration `004-kissflow-api-credentials.sql`. Session storage remains for immediate inventory; DB is the durable store after deploy.
 - **System apps only:** `/access` inventories **every application already registered in Notification Engine**. Users/AppRoles/groups are pulled automatically from Kissflow APIs — never entered one-by-one. Application detail `?tab=access` scopes to that one system app only.
 - Leave `engagement` (Users), Dashboard, Records, and all other tabs unchanged
-- Allowed actions in stage 1: Refresh / Load inventory
-- Forbidden: Activate, Deactivate, Create group, Add members, Assign access
+- Allowed actions in stage 1: Refresh / Load inventory, section hide/filter
+- Stage 2 (Admin confirm in Cleanup suggestions): Deactivate user, Create group, Add/Remove group members via `/api/v1/access/mutations/*`
 
-## Stage 2 (only after approval)
+## Stage 2 (Admin-confirmed in UI)
 
-Activate user → Select application → Select group → Assign access (Kissflow schema + NE config). See `reference.md` and `examples.md`.
+Cleanup suggestions rank inactive / low-input users vs a 500-seat target. Deactivate and group mutations require `confirm:true` and write an audit event. See Access Cleanup panel and `services/backend-api/src/lib/accessCleanup.js`.

@@ -96,10 +96,27 @@ router.post('/forgot-password', async (req, res) => {
       message: 'If this account exists, a reset link was sent to its email address.',
     });
   } catch (err) {
-    if (err.code === 'SMTP_NOT_CONFIGURED' || err.code === 'DATABASE_NOT_CONFIGURED') {
-      return fail(res, req.correlationId, err.code, 'Password reset email is not available. Ask your admin to reset it from Platform users.', 503, true);
+    if (err.code === 'SMTP_NOT_CONFIGURED') {
+      return fail(
+        res,
+        req.correlationId,
+        'SMTP_NOT_CONFIGURED',
+        'Password reset email is not configured (SMTP). Ask an Admin to reset your password from Platform users, or configure SMTP secrets on backend-api.',
+        503,
+        true,
+      );
     }
-    return fail(res, req.correlationId, 'FORGOT_PASSWORD_FAILED', err.message, 500, true);
+    if (err.code === 'DATABASE_NOT_CONFIGURED') {
+      return fail(
+        res,
+        req.correlationId,
+        err.code,
+        'Password reset is unavailable right now. Ask your admin to reset it from Platform users.',
+        503,
+        true,
+      );
+    }
+    return fail(res, req.correlationId, 'FORGOT_PASSWORD_FAILED', err.message || 'Could not send reset email', 500, true);
   }
 });
 

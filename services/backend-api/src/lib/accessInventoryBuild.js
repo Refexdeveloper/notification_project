@@ -237,6 +237,7 @@ function buildAccessInventory(input) {
       usersMissingAppRole += 1;
       userRows.push({
         user: user.name || '',
+        userId: user.userId || user.user_id || '',
         email: user.email || '',
         application: '— (unverified)',
         applicationId: '',
@@ -255,6 +256,7 @@ function buildAccessInventory(input) {
         );
         userRows.push({
           user: user.name || '',
+          userId: user.userId || user.user_id || '',
           email: user.email || '',
           application: '— (unverified)',
           applicationId: '',
@@ -267,6 +269,7 @@ function buildAccessInventory(input) {
       matched += 1;
       userRows.push({
         user: user.name || '',
+        userId: user.userId || user.user_id || '',
         email: user.email || '',
         application: app.applicationName,
         applicationId: app.applicationId,

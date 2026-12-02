@@ -101,7 +101,14 @@ export default function LoginPage() {
     });
     setForgotLoading(false);
     if (!res.ok) {
-      setError(res.error || 'Could not send the reset email.');
+      if (res.errorCode === 'SMTP_NOT_CONFIGURED') {
+        setError(
+          res.error
+            || 'Reset email is not configured. Ask an Admin to set your password from Platform users.',
+        );
+      } else {
+        setError(res.error || 'Could not send the reset email. Try again or ask an Admin.');
+      }
       return;
     }
     setMessage(res.data?.message || 'If this account exists, a reset link was sent to its email address.');

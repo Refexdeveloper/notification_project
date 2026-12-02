@@ -17,6 +17,7 @@ import EmbedKpiCard, { NE_KPI_GRID_CLASS } from '@/components/feature/EmbedKpiCa
 import type { KissflowApplication } from '@/mocks/applications';
 import { resolveBackendApplicationId } from '@/services/applicationsApi';
 import { isBackendApiMode } from '@/services/backendApi';
+import { useAuth } from '@/hooks/AuthContext';
 import {
   loadApplicationRecordInventory,
   type AppRecordsResponse,
@@ -116,6 +117,7 @@ export default function RecordsTab({ app, embed = false }: Props) {
   const { id: routeAppId } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
   const embedReturnTo = readEmbedReturnUrl(searchParams);
+  const { isAdmin } = useAuth();
   const [data, setData] = useState<AppRecordsResponse | null>(null);
   const [inventory, setInventory] = useState<AppRecordsResponse['items']>([]);
   const [recordColumns, setRecordColumns] = useState<AppRecordsResponse['columns']>([]);
@@ -183,7 +185,7 @@ export default function RecordsTab({ app, embed = false }: Props) {
       applicationId: backendAppId,
       environment: app.environment,
       skipCache: refreshKey > 0,
-      forceLive: refreshKey > 0,
+      forceLive: refreshKey > 0 && isAdmin && !embed,
     }).then((result) => {
       if (cancelled) return;
       if (!result.ok) {
@@ -201,7 +203,7 @@ export default function RecordsTab({ app, embed = false }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [backendAppId, app.environment, refreshKey]);
+  }, [backendAppId, app.environment, refreshKey, isAdmin, embed]);
 
   const stampedInventory = useMemo(
     () => stampRecordsWithAssigneeCompany(inventory, [], { itsmCompanyMode }),

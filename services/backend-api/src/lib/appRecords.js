@@ -3073,6 +3073,7 @@ async function loadKissflowRecords(pool, {
   limit = 100,
   offset = 0,
   forceLive = false,
+  preferMirror = false,
   inventory = false,
 } = {}) {
   const itsm = isItsmApp(applicationId);
@@ -3081,6 +3082,19 @@ async function loadKissflowRecords(pool, {
   try {
     let cache = await loadApplicationEngagementCache(pool, environment, applicationId);
     const snapshotAt = await latestApplicationSnapshotAt(pool, environment, applicationId);
+
+    // Mirror-first inventory (Admin + CEO + Analytics) — same plane as dashboard KPIs.
+    if (preferMirror && !forceLive) {
+      try {
+        const { loadMirrorEngagementShape } = require('./mirrorStore');
+        const mirrorCache = await loadMirrorEngagementShape(pool, environment, applicationId);
+        if (mirrorCache && Array.isArray(mirrorCache.records) && mirrorCache.records.length > 0) {
+          cache = mirrorCache;
+        }
+      } catch {
+        /* fall through to engagement_cache / snapshot */
+      }
+    }
 
     // Landing / filter reads stay on incremental cache (or snapshot). Kissflow
     // Get-all-items only when the client explicitly asks force_live.

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Lock, RefreshCw, Shield } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { AlertTriangle, ChevronDown, ChevronRight, Eye, EyeOff, Lock, RefreshCw, Search, Shield } from 'lucide-react';
 import type { KissflowApplication } from '@/mocks/applications';
 import { Button } from '@/components/ui/Button';
 import {
@@ -11,6 +11,15 @@ import {
   accessInventoryUsesServer,
   fetchStoredAccessInventory,
 } from '@/services/accessInventoryApi';
+import {
+  ACCESS_SECTION_IDS,
+  loadAccessSectionPrefs,
+  rowMatchesFilter,
+  saveAccessSectionPrefs,
+  type AccessSectionId,
+  type AccessSectionPrefs,
+} from '@/lib/accessSectionPrefs';
+import AccessCleanupPanel from './AccessCleanupPanel';
 
 interface AccessTabProps {
   /** Single app (application detail tab). */
@@ -24,7 +33,7 @@ interface AccessTabProps {
 
 function SectionTitle({ children }: { children: string }) {
   return (
-    <h3 className="mb-2 rounded-md bg-[#1e3a5f] px-3.5 py-2.5 text-[12px] font-bold uppercase tracking-[0.35px] text-white">
+    <h3 className="rounded-md bg-[#1e3a5f] px-3.5 py-2.5 text-[12px] font-bold uppercase tracking-[0.35px] text-white">
       {children}
     </h3>
   );
@@ -47,21 +56,115 @@ function SummaryCard({ label, value }: { label: string; value: number | string }
   );
 }
 
+function AccessSection({
+  id,
+  title,
+  visible,
+  filter,
+  onToggle,
+  onFilter,
+  children,
+}: {
+  id: AccessSectionId;
+  title: string;
+  visible: boolean;
+  filter: string;
+  onToggle: (id: AccessSectionId) => void;
+  onFilter: (id: AccessSectionId, value: string) => void;
+  children: ReactNode;
+}) {
+  return (
+    <section className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => onToggle(id)}
+          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+          aria-expanded={visible}
+        >
+          {visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+          {visible ? 'Hide' : 'Show'}
+        </button>
+        <div className="min-w-0 flex-1">
+          <SectionTitle>{title}</SectionTitle>
+        </div>
+        {visible ? (
+          <label className="relative">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              value={filter}
+              onChange={(e) => onFilter(id, e.target.value)}
+              placeholder="Filter headings…"
+              className="w-44 rounded-md border border-slate-200 bg-white py-1.5 pl-7 pr-2 text-[12px] text-slate-700 outline-none focus:border-[#0f6cbd]"
+            />
+          </label>
+        ) : null}
+      </div>
+      {visible ? children : (
+        <p className="rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-2 text-[12px] text-slate-500">
+          Section hidden. Click Show to restore.
+        </p>
+      )}
+    </section>
+  );
+}
+
+const SECTION_LABELS: Record<AccessSectionId, string> = {
+  cleanup: 'Cleanup suggestions (500-seat)',
+  users: 'A. Activated user inventory',
+  segregation: 'Application-wise segregation',
+  roles: 'Application-wise role inventory',
+  groups: 'B. Existing group inventory',
+  recommendations: 'C. Recommended application-role groups',
+  missing: 'Users missing from expected groups',
+  mappings: 'Recommended user-to-group mapping',
+  schema: 'Proposed Kissflow schema structure',
+  unresolved: 'Unresolved discrepancies',
+};
+
 export default function AccessTab({ app, systemApps }: AccessTabProps) {
   const [loading, setLoading] = useState(true);
   const [result, setResult] = useState<AccessInventoryResult | null>(null);
   const inventoryApps = systemApps?.length ? systemApps : app ? [app] : [];
+  const scopeKey = systemApps?.length
+    ? 'workspace'
+    : String(app?.appId || app?.id || 'app');
   const scopeLabel = systemApps?.length
     ? `${systemApps.length} system application${systemApps.length === 1 ? '' : 's'}`
     : app?.displayName || app?.name || 'Application';
+  const environment =
+    ((systemApps?.[0]?.environment || app?.environment || 'Production') === 'Development'
+      ? 'development'
+      : 'production');
+
+  const [sectionVisible, setSectionVisible] = useState<AccessSectionPrefs>(() =>
+    loadAccessSectionPrefs(scopeKey),
+  );
+  const [sectionFilters, setSectionFilters] = useState<Partial<Record<AccessSectionId, string>>>({});
+  const [panelOpen, setPanelOpen] = useState(true);
+
+  useEffect(() => {
+    setSectionVisible(loadAccessSectionPrefs(scopeKey));
+  }, [scopeKey]);
+
+  const toggleSection = useCallback(
+    (id: AccessSectionId) => {
+      setSectionVisible((prev) => {
+        const next = { ...prev, [id]: !prev[id] };
+        saveAccessSectionPrefs(scopeKey, next);
+        return next;
+      });
+    },
+    [scopeKey],
+  );
+
+  const setFilter = useCallback((id: AccessSectionId, value: string) => {
+    setSectionFilters((prev) => ({ ...prev, [id]: value }));
+  }, []);
 
   const load = useCallback(async (refresh = false) => {
     setLoading(true);
     if (accessInventoryUsesServer()) {
-      const environment =
-        (systemApps?.[0]?.environment || app?.environment || 'Production') === 'Development'
-          ? 'development'
-          : 'production';
       const applicationId = systemApps?.length ? '' : app?.appId || app?.id || '';
       const applicationName = systemApps?.length ? '' : app?.displayName || app?.name || '';
       const stored = await fetchStoredAccessInventory({
@@ -83,13 +186,72 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
         : await loadAccessInventoryForSystemApps([]);
     setResult(next);
     setLoading(false);
-  }, [app, systemApps]);
+  }, [app, environment, systemApps]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   const summary = result?.summary;
+
+  const filteredUsers = useMemo(() => {
+    const q = sectionFilters.users || '';
+    return (result?.users || []).filter((row) => rowMatchesFilter(row as unknown as Record<string, unknown>, q));
+  }, [result?.users, sectionFilters.users]);
+
+  const filteredSegregation = useMemo(() => {
+    const q = sectionFilters.segregation || '';
+    return (result?.segregation || []).filter((row) =>
+      rowMatchesFilter(row as unknown as Record<string, unknown>, q),
+    );
+  }, [result?.segregation, sectionFilters.segregation]);
+
+  const filteredRoles = useMemo(() => {
+    const q = sectionFilters.roles || '';
+    return (result?.roleInventory || []).filter((row) =>
+      rowMatchesFilter(row as unknown as Record<string, unknown>, q),
+    );
+  }, [result?.roleInventory, sectionFilters.roles]);
+
+  const filteredGroups = useMemo(() => {
+    const q = sectionFilters.groups || '';
+    return (result?.groups || []).filter((row) =>
+      rowMatchesFilter(row as unknown as Record<string, unknown>, q),
+    );
+  }, [result?.groups, sectionFilters.groups]);
+
+  const filteredRecommendations = useMemo(() => {
+    const q = sectionFilters.recommendations || '';
+    return (result?.recommendations || []).filter((row) =>
+      rowMatchesFilter(row as unknown as Record<string, unknown>, q),
+    );
+  }, [result?.recommendations, sectionFilters.recommendations]);
+
+  const filteredMissing = useMemo(() => {
+    const q = sectionFilters.missing || '';
+    return (result?.missingMemberships || []).filter((row) =>
+      rowMatchesFilter(row as unknown as Record<string, unknown>, q),
+    );
+  }, [result?.missingMemberships, sectionFilters.missing]);
+
+  const filteredMappings = useMemo(() => {
+    const q = sectionFilters.mappings || '';
+    return (result?.mappings || []).filter((row) =>
+      rowMatchesFilter(row as unknown as Record<string, unknown>, q),
+    );
+  }, [result?.mappings, sectionFilters.mappings]);
+
+  const filteredSchema = useMemo(() => {
+    const q = sectionFilters.schema || '';
+    return (result?.proposedSchema || []).filter((row) =>
+      rowMatchesFilter(row as unknown as Record<string, unknown>, q),
+    );
+  }, [result?.proposedSchema, sectionFilters.schema]);
+
+  const filteredUnresolved = useMemo(() => {
+    const q = String(sectionFilters.unresolved || '').trim().toLowerCase();
+    return (result?.unresolved || []).filter((item) => !q || item.toLowerCase().includes(q));
+  }, [result?.unresolved, sectionFilters.unresolved]);
 
   return (
     <div className="space-y-5">
@@ -98,17 +260,16 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
           <div className="min-w-0">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-[#e8f3fc] px-2.5 py-1 text-[11px] font-semibold text-[#0f6cbd] ring-1 ring-[#c5ddf3]">
               <Shield className="h-3.5 w-3.5" />
-              Analysis only · Stage 1
+              Access · Stage 2 mutations behind confirm
             </div>
             <h2 className="mt-2 text-base font-semibold text-slate-900">Access inventory</h2>
             <p className="mt-1 max-w-3xl text-[13px] leading-relaxed text-slate-600">
               Uses the user list already stored for each connected application, then saves
               the result in PostgreSQL{' '}
               <span className="font-semibold text-slate-800">kissflow_access_inventory</span>.
-              Scope: <span className="font-semibold text-slate-800">{scopeLabel}</span>. Refresh
-              reloads those users and Kissflow groups read-only. Account roles, application roles,
-              and groups stay separate. No activation, deactivation, group creation, or membership
-              changes.
+              Scope: <span className="font-semibold text-slate-800">{scopeLabel}</span>.
+              Hide any section and filter table headings. Cleanup suggestions can deactivate or
+              change groups after explicit confirmation.
             </p>
             {inventoryApps.length > 1 ? (
               <p className="mt-2 text-[12px] text-slate-500">
@@ -134,17 +295,36 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
         <div className="mt-3 flex flex-wrap gap-2">
           <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-[11px] font-medium text-slate-500 ring-1 ring-slate-200">
             <Lock className="h-3 w-3" />
-            Activate / Deactivate disabled
+            Mutations require confirm
           </span>
-          <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-[11px] font-medium text-slate-500 ring-1 ring-slate-200">
-            <Lock className="h-3 w-3" />
-            Create group / Add members disabled
-          </span>
-          <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-[11px] font-medium text-slate-500 ring-1 ring-slate-200">
-            <Lock className="h-3 w-3" />
-            Assign access disabled
-          </span>
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-1 text-[11px] font-medium text-slate-600 ring-1 ring-slate-200"
+            onClick={() => setPanelOpen((v) => !v)}
+          >
+            {panelOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+            Section visibility
+          </button>
         </div>
+
+        {panelOpen ? (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {ACCESS_SECTION_IDS.map((id) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => toggleSection(id)}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ring-1 ${
+                  sectionVisible[id]
+                    ? 'bg-[#0f6cbd] text-white ring-[#0f6cbd]'
+                    : 'bg-white text-slate-500 ring-slate-200'
+                }`}
+              >
+                {SECTION_LABELS[id]}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
 
       {summary ? (
@@ -177,13 +357,33 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
         <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center text-[13px] text-slate-600">
           Inventory pending a stored snapshot. Credentials already live in PostgreSQL. Use{' '}
           <strong>Refresh inventory</strong> to pull Kissflow read-only into{' '}
-          <code className="text-[12px]">kissflow_access_inventory</code>. Naming examples stay
-          placeholders until AppRoles are verified for each application.
+          <code className="text-[12px]">kissflow_access_inventory</code>.
         </div>
       ) : null}
 
-      <section>
-        <SectionTitle>A. Activated user inventory</SectionTitle>
+      <AccessSection
+        id="cleanup"
+        title={SECTION_LABELS.cleanup}
+        visible={sectionVisible.cleanup}
+        filter={sectionFilters.cleanup || ''}
+        onToggle={toggleSection}
+        onFilter={setFilter}
+      >
+        <AccessCleanupPanel
+          environment={environment}
+          applicationId={systemApps?.length ? undefined : app?.appId || app?.id}
+          applicationName={systemApps?.length ? undefined : app?.displayName || app?.name}
+        />
+      </AccessSection>
+
+      <AccessSection
+        id="users"
+        title={SECTION_LABELS.users}
+        visible={sectionVisible.users}
+        filter={sectionFilters.users || ''}
+        onToggle={toggleSection}
+        onFilter={setFilter}
+      >
         <div className="overflow-x-auto rounded-lg border border-[#e5e7eb]">
           <table className="min-w-full border-collapse text-[12.5px]">
             <thead>
@@ -201,12 +401,12 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
                 <tr>
                   <EmptyCell>Loading inventory…</EmptyCell>
                 </tr>
-              ) : !result?.users.length ? (
+              ) : !filteredUsers.length ? (
                 <tr>
-                  <EmptyCell>No activated user rows yet — pending verified AppRoles / membership.</EmptyCell>
+                  <EmptyCell>No activated user rows match this filter.</EmptyCell>
                 </tr>
               ) : (
-                result.users.slice(0, 300).map((row, index) => (
+                filteredUsers.slice(0, 300).map((row, index) => (
                   <tr
                     key={`${row.email}-${row.applicationRole}-${index}`}
                     className={index % 2 ? 'bg-[#f8fafc]' : 'bg-white'}
@@ -223,10 +423,16 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
             </tbody>
           </table>
         </div>
-      </section>
+      </AccessSection>
 
-      <section>
-        <SectionTitle>Application-wise segregation</SectionTitle>
+      <AccessSection
+        id="segregation"
+        title={SECTION_LABELS.segregation}
+        visible={sectionVisible.segregation}
+        filter={sectionFilters.segregation || ''}
+        onToggle={toggleSection}
+        onFilter={setFilter}
+      >
         <div className="overflow-x-auto rounded-lg border border-[#e5e7eb]">
           <table className="min-w-full border-collapse text-[12.5px]">
             <thead>
@@ -240,7 +446,7 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
               </tr>
             </thead>
             <tbody>
-              {(result?.segregation || []).map((row, index) => (
+              {filteredSegregation.map((row, index) => (
                 <tr key={row.application} className={index % 2 ? 'bg-[#f8fafc]' : 'bg-white'}>
                   <td className="px-3 py-2 font-medium text-slate-800">{row.application}</td>
                   <td className="px-3 py-2 text-center tabular-nums">{row.usersWithVerifiedRole}</td>
@@ -253,10 +459,16 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
             </tbody>
           </table>
         </div>
-      </section>
+      </AccessSection>
 
-      <section>
-        <SectionTitle>Application-wise role inventory</SectionTitle>
+      <AccessSection
+        id="roles"
+        title={SECTION_LABELS.roles}
+        visible={sectionVisible.roles}
+        filter={sectionFilters.roles || ''}
+        onToggle={toggleSection}
+        onFilter={setFilter}
+      >
         <div className="overflow-x-auto rounded-lg border border-[#e5e7eb]">
           <table className="min-w-full border-collapse text-[12.5px]">
             <thead>
@@ -268,12 +480,12 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
               </tr>
             </thead>
             <tbody>
-              {!result?.roleInventory.length ? (
+              {!filteredRoles.length ? (
                 <tr>
-                  <EmptyCell cols={4}>No AppRoles discovered yet for this application context.</EmptyCell>
+                  <EmptyCell cols={4}>No AppRoles match this filter.</EmptyCell>
                 </tr>
               ) : (
-                result.roleInventory.map((row, index) => (
+                filteredRoles.map((row, index) => (
                   <tr
                     key={`${row.applicationRole}-${index}`}
                     className={index % 2 ? 'bg-[#f8fafc]' : 'bg-white'}
@@ -288,10 +500,16 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
             </tbody>
           </table>
         </div>
-      </section>
+      </AccessSection>
 
-      <section>
-        <SectionTitle>B. Existing group inventory</SectionTitle>
+      <AccessSection
+        id="groups"
+        title={SECTION_LABELS.groups}
+        visible={sectionVisible.groups}
+        filter={sectionFilters.groups || ''}
+        onToggle={toggleSection}
+        onFilter={setFilter}
+      >
         <div className="overflow-x-auto rounded-lg border border-[#e5e7eb]">
           <table className="min-w-full border-collapse text-[12.5px]">
             <thead>
@@ -305,14 +523,12 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
               </tr>
             </thead>
             <tbody>
-              {!result?.groups.length ? (
+              {!filteredGroups.length ? (
                 <tr>
-                  <EmptyCell cols={6}>
-                    No groups observed yet — to verify via group APIs or export.
-                  </EmptyCell>
+                  <EmptyCell cols={6}>No groups match this filter.</EmptyCell>
                 </tr>
               ) : (
-                result.groups.map((row, index) => (
+                filteredGroups.map((row, index) => (
                   <tr
                     key={`${row.existingGroup}-${index}`}
                     className={index % 2 ? 'bg-[#f8fafc]' : 'bg-white'}
@@ -331,10 +547,16 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
             </tbody>
           </table>
         </div>
-      </section>
+      </AccessSection>
 
-      <section>
-        <SectionTitle>C. Recommended application-role groups</SectionTitle>
+      <AccessSection
+        id="recommendations"
+        title={SECTION_LABELS.recommendations}
+        visible={sectionVisible.recommendations}
+        filter={sectionFilters.recommendations || ''}
+        onToggle={toggleSection}
+        onFilter={setFilter}
+      >
         <div className="overflow-x-auto rounded-lg border border-[#e5e7eb]">
           <table className="min-w-full border-collapse text-[12.5px]">
             <thead>
@@ -348,7 +570,7 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
               </tr>
             </thead>
             <tbody>
-              {(result?.recommendations || []).map((row, index) => (
+              {filteredRecommendations.map((row, index) => (
                 <tr
                   key={`${row.recommendedGroup}-${index}`}
                   className={index % 2 ? 'bg-[#f8fafc]' : 'bg-white'}
@@ -366,10 +588,16 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
             </tbody>
           </table>
         </div>
-      </section>
+      </AccessSection>
 
-      <section>
-        <SectionTitle>Users missing from expected groups</SectionTitle>
+      <AccessSection
+        id="missing"
+        title={SECTION_LABELS.missing}
+        visible={sectionVisible.missing}
+        filter={sectionFilters.missing || ''}
+        onToggle={toggleSection}
+        onFilter={setFilter}
+      >
         <div className="overflow-x-auto rounded-lg border border-[#e5e7eb]">
           <table className="min-w-full border-collapse text-[12.5px]">
             <thead>
@@ -384,14 +612,12 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
               </tr>
             </thead>
             <tbody>
-              {!result?.missingMemberships.length ? (
+              {!filteredMissing.length ? (
                 <tr>
-                  <EmptyCell cols={7}>
-                    No missing memberships detected for verified AppRoles (or roles not available yet).
-                  </EmptyCell>
+                  <EmptyCell cols={7}>No missing memberships match this filter.</EmptyCell>
                 </tr>
               ) : (
-                result.missingMemberships.slice(0, 300).map((row, index) => (
+                filteredMissing.slice(0, 300).map((row, index) => (
                   <tr
                     key={`${row.email}-${row.expectedGroup}-${index}`}
                     className={index % 2 ? 'bg-[#fff7f7]' : 'bg-white'}
@@ -409,10 +635,16 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
             </tbody>
           </table>
         </div>
-      </section>
+      </AccessSection>
 
-      <section>
-        <SectionTitle>Recommended user-to-group mapping</SectionTitle>
+      <AccessSection
+        id="mappings"
+        title={SECTION_LABELS.mappings}
+        visible={sectionVisible.mappings}
+        filter={sectionFilters.mappings || ''}
+        onToggle={toggleSection}
+        onFilter={setFilter}
+      >
         <div className="overflow-x-auto rounded-lg border border-[#e5e7eb]">
           <table className="min-w-full border-collapse text-[12.5px]">
             <thead>
@@ -427,12 +659,12 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
               </tr>
             </thead>
             <tbody>
-              {!result?.mappings.length ? (
+              {!filteredMappings.length ? (
                 <tr>
-                  <EmptyCell cols={7}>No mappings yet — requires verified AppRoles.</EmptyCell>
+                  <EmptyCell cols={7}>No mappings match this filter.</EmptyCell>
                 </tr>
               ) : (
-                result.mappings.slice(0, 300).map((row, index) => (
+                filteredMappings.slice(0, 300).map((row, index) => (
                   <tr
                     key={`${row.email}-${row.recommendedGroup}-${index}`}
                     className={index % 2 ? 'bg-[#f8fafc]' : 'bg-white'}
@@ -452,13 +684,16 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
             </tbody>
           </table>
         </div>
-        <p className="mt-2 text-[11px] text-slate-500">
-          Mapping is a recommendation only. No Kissflow membership changes are performed in stage 1.
-        </p>
-      </section>
+      </AccessSection>
 
-      <section>
-        <SectionTitle>Proposed Kissflow schema structure</SectionTitle>
+      <AccessSection
+        id="schema"
+        title={SECTION_LABELS.schema}
+        visible={sectionVisible.schema}
+        filter={sectionFilters.schema || ''}
+        onToggle={toggleSection}
+        onFilter={setFilter}
+      >
         <div className="overflow-x-auto rounded-lg border border-[#e5e7eb]">
           <table className="min-w-full border-collapse text-[12.5px]">
             <thead>
@@ -471,7 +706,7 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
               </tr>
             </thead>
             <tbody>
-              {(result?.proposedSchema || []).map((row, index) => (
+              {filteredSchema.map((row, index) => (
                 <tr
                   key={`${row.proposedGroup}-${index}`}
                   className={index % 2 ? 'bg-[#f8fafc]' : 'bg-white'}
@@ -486,26 +721,29 @@ export default function AccessTab({ app, systemApps }: AccessTabProps) {
             </tbody>
           </table>
         </div>
-        <p className="mt-2 text-[11px] text-slate-500">
-          STOP for approval. Schema / NE configuration writes are stage 2 only.
-        </p>
-      </section>
+      </AccessSection>
 
       {result?.unresolved?.length ? (
-        <section>
-          <SectionTitle>Unresolved discrepancies</SectionTitle>
+        <AccessSection
+          id="unresolved"
+          title={SECTION_LABELS.unresolved}
+          visible={sectionVisible.unresolved}
+          filter={sectionFilters.unresolved || ''}
+          onToggle={toggleSection}
+          onFilter={setFilter}
+        >
           <ul className="ml-4 list-disc space-y-1.5 rounded-lg border border-[#e5e7eb] bg-white px-4 py-3 text-[12.5px] text-slate-700">
-            {result.unresolved.map((item) => (
+            {filteredUnresolved.map((item) => (
               <li key={item}>{item}</li>
             ))}
           </ul>
-        </section>
+        </AccessSection>
       ) : null}
 
       {result?.generatedAt ? (
         <p className="text-[11px] text-slate-400">
           Generated {new Date(result.generatedAt).toLocaleString('en-IN')} · stored in
-          kissflow_access_inventory · read-only · mutations locked
+          kissflow_access_inventory · cleanup mutations are confirm-gated
         </p>
       ) : null}
     </div>

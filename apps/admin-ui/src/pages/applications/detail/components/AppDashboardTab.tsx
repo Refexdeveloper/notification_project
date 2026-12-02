@@ -19,6 +19,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { isBackendApiMode } from '@/services/backendApi';
+import { useAuth } from '@/hooks/AuthContext';
 import {
   appDashboardQueryKey,
   loadApplicationAppUsers,
@@ -499,6 +500,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const { id: routeAppId } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
   const embedReturnTo = readEmbedReturnUrl(searchParams);
+  const { isAdmin } = useAuth();
   const [entity, setEntity] = useState('all');
   const [company, setCompany] = useState('all');
   const [department, setDepartment] = useState('all');
@@ -596,7 +598,8 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
             skipCache: Boolean(forceRefresh),
             preferCache: true,
           });
-          if (forceRefresh && !isSolarApp) {
+          // Live Kissflow only on explicit Admin Refresh — UI always reads mirror after.
+          if (forceRefresh && isAdmin && !embed) {
             void refreshApplicationDashboardLive({ applicationId: appId, environment }).catch(() => undefined);
           }
         } catch (firstErr) {
@@ -660,7 +663,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         }
       }
     },
-    [app, appId, onRefreshingChange],
+    [app, appId, embed, isAdmin, onRefreshingChange],
   );
 
   const loadInventory = useCallback(
@@ -678,7 +681,8 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         applicationId: appId,
         environment,
         skipCache: forceRefresh,
-        forceLive: forceRefresh && isSolarApplicationId(appId),
+        // Solar forceLive only for Admin explicit refresh (never embed / analytics).
+        forceLive: Boolean(forceRefresh && isAdmin && !embed && isSolarApplicationId(appId)),
       });
       if (gen !== inventoryGenRef.current) return;
       if (inv.ok) {
@@ -689,7 +693,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       }
       if (!silent) setInventoryLoading(false);
     },
-    [app, appId],
+    [app, appId, embed, isAdmin],
   );
 
   useEffect(() => {

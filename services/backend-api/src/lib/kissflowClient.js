@@ -196,6 +196,20 @@ function extractArray(data) {
 }
 
 async function kissflowGetUrl({ environment, urlPath, credentials }) {
+  return kissflowRequest({ environment, urlPath, method: 'GET', credentials });
+}
+
+/**
+ * Generic Kissflow HTTP helper (GET/POST/PUT/PATCH/DELETE).
+ * Used by Access Stage-2 mutations (deactivate / group membership).
+ */
+async function kissflowRequest({
+  environment,
+  urlPath,
+  method = 'GET',
+  body,
+  credentials,
+}) {
   const creds = credentials || (await resolveKissflowCredentials(environment));
   if (!creds.keyId || !creds.secret) {
     const err = new Error('Kissflow credentials not configured');
@@ -203,13 +217,18 @@ async function kissflowGetUrl({ environment, urlPath, credentials }) {
     throw err;
   }
   const url = `${creds.baseUrl}${urlPath.startsWith('/') ? urlPath : `/${urlPath}`}`;
-  const res = await fetch(url, {
-    headers: {
-      'X-Access-Key-Id': creds.keyId,
-      'X-Access-Key-Secret': creds.secret,
-      Accept: 'application/json',
-    },
-  });
+  const headers = {
+    'X-Access-Key-Id': creds.keyId,
+    'X-Access-Key-Secret': creds.secret,
+    Accept: 'application/json',
+  };
+  const upper = String(method || 'GET').toUpperCase();
+  const init = { method: upper, headers };
+  if (body != null && upper !== 'GET' && upper !== 'HEAD') {
+    headers['Content-Type'] = 'application/json';
+    init.body = typeof body === 'string' ? body : JSON.stringify(body);
+  }
+  const res = await fetch(url, init);
   const text = await res.text();
   let data;
   try {
@@ -218,11 +237,19 @@ async function kissflowGetUrl({ environment, urlPath, credentials }) {
     data = text;
   }
   if (!res.ok) {
-    const err = new Error(`Kissflow request failed: HTTP ${res.status}`);
+    const detail =
+      (data && typeof data === 'object' && (data.message || data.error || data.Error))
+      || (typeof data === 'string' ? data.slice(0, 200) : '');
+    const err = new Error(
+      detail
+        ? `Kissflow request failed: HTTP ${res.status} — ${detail}`
+        : `Kissflow request failed: HTTP ${res.status}`,
+    );
     err.status = res.status;
+    err.code = 'KISSFLOW_REQUEST_FAILED';
     throw err;
   }
-  return { data, credentials: creds };
+  return { data, credentials: creds, status: res.status };
 }
 
 async function fetchAllKissflowUsers({ environment, accountId, credentials }) {
@@ -477,6 +504,7 @@ module.exports = {
   resolveKissflowCredentials,
   kissflowGet,
   kissflowGetUrl,
+  kissflowRequest,
   fetchAllKissflowUsers,
   fetchKissflowUserDetail,
   enrichKissflowUsersWithDetails,
