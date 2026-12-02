@@ -186,7 +186,12 @@ router.get('/application/:applicationId', async (req, res) => {
 
   try {
     const session = await sessionOrNull(req);
-    const preferMirror = session ? usesMirrorReads(session.role) : true;
+    // CEO / Refexone embed and explicit mirror=1 always read kissflow_mirror (never live Kissflow).
+    const embedOrMirror =
+      String(req.query.embed || '').toLowerCase() === '1'
+      || String(req.query.mirror || '').toLowerCase() === '1'
+      || String(req.query.embed || '').toLowerCase() === 'true';
+    const preferMirror = embedOrMirror || (session ? usesMirrorReads(session.role) : true);
     const forceFullSql = !preferMirror && req.query.full === '1';
     const preferCache = !forceFullSql && req.query.fast !== '0';
     const timeoutMs = preferCache || preferMirror ? 25000 : 90000;

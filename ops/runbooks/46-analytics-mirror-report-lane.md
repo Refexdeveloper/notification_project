@@ -104,7 +104,8 @@ Platform already runs:
 
 Analytics only **consume** mirror data for UI.
 
-## CEO dashboard note
+## CEO dashboard (auto-reflect)
 
-NE Admin / embed update after Admin UI deploy.  
-Live CEO (`/techhelpdesk` …) needs [`51-ceo-dashboard-reflect.md`](51-ceo-dashboard-reflect.md) — copy presentation or conditions to `refex-ceo-dashboards` + redeploy.
+CEO paths on **Admin UI** (`/techhelpdesk` …) are the **same embed UI** analytics edits.  
+After Admin UI deploy, CEO shows those changes and uses **mirror** data.  
+See [`51-ceo-dashboard-reflect.md`](51-ceo-dashboard-reflect.md).

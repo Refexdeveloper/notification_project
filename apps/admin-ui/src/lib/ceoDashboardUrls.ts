@@ -1,5 +1,12 @@
-/** Stable Kissflow component URLs. Redeploy the host; do not change these paths. */
-export const CEO_DASHBOARD_HOST = 'https://refex-ceo-dashboards-dhwffeu7pq-el.a.run.app';
+/**
+ * Kissflow CEO component URLs — same Admin UI embed (mirror-backed) that analytics edits.
+ * Paths stay stable (/techhelpdesk …); nginx redirects into embed dashboards.
+ * analytics/report-ui UI changes → Admin UI deploy → CEO reflects automatically.
+ */
+export const CEO_DASHBOARD_HOST = 'https://refex-admin-ui-dhwffeu7pq-el.a.run.app';
+
+/** Legacy separate CEO host (pre mirror-unify). Keep for docs / cutover checks only. */
+export const LEGACY_CEO_DASHBOARD_HOST = 'https://refex-ceo-dashboards-dhwffeu7pq-el.a.run.app';
 
 const CEO_DASHBOARD_PATH_BY_APP: Record<string, string> = {
   IT_Service_Management_A00: '/techhelpdesk',

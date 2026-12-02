@@ -12,6 +12,9 @@ apps/admin-ui/src/components/ui/**
 apps/admin-ui/src/lib/neKpi*
 apps/admin-ui/src/lib/appDashboardClientFilter.ts
 apps/admin-ui/src/lib/embedMode.ts
+apps/admin-ui/src/lib/ceoDashboardUrls.ts
+apps/admin-ui/nginx.conf
+apps/admin-ui/nginx.conf.template
 ops/runbooks/46-analytics-mirror-report-lane.md
 ops/runbooks/49-analytics-merge-to-main-check.sh
 ops/runbooks/50-risk-deploy-notify-gowtham.sh

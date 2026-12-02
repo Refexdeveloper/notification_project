@@ -1,19 +1,17 @@
 ---
-description: Apply Notification Engine condition changes to embed, main, and Kissflow CEO dashboard URLs
+description: CEO Kissflow URLs use NE Admin UI embed (mirror); keep stable paths
 alwaysApply: true
 ---
 
 # CEO dashboard URL parity
 
-When a Notification Engine **condition** changes (KPI counts, period, company or user filters, opened/closed today, adoption, sign-in, source, status, or any number a dashboard shows):
+CEO live dashboards for Tech Helpdesk / Travel / Expense / Solar are the **Notification Engine Admin UI embed** (same code as `analytics/report-ui`), reading **`kissflow_mirror`**.
 
-1. Apply it on the **main** dashboard and the **embed** dashboard. They already share the same data code; embed only hides chrome.
-2. Apply the same condition on the Kissflow CEO dashboards hosted at `refex-ceo-dashboards` (aasik_ITSM `NewCeoGcpDashboard`, `NeFinanceCeoDashboard`, `neGcpDashboardMath.js`, `neGcpDashboardClient.js`).
-3. Redeploy Cloud Run `refex-ceo-dashboards` after that host change. Keep the public paths. Do not ask for a new Kissflow zip for these four.
-4. Settings shows those paths as **Kissflow component CEO dashboard URL** via `kissflowCeoDashboardUrl` in `apps/admin-ui/src/lib/ceoDashboardUrls.ts`. Add a new app there only when a new CEO path is created.
+1. UI changes on `analytics/report-ui` → merge (runbook 49) → **Admin UI deploy** → CEO reflects automatically.
+2. Stable paths on Admin UI host: `/techhelpdesk`, `/travel`, `/expense`, `/solar` (nginx → embed + `mirror=1`).
+3. Settings URL helper: `kissflowCeoDashboardUrl` in `apps/admin-ui/src/lib/ceoDashboardUrls.ts` — host is Admin UI, not the legacy `refex-ceo-dashboards` service.
+4. Do not invent a parallel CEO UI for these four apps. Legacy host is cutover/reference only.
 
-Paths: Tech Helpdesk `/techhelpdesk`, Travel `/travel`, Expense `/expense`, Solar `/solar`.
+Risk / non-UI main deploys: notify Gowtham via `ops/runbooks/50-risk-deploy-notify-gowtham.sh`.
 
-Analytics mirror UI → live CEO: follow `ops/runbooks/51-ceo-dashboard-reflect.md` (NE alone does not update the CEO host). Risk/non-UI main deploys: notify Gowtham via `ops/runbooks/50-risk-deploy-notify-gowtham.sh`.
-
-Do not change incremental sync, scheduled-email test-send, Me matchers, or fast landing as part of this parity unless the task is about those.
+Do not change incremental sync, scheduled-email test-send, Me matchers, or fast landing as part of CEO presentation work unless the task is about those.

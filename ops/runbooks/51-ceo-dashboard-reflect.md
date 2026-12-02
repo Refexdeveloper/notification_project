@@ -1,63 +1,48 @@
-# CEO dashboard reflect (analytics → live CEO)
+# CEO dashboard = NE embed (mirror) — auto-reflect from analytics
 
-Analytics fixes NE dashboards from **`kissflow_mirror`**.  
-Live CEO URLs are a **separate** Cloud Run host — they do **not** auto-update.
+CEO Kissflow components use the **same Admin UI** as analytics (`analytics/report-ui`).
 
-## Stable CEO URLs (do not change paths)
+| Layer | Behaviour |
+|-------|-----------|
+| UI | Same React dashboard (`AppDashboardTab`, KPI cards, MIS) |
+| Data | **`kissflow_mirror`** when `embed=1` / `mirror=1` (never live Kissflow on CEO) |
+| Deploy | Admin UI deploy after analytics merge → **CEO reflects automatically** |
 
-Host: `https://refex-ceo-dashboards-dhwffeu7pq-el.a.run.app`
+No separate copy into `refex-ceo-dashboards` for presentation.
 
-| App | Path |
-|-----|------|
-| Tech Helpdesk | `/techhelpdesk` |
-| Travel | `/travel` |
-| Expense | `/expense` |
-| Solar | `/solar` |
+## Stable CEO paths (nginx on Admin UI)
 
-Source of URLs in NE: `apps/admin-ui/src/lib/ceoDashboardUrls.ts`
+Host: `https://refex-admin-ui-dhwffeu7pq-el.a.run.app`
 
-## When analytics (or platform) changes NE UI
+| Path | Redirects to |
+|------|----------------|
+| `/techhelpdesk` | ITSM embed dashboard + mirror |
+| `/travel` | Travel embed + mirror |
+| `/expense` | Expense embed + mirror |
+| `/solar` | Solar embed + mirror |
 
-### A) Presentation only (colours, card order, layout)
+Settings → `kissflowCeoDashboardUrl()` returns these URLs.  
+Update Kissflow component URLs once if they still point at legacy `refex-ceo-dashboards-…`.
 
-1. Land on NE via `analytics/report-ui` → runbook **49** PASS → Admin UI deploy  
-2. Copy the same presentation into `refex-ceo-dashboards` (aasik_ITSM / finance CEO components — see `.cursor/rules/ceo-dashboard-url-parity.mdc`)  
-3. Redeploy Cloud Run **`refex-ceo-dashboards`**  
-4. Keep public paths unchanged — no new Kissflow zip  
+Legacy host (optional cutover check only): `LEGACY_CEO_DASHBOARD_HOST` in `ceoDashboardUrls.ts`.
 
-### B) KPI / filter / condition changes (numbers)
+## Analytics workflow
 
-Must stay identical on:
+1. Branch `analytics/report-ui` — colours / layout / MIS only  
+2. `bash ops/runbooks/49-analytics-merge-to-main-check.sh` → PASS  
+3. Merge → deploy **Admin UI** (runbook 28 `deploy-admin` or full UI)  
+4. CEO paths above show the new UI + mirror data — **no extra CEO UI PR**
 
-1. NE main dashboard  
-2. NE embed dashboard  
-3. CEO host (`neGcpDashboardMath.js` / related)  
+## KPI condition changes
 
-Then redeploy `refex-ceo-dashboards`. Escalate to platform (Pravin / Aasik); analytics alone must not diverge CEO math.
+Still keep math identical on main + embed (same code). CEO uses that same code now — no third math host for these four apps.
 
-## Checklist before saying “CEO live reflects”
+If you change backend KPI rules, run risk notify (runbook **50**) for Gowtham.
 
-- [ ] NE Admin / Analytics login shows correct cards from mirror  
-- [ ] Embed (if used) matches  
-- [ ] CEO host code updated for same look **or** same conditions  
-- [ ] `refex-ceo-dashboards` redeployed  
-- [ ] Spot-check `/techhelpdesk` `/travel` `/expense` `/solar`  
-- [ ] If conditions changed: Gowtham notified via runbook **50** (risk path)
+## Checklist
 
-## Commands (platform)
-
-```bash
-# After analytics UI merge — Admin UI only
-DEPLOY_APPROVED=true bash ops/runbooks/28-deploy-backend-api-and-admin-ui-shadow.sh deploy-admin
-
-# Risk / condition change — notify Gowtham first
-bash ops/runbooks/50-risk-deploy-notify-gowtham.sh origin/main...HEAD
-
-# CEO host redeploy is outside this repo — use the refex-ceo-dashboards project pipeline
-```
-
-## Security reminder
-
-- **Main DB / live Kissflow** — Admin only (Pravin, Aasik)  
-- **Mirror** — analytics dashboards / report presentation  
-- CEO host redeploy does not grant analytics Kissflow credentials  
+- [ ] Analytics PR allowlist-only (49 PASS)  
+- [ ] Admin UI deployed  
+- [ ] Spot-check `/techhelpdesk` `/travel` `/expense` `/solar` on Admin UI host  
+- [ ] Kissflow component URL uses Admin UI host (not legacy CEO host)  
+- [ ] Network: no Kissflow Admin Get-all-items on CEO embed (mirror only)  
