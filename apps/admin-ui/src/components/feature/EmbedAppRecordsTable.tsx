@@ -16,6 +16,7 @@ import {
   itsmRecordCellText,
   itsmReopenedStamp,
   itsmSlaDisplay,
+  itsmSlaFilterMatches,
 } from '@/lib/itsmRecordDisplay';
 import {
   emsExpandTiles,
@@ -24,7 +25,9 @@ import {
   isEmsSlaBreached,
 } from '@/lib/emsRecordDisplay';
 import { isSolarSlaBreached, solarSlaDisplay } from '@/lib/solarCategory';
-import { PM_SLA_FILTER_OPTIONS, pmSlaDisplay } from '@/lib/pmSla';
+import { isP2pSlaBreached, p2pSlaDisplay } from '@/lib/p2pSla';
+import { isLeadSlaBreached, leadSlaDisplay } from '@/lib/leadSla';
+import { PM_SLA_FILTER_OPTIONS, pmSlaDisplay, pmSlaFilterMatches } from '@/lib/pmSla';
 import {
   isTravelCoreColumn,
   isTravelDeadlineSlaBreached,
@@ -44,6 +47,13 @@ import {
   travelAirSlaTone,
 } from '@/lib/travelAirSla';
 import TravelRouteBanner from '@/components/feature/TravelRouteBanner';
+import TravelWorkflowDialog from '@/components/feature/TravelWorkflowDialog';
+import PmWorkflowDialog from '@/components/feature/PmWorkflowDialog';
+import EmsWorkflowDialog from '@/components/feature/EmsWorkflowDialog';
+import LeadWorkflowDialog from '@/components/feature/LeadWorkflowDialog';
+import P2pWorkflowDialog from '@/components/feature/P2pWorkflowDialog';
+import SolarWorkflowDialog from '@/components/feature/SolarWorkflowDialog';
+import ItsmWorkflowDialog from '@/components/feature/ItsmWorkflowDialog';
 import type { AppRecordColumn, AppRecordRow } from '@/services/appRecordsApi';
 import { MisMobileRecordCard } from '@/components/feature/MisMobileCards';
 import { hasVisibleMisTiles, MisRecordExpandPanel } from '@/components/feature/MisRecordExpandPanel';
@@ -105,6 +115,8 @@ type Props = {
   todayKind?: 'opened' | 'closed';
   itsmCompanyMode?: boolean;
   travelMode?: boolean;
+  /** Project Management Tracker — Task ID opens the workflow status chart. */
+  pmMode?: boolean;
   travelPackKind?: TravelPackKind | null;
   /** From Travel Booking / Advance / Expense “SLA breached” card — ignored when SLA column filter is set. */
   travelSlaFocus?: 'breached' | null;
@@ -116,6 +128,12 @@ type Props = {
   /** From Solar Expense “SLA Breached” card — ignored when SLA column filter is set. */
   solarSlaFocus?: 'breached' | null;
   solarMode?: boolean;
+  /** From Procurement to Pay “SLA Breached” card — ignored when SLA column filter is set. */
+  p2pSlaFocus?: 'breached' | null;
+  p2pMode?: boolean;
+  /** From Lead Tracker “SLA Breached” card — ignored when SLA column filter is set. */
+  leadSlaFocus?: 'breached' | null;
+  leadMode?: boolean;
   leadWebsiteMode?: boolean;
   activityDates?: boolean;
   filterAnimating?: boolean;
@@ -144,6 +162,7 @@ export default function EmbedAppRecordsTable({
   todayKind,
   itsmCompanyMode = false,
   travelMode = false,
+  pmMode = false,
   travelPackKind = null,
   travelSlaFocus = null,
   itsmSlaFocus = null,
@@ -151,6 +170,10 @@ export default function EmbedAppRecordsTable({
   emsMode = false,
   solarSlaFocus = null,
   solarMode = false,
+  p2pSlaFocus = null,
+  p2pMode = false,
+  leadSlaFocus = null,
+  leadMode = false,
   leadWebsiteMode = false,
   activityDates = false,
   filterAnimating = false,
@@ -160,6 +183,8 @@ export default function EmbedAppRecordsTable({
   onOccurrenceFocusChange,
 }: Props) {
   const [page, setPage] = useState(0);
+  const [workflowRow, setWorkflowRow] = useState<AppRecordRow | null>(null);
+  const workflowEnabled = travelMode || pmMode || emsMode || p2pMode || solarMode || itsmCompanyMode;
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [columnFilters, setColumnFilters] = useState<Record<string, string>>({});
   const [dateFilters, setDateFilters] = useState<Record<string, { from: string; to: string }>>({});
@@ -191,7 +216,7 @@ export default function EmbedAppRecordsTable({
       setLocalOccurrenceFocusKey(null);
       setLocalOccurrenceFocusLabel('');
     }
-  }, [entity, company, department, status, assigned, assignedId, requester, ticketKind, dateFrom, dateTo, todayKind, travelSlaFocus, itsmSlaFocus, emsSlaFocus, solarSlaFocus, occurrenceControlled]);
+  }, [entity, company, department, status, assigned, assignedId, requester, ticketKind, dateFrom, dateTo, todayKind, travelSlaFocus, itsmSlaFocus, emsSlaFocus, solarSlaFocus, p2pSlaFocus, leadSlaFocus, occurrenceControlled]);
 
   useEffect(() => {
     if (occurrenceControlled) setPage(0);
@@ -233,6 +258,12 @@ export default function EmbedAppRecordsTable({
       if (solarMode && solarSlaFocus === 'breached' && !(columnFilters.sla && columnFilters.sla !== 'all')) {
         rows = rows.filter((row) => isSolarSlaBreached(row));
       }
+      if (p2pMode && p2pSlaFocus === 'breached' && !(columnFilters.sla && columnFilters.sla !== 'all')) {
+        rows = rows.filter((row) => isP2pSlaBreached(row));
+      }
+      if (leadMode && leadSlaFocus === 'breached' && !(columnFilters.sla && columnFilters.sla !== 'all')) {
+        rows = rows.filter((row) => isLeadSlaBreached(row));
+      }
       if (!itsmCompanyMode) return rows;
       const stamped = stampItsmOccurrenceCounts(rows);
       return [...stamped].sort((a, b) => {
@@ -242,7 +273,7 @@ export default function EmbedAppRecordsTable({
         return String(b.request_id || '').localeCompare(String(a.request_id || ''));
       });
     },
-    [inventory, entity, company, department, status, assigned, assignedId, requester, ticketKind, dateFrom, dateTo, todayKind, itsmCompanyMode, travelMode, emsMode, solarMode, leadWebsiteMode, activityDates, travelSlaFocus, itsmSlaFocus, emsSlaFocus, solarSlaFocus, columnFilters.sla],
+    [inventory, entity, company, department, status, assigned, assignedId, requester, ticketKind, dateFrom, dateTo, todayKind, itsmCompanyMode, travelMode, emsMode, solarMode, p2pMode, leadMode, leadWebsiteMode, activityDates, travelSlaFocus, itsmSlaFocus, emsSlaFocus, solarSlaFocus, p2pSlaFocus, leadSlaFocus, columnFilters.sla],
   );
 
   const columns: AppRecordColumn[] = columnsProp?.length
@@ -283,6 +314,8 @@ export default function EmbedAppRecordsTable({
     }
     if (col.id === 'sla' && emsMode) return emsSlaDisplay(row).primary || '—';
     if (col.id === 'sla' && solarMode) return solarSlaDisplay(row).primary || '—';
+    if (col.id === 'sla' && p2pMode) return p2pSlaDisplay(row).primary || '—';
+    if (col.id === 'sla' && leadMode) return leadSlaDisplay(row).primary || '—';
     if (col.id === 'sla') return pmSlaDisplay(row).primary || '—';
     if (col.id === 'policy_deviation_cost') {
       if (raw == null || raw === '') return '—';
@@ -306,7 +339,7 @@ export default function EmbedAppRecordsTable({
           : [...TRAVEL_AIR_SLA_FILTER_OPTIONS];
         continue;
       }
-      if (!travelMode && !emsMode && !solarMode && !itsmCompanyMode && col.id === 'sla') {
+      if (!travelMode && !emsMode && !solarMode && !p2pMode && !leadMode && !itsmCompanyMode && col.id === 'sla') {
         map[col.id] = [...PM_SLA_FILTER_OPTIONS];
         continue;
       }
@@ -320,7 +353,7 @@ export default function EmbedAppRecordsTable({
       map[col.id] = [...values].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
     }
     return map;
-  }, [scoped, columns, itsmCompanyMode, travelMode, travelPackKind, emsMode, solarMode]);
+  }, [scoped, columns, itsmCompanyMode, travelMode, travelPackKind, emsMode, solarMode, p2pMode, leadMode]);
 
   const applyColumnAndDateFilters = (rows: AppRecordRow[], omitCols: string[] = []) => {
     const skip = new Set(omitCols);
@@ -329,6 +362,12 @@ export default function EmbedAppRecordsTable({
     if (!activeValues.length && !activeDates.length) return rows;
     return rows.filter((row) => {
       const valueOk = activeValues.every(([colId, wanted]) => {
+        if (!travelMode && !emsMode && !solarMode && !p2pMode && !leadMode && !itsmCompanyMode && colId === 'sla') {
+          return pmSlaFilterMatches(row, wanted);
+        }
+        if (itsmCompanyMode && colId === 'sla') {
+          return itsmSlaFilterMatches(row, wanted);
+        }
         const col = columns.find((c) => c.id === colId) || { id: colId, label: colId };
         return String(cellValue(row, col)).trim() === wanted;
       });
@@ -454,7 +493,7 @@ export default function EmbedAppRecordsTable({
   };
 
   const showLoader = filterAnimating || inventoryLoading;
-  const expandEnabled = itsmCompanyMode || travelMode || emsMode;
+  const expandEnabled = false;
   const expandTilesFor = (row: AppRecordRow) => {
     if (travelMode) {
       const route = travelRouteSummary(row);
@@ -474,6 +513,7 @@ export default function EmbedAppRecordsTable({
     expandEnabled && (hasVisibleMisTiles(expandTilesFor(row)) || Boolean(expandBannerFor(row)))
   );
   const showExpandColumn = expandEnabled && pageItems.some((row) => rowCanExpand(row));
+  const showWorkflowDrillColumn = emsMode || leadMode;
 
   return (
     <div className="relative rounded-xl border border-slate-100 bg-white p-5 shadow-[0_4px_18px_rgba(112,144,176,0.12)]">
@@ -551,6 +591,7 @@ export default function EmbedAppRecordsTable({
                 }
                 return text;
               };
+              const requestLabel = idCol ? cellValue(row, idCol) : '';
               const fields = visibleColumns
                 .filter((c) => previewIds.has(c.id))
                 .map((c) => ({ label: c.label, value: displayField(c) }));
@@ -565,7 +606,30 @@ export default function EmbedAppRecordsTable({
                 <MisMobileRecordCard
                   key={row.id}
                   title={cellValue(row, titleCol || { id: 'subject', label: 'Subject' })}
-                  subtitle={idCol ? cellValue(row, idCol) : undefined}
+                  subtitle={idCol ? (
+                    (emsMode || leadMode || travelMode || pmMode || itsmCompanyMode || p2pMode || solarMode) && requestLabel !== '—' ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          aria-expanded={workflowRow?.id === row.id}
+                          aria-label={workflowRow?.id === row.id ? 'Hide workflow status' : `Workflow status for ${requestLabel}`}
+                          onClick={() => setWorkflowRow(workflowRow?.id === row.id ? null : row)}
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                        >
+                          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${workflowRow?.id === row.id ? 'rotate-180' : ''}`} />
+                        </button>
+                        <span className="font-mono font-semibold">{requestLabel}</span>
+                      </span>
+                    ) : workflowEnabled ? (
+                      <button
+                        type="button"
+                        className="font-mono font-semibold text-[#0F766E] underline-offset-2 hover:underline"
+                        onClick={() => setWorkflowRow(row)}
+                      >
+                        {requestLabel}
+                      </button>
+                    ) : requestLabel
+                  ) : undefined}
                   badge={statusCol ? (
                     <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold capitalize ring-1 ${statusTone(String(row.status || ''))}`}>
                       {cellValue(row, statusCol)}
@@ -583,6 +647,7 @@ export default function EmbedAppRecordsTable({
               <thead className={NE_TYPE.tableHead}>
                 <tr className="border-b border-slate-200">
                   {showExpandColumn ? <th className="w-10 px-3 py-3" aria-hidden /> : null}
+                  {showWorkflowDrillColumn ? <th className="w-10 px-2 py-3" aria-hidden /> : null}
                   {visibleColumns.map((col) => (
                     <th key={col.id} className={`${NE_TYPE.tableHeadCell} font-semibold`}>
                       {isDateRecordColumn(col.id) ? (
@@ -651,6 +716,21 @@ export default function EmbedAppRecordsTable({
                         ) : null}
                       </td>
                     ) : null}
+                    {showWorkflowDrillColumn ? (
+                      <td className="px-2 py-2.5">
+                        {String(row.request_id || '').trim() ? (
+                          <button
+                            type="button"
+                            aria-expanded={workflowRow?.id === row.id}
+                            aria-label={workflowRow?.id === row.id ? 'Hide workflow status' : `Workflow status for ${String(row.request_id)}`}
+                            onClick={() => setWorkflowRow(workflowRow?.id === row.id ? null : row)}
+                            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                          >
+                            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${workflowRow?.id === row.id ? 'rotate-180' : ''}`} />
+                          </button>
+                        ) : null}
+                      </td>
+                    ) : null}
                     {visibleColumns.map((col) => {
                       const raw = (row as Record<string, unknown>)[col.id];
                       if (col.id === 'amount' || col.id === 'raised_amount' || col.id === 'policy_deviation_cost') {
@@ -665,11 +745,42 @@ export default function EmbedAppRecordsTable({
                         );
                       }
                       if (col.id === 'request_id') {
+                        const requestLabel = displayDashText(raw, '—');
+                        const openWorkflow = () => setWorkflowRow(workflowRow?.id === row.id ? null : row);
                         return (
                           <td key={col.id} className="whitespace-nowrap px-5 py-2.5">
-                            <span className="inline-block rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[12px] font-semibold tracking-wide text-slate-900 ring-1 ring-slate-200">
-                              {displayDashText(raw, '—')}
-                            </span>
+                            {(travelMode || pmMode || itsmCompanyMode || p2pMode || solarMode) && requestLabel !== '—' ? (
+                              <span className="inline-flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  aria-expanded={workflowRow?.id === row.id}
+                                  aria-label={workflowRow?.id === row.id ? 'Hide workflow status' : `Workflow status for ${requestLabel}`}
+                                  onClick={openWorkflow}
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                                >
+                                  <ChevronDown className={`h-3.5 w-3.5 transition-transform ${workflowRow?.id === row.id ? 'rotate-180' : ''}`} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={openWorkflow}
+                                  className="inline-block rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[12px] font-semibold tracking-wide text-slate-900 ring-1 ring-slate-200 hover:bg-[#F0FDFA] hover:ring-[#99F6E4]"
+                                >
+                                  {requestLabel}
+                                </button>
+                              </span>
+                            ) : workflowEnabled && !emsMode && !leadMode && !pmMode && !itsmCompanyMode && !p2pMode && !solarMode && requestLabel !== '—' ? (
+                              <button
+                                type="button"
+                                onClick={() => setWorkflowRow(row)}
+                                className="inline-block rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[12px] font-semibold tracking-wide text-slate-900 ring-1 ring-slate-200 hover:bg-[#F0FDFA] hover:ring-[#99F6E4]"
+                              >
+                                {requestLabel}
+                              </button>
+                            ) : (
+                              <span className="inline-block rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[12px] font-semibold tracking-wide text-slate-900 ring-1 ring-slate-200">
+                                {requestLabel}
+                              </span>
+                            )}
                           </td>
                         );
                       }
@@ -770,14 +881,48 @@ export default function EmbedAppRecordsTable({
                           </td>
                         );
                       }
-                      if (col.id === 'sla') {
-                        const sla = pmSlaDisplay(row);
+                      if (p2pMode && col.id === 'sla') {
+                        const sla = p2pSlaDisplay(row);
                         const primary = sla.primary || '—';
                         const tone = sla.state === 'breached'
                           ? 'border-rose-200 bg-rose-50 text-rose-700'
                           : sla.state === 'ok'
                             ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                             : 'border-slate-200 bg-slate-50 text-slate-500';
+                        return (
+                          <td key={col.id} className="px-5 py-2.5">
+                            <span className={`inline-flex rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${tone}`}>
+                              {primary}
+                            </span>
+                          </td>
+                        );
+                      }
+                      if (leadMode && col.id === 'sla') {
+                        const sla = leadSlaDisplay(row);
+                        const primary = sla.primary || '—';
+                        const tone = sla.state === 'breached'
+                          ? 'border-rose-200 bg-rose-50 text-rose-700'
+                          : sla.state === 'ok'
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                            : 'border-slate-200 bg-slate-50 text-slate-500';
+                        return (
+                          <td key={col.id} className="px-5 py-2.5">
+                            <span className={`inline-flex rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${tone}`}>
+                              {primary}
+                            </span>
+                          </td>
+                        );
+                      }
+                      if (col.id === 'sla') {
+                        const sla = pmSlaDisplay(row);
+                        const primary = sla.primary || '—';
+                        const tone = sla.state === 'breached' || sla.state === 'late'
+                          ? 'border-rose-200 bg-rose-50 text-rose-700'
+                          : sla.state === 'due_today'
+                            ? 'border-amber-200 bg-amber-50 text-amber-800'
+                            : sla.state === 'ok' || sla.state === 'at_risk'
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : 'border-slate-200 bg-slate-50 text-slate-500';
                         return (
                           <td key={col.id} className="px-5 py-2.5">
                             <span className={`inline-flex rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${tone}`}>
@@ -883,6 +1028,13 @@ export default function EmbedAppRecordsTable({
           ) : null}
         </>
       )}
+      {travelMode ? <TravelWorkflowDialog row={workflowRow} onClose={() => setWorkflowRow(null)} /> : null}
+      {pmMode ? <PmWorkflowDialog row={workflowRow} onClose={() => setWorkflowRow(null)} /> : null}
+      {emsMode ? <EmsWorkflowDialog row={workflowRow} onClose={() => setWorkflowRow(null)} /> : null}
+      {leadMode ? <LeadWorkflowDialog row={workflowRow} onClose={() => setWorkflowRow(null)} /> : null}
+      {p2pMode ? <P2pWorkflowDialog row={workflowRow} onClose={() => setWorkflowRow(null)} /> : null}
+      {solarMode ? <SolarWorkflowDialog row={workflowRow} onClose={() => setWorkflowRow(null)} /> : null}
+      {itsmCompanyMode ? <ItsmWorkflowDialog row={workflowRow} onClose={() => setWorkflowRow(null)} /> : null}
     </div>
   );
 }
