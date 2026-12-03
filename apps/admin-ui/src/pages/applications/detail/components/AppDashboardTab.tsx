@@ -589,36 +589,34 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
             + Number(painted?.portfolio?.subtasks_total || 0)),
         );
 
+        // Always mirror/cache-first. Never fall through to slow full SQL (preferCache:false).
+        // Keep showing painted stale data if network revalidate fails.
         let result;
         try {
           result = await loadApplicationDashboard({
             applicationId: appId,
             environment,
             period: 'all',
+            // Revalidate network, but keep client soft-cache paint above.
             skipCache: Boolean(forceRefresh),
             preferCache: true,
           });
-          // Live Kissflow only on explicit Admin Refresh — UI always reads mirror after.
-          if (forceRefresh && isAdmin && !embed) {
-            void refreshApplicationDashboardLive({ applicationId: appId, environment }).catch(() => undefined);
-          }
         } catch (firstErr) {
-          if (isSolarApp) {
-            if (painted) {
-              result = { data: painted };
-            } else {
-              throw firstErr;
-            }
-          } else {
+          if (painted) {
+            result = { data: painted };
+          } else if (isSolarApp || isPmApp) {
+            // One more mirror/stale attempt — still not live Kissflow / full SQL.
             result = await loadApplicationDashboard({
               applicationId: appId,
               environment,
               period: 'all',
               skipCache: true,
-              preferCache: false,
+              preferCache: true,
             }).catch(() => {
               throw firstErr;
             });
+          } else {
+            throw firstErr;
           }
         }
         if (gen !== refreshGenRef.current) return;
@@ -632,16 +630,34 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
             environment,
             period: 'all',
             skipCache: true,
-            preferCache: false,
-          });
+            preferCache: true,
+          }).catch(() => null);
           if (gen !== refreshGenRef.current) return;
-          if (retry.data) base = retry.data;
+          if (retry?.data) base = retry.data;
+          else if (painted) base = painted;
         }
 
         if (base) setData(base);
         setLoading(false);
         setRefreshing(false);
         onRefreshingChange?.(false);
+
+        // Admin Refresh: live Kissflow in background only — UI already shows mirror/cache.
+        if (forceRefresh && isAdmin && !embed) {
+          void refreshApplicationDashboardLive({ applicationId: appId, environment })
+            .then(() => loadApplicationDashboard({
+              applicationId: appId,
+              environment,
+              period: 'all',
+              skipCache: true,
+              preferCache: true,
+            }))
+            .then((after) => {
+              if (gen !== refreshGenRef.current || !after?.data) return;
+              setData(after.data);
+            })
+            .catch(() => undefined);
+        }
 
         if (!base?.app_users?.length) {
           void loadApplicationAppUsers({ applicationId: appId, environment }).then((roster) => {
@@ -675,14 +691,24 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       const silent = Boolean(opts.silent);
       const gen = inventoryGenRef.current;
       const environment = (app.environment as 'production' | 'development') || 'production';
-      if (forceRefresh) inventoryReadyRef.current = false;
-      if (!silent) setInventoryLoading(true);
+      // Keep previous MIS rows visible while revalidating — never blank the table for live API.
+      if (!silent && !inventoryReadyRef.current) setInventoryLoading(true);
       const inv = await loadApplicationRecordInventory({
         applicationId: appId,
         environment,
-        skipCache: forceRefresh,
-        // Solar forceLive only for Admin explicit refresh (never embed / analytics).
-        forceLive: Boolean(forceRefresh && isAdmin && !embed && isSolarApplicationId(appId)),
+        // Stale-while-revalidate: show client cache first, then mirror network.
+        skipCache: false,
+        preferStale: true,
+        revalidate: forceRefresh || !inventoryReadyRef.current,
+        forceLive: false,
+        onRevalidated: (next) => {
+          if (gen !== inventoryGenRef.current) return;
+          inventoryReadyRef.current = true;
+          setRecordInventory(next.items);
+          setRecordsColumns(next.columns);
+          setRecordsDataSource(next.dataSource);
+          setInventoryLoading(false);
+        },
       });
       if (gen !== inventoryGenRef.current) return;
       if (inv.ok) {
@@ -693,7 +719,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       }
       if (!silent) setInventoryLoading(false);
     },
-    [app, appId, embed, isAdmin],
+    [app, appId],
   );
 
   useEffect(() => {
@@ -708,11 +734,10 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
 
   useEffect(() => {
     if (!refreshNonce) return;
-    inventoryReadyRef.current = false;
     inventoryGenRef.current += 1;
-    setInventoryLoading(true);
+    // Soft refresh: keep old KPI/MIS on screen; revalidate mirror in background.
     void refresh(true);
-    void loadInventory(true);
+    void loadInventory(true, { silent: true });
   }, [refreshNonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

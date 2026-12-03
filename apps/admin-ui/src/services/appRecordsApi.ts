@@ -45,7 +45,8 @@ export type AppRecordsResponse = {
 
 const APP_RECORDS_CACHE_PREFIX = 'refex:app-records:v18';
 const APP_RECORDS_CACHE_STALE_MS = 5 * 60 * 1000;
-const APP_RECORDS_CACHE_MAX_MS = 30 * 60 * 1000;
+/** Keep MIS/records on screen across longer gaps — mirror revalidate refreshes quietly. */
+const APP_RECORDS_CACHE_MAX_MS = 7 * 24 * 60 * 60 * 1000;
 
 type AppRecordsCacheEntry = { ts: number; data: AppRecordsResponse };
 
@@ -181,14 +182,27 @@ export async function loadApplicationRecords(opts: {
 
 const INVENTORY_PAGE = 2000;
 
-/** One-time full inventory for client-side dashboard filters (single request from engagement cache). */
+/** One-time full inventory for client-side dashboard filters (mirror/cache — not live Kissflow). */
 export async function loadApplicationRecordInventory(opts: {
   applicationId: string;
   environment: KissflowApplication['environment'] | string;
   skipCache?: boolean;
+  /** Prefer stale client cache even after STALE_MS. */
+  preferStale?: boolean;
+  /**
+   * When true with a warm client cache: return stale rows immediately and refresh
+   * mirror in the background (does not block the UI on network).
+   */
+  revalidate?: boolean;
   forceLive?: boolean;
+  /** Called when a background revalidate finishes with newer rows. */
+  onRevalidated?: (next: {
+    items: AppRecordRow[];
+    columns: AppRecordColumn[];
+    dataSource?: string;
+  }) => void;
 }): Promise<
-  | { ok: true; items: AppRecordRow[]; columns: AppRecordColumn[]; dataSource?: string }
+  | { ok: true; items: AppRecordRow[]; columns: AppRecordColumn[]; dataSource?: string; fromCache?: boolean }
   | { ok: false; error: string }
 > {
   const appId = String(opts.applicationId || '').trim();
@@ -198,99 +212,129 @@ export async function loadApplicationRecordInventory(opts: {
     offset: 0,
   }) + '|inventory';
 
-  if (!opts.skipCache) {
-    const cached = readRecordsCache(appId, inventoryKey, false);
-    if (cached?.items?.length) {
-      return {
-        ok: true,
-        items: normalizeRecordItems(appId, cached.items),
-        columns: cached.columns || [],
-        dataSource: cached.data_source,
-      };
-    }
-  }
+  const allowStale = opts.preferStale !== false;
+  const cached = !opts.skipCache ? readRecordsCache(appId, inventoryKey, allowStale) : null;
 
-  const params = new URLSearchParams();
-  params.set('environment', toDbEnvironment(opts.environment));
-  params.set('inventory', '1');
-  if (opts.forceLive) params.set('force_live', '1');
-  else params.set('mirror', '1');
+  const fetchMirrorInventory = async (): Promise<
+    | { ok: true; items: AppRecordRow[]; columns: AppRecordColumn[]; dataSource?: string }
+    | { ok: false; error: string }
+  > => {
+    const params = new URLSearchParams();
+    params.set('environment', toDbEnvironment(opts.environment));
+    params.set('inventory', '1');
+    // Live Get-all-items is Admin-only and slow — default mirror for fast landing.
+    if (opts.forceLive) params.set('force_live', '1');
+    else params.set('mirror', '1');
 
-  const path = `/dashboard/application/${encodeURIComponent(appId)}/records?${params.toString()}`;
-  // EMS/travel inventories can exceed 45s on cold/live_cache rebuild; keep client waiting.
-  const result = await apiV1Fetch<AppRecordsResponse>(path, { cache: 'no-store' }, { timeoutMs: 180000 });
+    const path = `/dashboard/application/${encodeURIComponent(appId)}/records?${params.toString()}`;
+    const result = await apiV1Fetch<AppRecordsResponse>(path, { cache: 'no-store' }, { timeoutMs: 90000 });
 
-  const all: AppRecordRow[] = [];
-  let columns: AppRecordColumn[] = [];
-  let dataSource: string | undefined;
+    const all: AppRecordRow[] = [];
+    let columns: AppRecordColumn[] = [];
+    let dataSource: string | undefined;
 
-  if (result.ok && result.data?.items) {
-    all.push(...result.data.items);
-    columns = result.data.columns || [];
-    dataSource = result.data.data_source;
-    const claimed = Number(result.data.inventory_summary?.total || result.data.total || all.length);
-    let offset = all.length;
-    while (offset < claimed) {
-      const page = await loadApplicationRecords({
-        applicationId: appId,
-        environment: opts.environment,
-        limit: INVENTORY_PAGE,
-        offset,
-        skipCache: true,
-        forceLive: false,
-      });
-      if (!page.ok) break;
-      columns = page.data.columns?.length ? page.data.columns : columns;
-      dataSource = page.data.data_source || dataSource;
-      const batch = page.data.items || [];
-      if (!batch.length) break;
-      const seen = new Set(all.map((r) => String(r.id || r.request_id)));
-      let added = 0;
-      for (const row of batch) {
-        const id = String(row.id || row.request_id || '');
-        if (!id || seen.has(id)) continue;
-        seen.add(id);
-        all.push(row);
-        added += 1;
+    if (result.ok && result.data?.items) {
+      all.push(...result.data.items);
+      columns = result.data.columns || [];
+      dataSource = result.data.data_source;
+      const claimed = Number(result.data.inventory_summary?.total || result.data.total || all.length);
+      let offset = all.length;
+      while (offset < claimed) {
+        const page = await loadApplicationRecords({
+          applicationId: appId,
+          environment: opts.environment,
+          limit: INVENTORY_PAGE,
+          offset,
+          skipCache: true,
+          forceLive: false,
+        });
+        if (!page.ok) break;
+        columns = page.data.columns?.length ? page.data.columns : columns;
+        dataSource = page.data.data_source || dataSource;
+        const batch = page.data.items || [];
+        if (!batch.length) break;
+        const seen = new Set(all.map((r) => String(r.id || r.request_id)));
+        let added = 0;
+        for (const row of batch) {
+          const id = String(row.id || row.request_id || '');
+          if (!id || seen.has(id)) continue;
+          seen.add(id);
+          all.push(row);
+          added += 1;
+        }
+        if (!added) break;
+        offset = all.length;
       }
-      if (!added) break;
-      offset = all.length;
-    }
-  } else {
-    let offset = 0;
-    let total = Infinity;
-    while (offset < total) {
-      const page = await loadApplicationRecords({
-        applicationId: appId,
-        environment: opts.environment,
-        limit: INVENTORY_PAGE,
-        offset,
-        skipCache: opts.skipCache || opts.forceLive,
-        forceLive: opts.forceLive && offset === 0,
-      });
-      if (!page.ok) {
-        if (all.length) break;
-        return { ok: false, error: page.error };
+    } else {
+      let offset = 0;
+      let total = Infinity;
+      while (offset < total) {
+        const page = await loadApplicationRecords({
+          applicationId: appId,
+          environment: opts.environment,
+          limit: INVENTORY_PAGE,
+          offset,
+          skipCache: true,
+          forceLive: Boolean(opts.forceLive && offset === 0),
+        });
+        if (!page.ok) {
+          if (all.length) break;
+          return { ok: false, error: page.error };
+        }
+        columns = page.data.columns?.length ? page.data.columns : columns;
+        dataSource = page.data.data_source;
+        all.push(...(page.data.items || []));
+        total = Number(page.data.total || all.length);
+        offset += INVENTORY_PAGE;
+        if (!page.data.items?.length) break;
       }
-      columns = page.data.columns?.length ? page.data.columns : columns;
-      dataSource = page.data.data_source;
-      all.push(...(page.data.items || []));
-      total = Number(page.data.total || all.length);
-      offset += INVENTORY_PAGE;
-      if (!page.data.items?.length) break;
     }
-  }
 
-  const payload: AppRecordsResponse = {
-    application_id: appId,
-    environment: toDbEnvironment(opts.environment),
-    data_source: dataSource,
-    total: all.length,
-    limit: all.length,
-    offset: 0,
-    columns,
-    items: all,
+    const payload: AppRecordsResponse = {
+      application_id: appId,
+      environment: toDbEnvironment(opts.environment),
+      data_source: dataSource,
+      total: all.length,
+      limit: all.length,
+      offset: 0,
+      columns,
+      items: all,
+    };
+    writeRecordsCache(appId, inventoryKey, payload);
+    return {
+      ok: true,
+      items: normalizeRecordItems(appId, all),
+      columns,
+      dataSource,
+    };
   };
-  writeRecordsCache(appId, inventoryKey, payload);
-  return { ok: true, items: normalizeRecordItems(appId, all), columns, dataSource };
+
+  if (cached?.items?.length) {
+    if (opts.revalidate) {
+      void fetchMirrorInventory()
+        .then((fresh) => {
+          if (fresh.ok) opts.onRevalidated?.(fresh);
+        })
+        .catch(() => undefined);
+    }
+    return {
+      ok: true,
+      items: normalizeRecordItems(appId, cached.items),
+      columns: cached.columns || [],
+      dataSource: cached.data_source,
+      fromCache: true,
+    };
+  }
+
+  const fresh = await fetchMirrorInventory();
+  if (!fresh.ok && cached?.items?.length) {
+    return {
+      ok: true,
+      items: normalizeRecordItems(appId, cached.items),
+      columns: cached.columns || [],
+      dataSource: cached.data_source,
+      fromCache: true,
+    };
+  }
+  return fresh;
 }

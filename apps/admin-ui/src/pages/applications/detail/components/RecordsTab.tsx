@@ -17,7 +17,6 @@ import EmbedKpiCard, { NE_KPI_GRID_CLASS } from '@/components/feature/EmbedKpiCa
 import type { KissflowApplication } from '@/mocks/applications';
 import { resolveBackendApplicationId } from '@/services/applicationsApi';
 import { isBackendApiMode } from '@/services/backendApi';
-import { useAuth } from '@/hooks/AuthContext';
 import {
   loadApplicationRecordInventory,
   type AppRecordsResponse,
@@ -117,7 +116,6 @@ export default function RecordsTab({ app, embed = false }: Props) {
   const { id: routeAppId } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
   const embedReturnTo = readEmbedReturnUrl(searchParams);
-  const { isAdmin } = useAuth();
   const [data, setData] = useState<AppRecordsResponse | null>(null);
   const [inventory, setInventory] = useState<AppRecordsResponse['items']>([]);
   const [recordColumns, setRecordColumns] = useState<AppRecordsResponse['columns']>([]);
@@ -181,29 +179,43 @@ export default function RecordsTab({ app, embed = false }: Props) {
     let cancelled = false;
     setLoading(true);
     setError('');
+    // Stale-while-revalidate: show client cache immediately; never wait on live Kissflow.
     loadApplicationRecordInventory({
       applicationId: backendAppId,
       environment: app.environment,
-      skipCache: refreshKey > 0,
-      forceLive: refreshKey > 0 && isAdmin && !embed,
+      skipCache: false,
+      preferStale: true,
+      revalidate: true,
+      forceLive: false,
+      onRevalidated: (next) => {
+        if (cancelled) return;
+        setInventory(next.items);
+        setRecordColumns(next.columns);
+        setInventoryReady(true);
+        setLoading(false);
+        setRefreshing(false);
+      },
     }).then((result) => {
       if (cancelled) return;
       if (!result.ok) {
         setError(result.error || 'Failed to load records');
-        setInventory([]);
-        setRecordColumns([]);
+        if (!inventoryReady) {
+          setInventory([]);
+          setRecordColumns([]);
+        }
       } else {
         setInventory(result.items);
         setRecordColumns(result.columns);
+        setInventoryReady(true);
       }
-      setInventoryReady(true);
       setLoading(false);
       setRefreshing(false);
     });
     return () => {
       cancelled = true;
     };
-  }, [backendAppId, app.environment, refreshKey, isAdmin, embed]);
+    // inventoryReady intentionally omitted — only used to avoid clearing a warm table on error.
+  }, [backendAppId, app.environment, refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const stampedInventory = useMemo(
     () => stampRecordsWithAssigneeCompany(inventory, [], { itsmCompanyMode }),
