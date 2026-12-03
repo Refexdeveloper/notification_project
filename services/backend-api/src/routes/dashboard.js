@@ -108,6 +108,17 @@ router.post('/refresh', async (req, res) => {
     return fail(res, req.correlationId, 'UNAUTHENTICATED', err.message, 401);
   }
 
+  // Production: reject embed/dev stub for live Kissflow writes (CEO embed may still GET mirror).
+  if (process.env.NODE_ENV === 'production' && session.source === 'dev_stub') {
+    return fail(
+      res,
+      req.correlationId,
+      'UNAUTHENTICATED',
+      'Sign in with an Admin account to refresh live Kissflow data',
+      401,
+    );
+  }
+
   // Live Kissflow refresh is Admin-only; analytics/viewer use kissflow_mirror.
   if (!isAdminRole(session.role)) {
     return fail(
@@ -291,9 +302,13 @@ router.get('/application/:applicationId/records', async (req, res) => {
     }
 
     const session = await sessionOrNull(req);
-    const adminLive = session && isAdminRole(session.role);
+    const adminLive = Boolean(
+      session
+      && isAdminRole(session.role)
+      && !(process.env.NODE_ENV === 'production' && session.source === 'dev_stub'),
+    );
     const wantLive = req.query.force_live === '1' || req.query.live === '1';
-    // Non-admin never hits Kissflow for records — mirror / snapshot only.
+    // Non-admin / stub never hits Kissflow for records — mirror / snapshot only.
     const forceLive = Boolean(adminLive && wantLive);
     const mirrorOff =
       String(req.query.mirror || '').toLowerCase() === '0'

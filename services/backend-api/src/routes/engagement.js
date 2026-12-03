@@ -353,7 +353,11 @@ router.get('/', async (req, res) => {
 
   const liveRefresh = String(req.query.refresh || '').toLowerCase() === 'live';
   const session = await sessionOrNull(req);
-  const adminLive = Boolean(session && isAdminRole(session.role));
+  // Production stub is for mirror/CEO GET only — never live Kissflow pulls.
+  const realAdmin =
+    Boolean(session && isAdminRole(session.role))
+    && !(process.env.NODE_ENV === 'production' && session.source === 'dev_stub');
+  const adminLive = realAdmin;
 
   const mapLiveUsers = (live) =>
     (live.users || []).map((row) => ({
