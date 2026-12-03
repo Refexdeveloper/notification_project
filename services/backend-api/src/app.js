@@ -28,6 +28,7 @@ const accessInventoryRoutes = require('./routes/accessInventory');
 const externalApisRoutes = require('./routes/externalApis');
 const databaseRoutes = require('./routes/database');
 const commentMailRoutes = require('./routes/commentMail');
+const cronControlRoutes = require('./routes/cronControl');
 
 function createApp() {
   const app = express();
@@ -46,6 +47,7 @@ function createApp() {
   api.use('/access', accessInventoryRoutes);
   api.use('/external-apis', externalApisRoutes);
   api.use('/ops', opsRoutes);
+  api.use('/cron-control', cronControlRoutes);
   api.use('/applications', applicationsRoutes);
   api.use('/applications/:applicationId/engagement', engagementRoutes);
   api.use('/applications/:applicationId/templates', templatesRoutes);

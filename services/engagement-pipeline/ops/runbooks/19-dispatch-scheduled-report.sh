@@ -121,6 +121,107 @@ else
   export BCC="${BCC_LIST}"
 fi
 
+# T-10m readiness gate: if mirror/snapshot has no data, do not send mail.
+# Test sends always bypass. Intentionally exits 0 so Cloud Scheduler does not retry.
+enforce_mail_data_gate() {
+  if [[ "${TEST_SEND:-false}" == "true" ]]; then
+    log "Mail data gate skipped (test send)"
+    return 0
+  fi
+  if [[ "${SKIP_MAIL_DATA_GATE:-}" == "true" ]]; then
+    log "Mail data gate skipped (SKIP_MAIL_DATA_GATE=true)"
+    return 0
+  fi
+
+  local day
+  day="$(TZ=Asia/Kolkata date +%F)"
+  local gate_json=""
+  local allow_send="true"
+  local gate_reason=""
+  local psql_conn="host=${PGHOST:-localhost} port=${PGPORT:-5432} dbname=${PGDATABASE} user=${PGUSER}"
+
+  # Ensure gate table exists in Postgres (no separate SQL migration).
+  psql "${psql_conn}" -v ON_ERROR_STOP=1 -c "
+    CREATE TABLE IF NOT EXISTS engagement_reporting.mail_send_gate (
+      report_schedule_id   uuid NOT NULL
+        REFERENCES engagement_reporting.report_schedule (report_schedule_id) ON DELETE CASCADE,
+      day                  date NOT NULL,
+      environment          text NOT NULL DEFAULT 'production',
+      allow_send           boolean NOT NULL,
+      reason               text,
+      mirror_item_count    integer NOT NULL DEFAULT 0,
+      snapshot_item_count  integer NOT NULL DEFAULT 0,
+      checked_at           timestamptz NOT NULL DEFAULT now(),
+      report_run_id        text,
+      PRIMARY KEY (report_schedule_id, day, environment)
+    );
+  " >/dev/null 2>&1 || true
+
+  gate_json="$(psql "${psql_conn}" -t -A -c "
+    SELECT row_to_json(g)::text
+    FROM engagement_reporting.mail_send_gate g
+    WHERE g.report_schedule_id = '${SCHEDULE_ID}'::uuid
+      AND g.environment = '${ENVIRONMENT:-production}'
+      AND g.day = '${day}'::date
+    LIMIT 1;
+  " 2>/dev/null | tr -d '\r' || true)"
+
+  if [[ -n "${gate_json}" ]]; then
+    allow_send="$(printf '%s' "${gate_json}" | jq -r '.allow_send // true')"
+    gate_reason="$(printf '%s' "${gate_json}" | jq -r '.reason // empty')"
+  fi
+
+  # Live re-check in case T-10m job missed or data appeared/disappeared.
+  local mirror_n=0
+  local snap_n=0
+  mirror_n="$(psql "host=${PGHOST:-localhost} port=${PGPORT:-5432} dbname=${PGDATABASE} user=${PGUSER}" -t -A -c "
+    SELECT COUNT(*)::text
+    FROM kissflow_mirror.item
+    WHERE environment = '${ENVIRONMENT:-production}'
+      AND application_id = '${APPLICATION_ID}'
+      AND is_deleted = false
+      $( [[ -n "${PROCESS_ID}" ]] && printf "AND process_id = '%s'" "${PROCESS_ID}" )
+  " 2>/dev/null | tr -d '[:space:]' || echo 0)"
+  snap_n="$(psql "host=${PGHOST:-localhost} port=${PGPORT:-5432} dbname=${PGDATABASE} user=${PGUSER}" -t -A -c "
+    SELECT COALESCE(SUM(item_record_count), 0)::text
+    FROM engagement_reporting.snapshot_run
+    WHERE environment = '${ENVIRONMENT:-production}'
+      AND application_id = '${APPLICATION_ID}'
+      AND status NOT IN ('IN_PROGRESS', 'PENDING', 'FAILED')
+      AND (load_completed_at AT TIME ZONE 'Asia/Kolkata')::date
+          >= (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::date - 2
+      $( [[ -n "${PROCESS_ID}" ]] && printf "AND process_id = '%s'" "${PROCESS_ID}" )
+  " 2>/dev/null | tr -d '[:space:]' || echo 0)"
+  [[ "${mirror_n}" =~ ^[0-9]+$ ]] || mirror_n=0
+  [[ "${snap_n}" =~ ^[0-9]+$ ]] || snap_n=0
+
+  if [[ "${allow_send}" == "false" || ( "${mirror_n}" -eq 0 && "${snap_n}" -eq 0 ) ]]; then
+    local reason="${gate_reason:-No data available 10 minutes before send — mail suppressed}"
+    if [[ "${mirror_n}" -eq 0 && "${snap_n}" -eq 0 ]]; then
+      reason="No data available 10 minutes before send — mail suppressed (mirror=${mirror_n}, snapshot_items=${snap_n})"
+    fi
+    log "SKIPPED SEND: ${reason}"
+
+    local backend="${BACKEND_URL:-${BACKEND_API_URL:-}}"
+    local token="${INCREMENTAL_SYNC_TOKEN:-}"
+    if [[ -n "${backend}" && -n "${token}" ]]; then
+      curl -sS -m 60 -X POST \
+        "${backend}/api/v1/ops/mail-readiness?environment=${ENVIRONMENT:-production}&schedule_id=${SCHEDULE_ID}&token=${token}" \
+        -H "Content-Type: application/json" \
+        -H "X-Sync-Token: ${token}" \
+        -d "{\"environment\":\"${ENVIRONMENT:-production}\",\"schedule_id\":\"${SCHEDULE_ID}\"}" \
+        >/tmp/ne-mail-readiness.json 2>/tmp/ne-mail-readiness.err || true
+    fi
+
+    printf '\nSKIPPED: %s\n' "${reason}"
+    exit 0
+  fi
+
+  log "Mail data gate OK (mirror=${mirror_n}, snapshot_items=${snap_n})"
+}
+
+enforce_mail_data_gate
+
 # After Kissflow → engagement_reporting ingest, refresh kissflow_mirror for analytics + mail plane.
 # Prefer backend-api ops (has mirrorStore). Non-fatal if unreachable — T-2h / 05:30 jobs still reconcile.
 apply_kissflow_mirror_for_mail() {

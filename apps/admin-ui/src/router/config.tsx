@@ -10,6 +10,7 @@ import TemplateDetailPage from "@/pages/templates/detail/page";
 import SchedulersPage from "@/pages/schedulers/page";
 import SchedulerDetailPage from "@/pages/schedulers/detail/page";
 import SchedulesPage from "@/pages/schedules/page";
+import CronControlPage from "@/pages/cron-control/page";
 import { isBackendApiMode } from "@/services/backendApi";
 import HistoryPage from "@/pages/history/page";
 import LogsPage from "@/pages/logs/page";
@@ -67,6 +68,10 @@ const routes: RouteObject[] = [
   {
     path: "/schedules",
     element: isBackendApiMode() ? <SchedulesPage /> : <Navigate to="/schedulers" replace />,
+  },
+  {
+    path: "/cron-control",
+    element: isBackendApiMode() ? <CronControlPage /> : <Navigate to="/schedulers" replace />,
   },
   {
     path: "/history",

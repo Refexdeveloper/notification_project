@@ -70,6 +70,11 @@ function presyncJobNameFor(scheduleId) {
   return `ne-presync-${sid || 'schedule'}`;
 }
 
+function readinessJobNameFor(scheduleId) {
+  const sid = String(scheduleId || '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 26);
+  return `ne-ready-${sid || 'schedule'}`;
+}
+
 /**
  * Shift a 5-field cron expression back by `hours` (default 2) for mail T-2h pre-sync.
  * Supports common forms: "M H * * *", "M H * * D", "M H/…".
@@ -92,6 +97,50 @@ function shiftCronHoursBack(cronExpression, hours = 2) {
   }
   const hour = (Number(hourField) - hours + 24) % 24;
   return [minute, String(hour), ...parts.slice(2)].join(' ');
+}
+
+/**
+ * Shift a 5-field cron back by `minutes` (default 10) for mail readiness check.
+ * Only supports numeric minute + numeric hour (or comma-separated hours).
+ */
+function shiftCronMinutesBack(cronExpression, minutes = 10) {
+  const parts = String(cronExpression || '').trim().split(/\s+/);
+  if (parts.length < 5) return null;
+  const minuteField = parts[0];
+  const hourField = parts[1];
+  if (!/^\d+$/.test(minuteField)) return null;
+
+  const shiftOne = (hourStr) => {
+    if (!/^\d+$/.test(hourStr)) return null;
+    let minute = Number(minuteField) - minutes;
+    let hour = Number(hourStr);
+    while (minute < 0) {
+      minute += 60;
+      hour = (hour - 1 + 24) % 24;
+    }
+    return { minute, hour };
+  };
+
+  if (/^\d+$/.test(hourField)) {
+    const shifted = shiftOne(hourField);
+    if (!shifted) return null;
+    return [String(shifted.minute), String(shifted.hour), ...parts.slice(2)].join(' ');
+  }
+
+  if (/^\d+(,\d+)*$/.test(hourField)) {
+    const hours = hourField.split(',');
+    const shiftedHours = [];
+    let minuteOut = null;
+    for (const h of hours) {
+      const shifted = shiftOne(h);
+      if (!shifted) return null;
+      minuteOut = shifted.minute;
+      shiftedHours.push(String(shifted.hour));
+    }
+    return [String(minuteOut), shiftedHours.join(','), ...parts.slice(2)].join(' ');
+  }
+
+  return null;
 }
 
 /** Stable Cloud Scheduler job names for apps created before PostgreSQL schedule IDs. */
@@ -296,6 +345,70 @@ async function syncScheduleCloudJob(row) {
     };
   }
 
+  let readiness = null;
+  const readinessCron = shiftCronMinutesBack(cron, 10);
+  if (readinessCron && BACKEND_API_URL) {
+    const readinessName = readinessJobNameFor(scheduleId);
+    const readinessResource = `${parent}/jobs/${readinessName}`;
+    const readinessUri =
+      `${BACKEND_API_URL}/api/v1/ops/mail-readiness`
+      + `?environment=production&schedule_id=${encodeURIComponent(scheduleId)}`
+      + `&token=${encodeURIComponent(INCREMENTAL_SYNC_TOKEN)}`;
+    const readinessBody = {
+      name: readinessResource,
+      schedule: readinessCron,
+      timeZone: timezone,
+      attemptDeadline: '300s',
+      httpTarget: {
+        uri: readinessUri,
+        httpMethod: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Sync-Token': INCREMENTAL_SYNC_TOKEN,
+        },
+        body: Buffer.from(
+          JSON.stringify({
+            environment: 'production',
+            schedule_id: scheduleId,
+          }),
+        ).toString('base64'),
+      },
+    };
+
+    let readinessAction = 'updated';
+    try {
+      await schedulerFetch(`${readinessResource}`, { method: 'GET', token });
+      await schedulerFetch(
+        `${readinessResource}?updateMask=schedule,timeZone,httpTarget,attemptDeadline`,
+        { method: 'PATCH', body: readinessBody, token },
+      );
+    } catch (err) {
+      if (err.status === 404) {
+        await schedulerFetch(`${parent}/jobs`, {
+          method: 'POST',
+          body: readinessBody,
+          token,
+        });
+        readinessAction = 'created';
+      } else {
+        throw err;
+      }
+    }
+
+    if (isActive) {
+      await schedulerFetch(`${readinessResource}:resume`, { method: 'POST', body: {}, token });
+    } else {
+      await schedulerFetch(`${readinessResource}:pause`, { method: 'POST', body: {}, token });
+    }
+
+    readiness = {
+      job_name: readinessName,
+      action: readinessAction,
+      schedule: readinessCron,
+      state: isActive ? 'ENABLED' : 'PAUSED',
+    };
+  }
+
   return {
     ok: true,
     job_name: jobName,
@@ -304,6 +417,7 @@ async function syncScheduleCloudJob(row) {
     schedule: cron,
     timezone,
     mail_presync: presync,
+    mail_readiness: readiness,
   };
 }
 
@@ -313,6 +427,8 @@ module.exports = {
   knownCloudJobName,
   resolveLegacySchedulerId,
   shiftCronHoursBack,
+  shiftCronMinutesBack,
   presyncJobNameFor,
+  readinessJobNameFor,
   SCHEDULE_CLOUD_JOB_NAMES,
 };
