@@ -1,3 +1,5 @@
+import type { AppRecordColumn } from '@/services/appRecordsApi';
+
 /**
  * Solar Operation vs Finance by workflow step (not department / cost center).
  *
@@ -12,6 +14,19 @@
  * Keep in sync with services/backend-api/src/lib/dashboardDisplay.js
  * and engagement-pipeline count-solar-pack-kpis.js (scheduled HTML).
  */
+
+export const SOLAR_DASH_COLUMNS: AppRecordColumn[] = [
+  { id: 'request_id', label: 'Req ID' },
+  { id: 'expense_type', label: 'Expense type' },
+  { id: 'subject', label: 'Site name' },
+  { id: 'requested_by', label: 'Requester' },
+  { id: 'current_step', label: 'Current step' },
+  { id: 'status', label: 'Status' },
+  { id: 'entity', label: 'Entity' },
+  { id: 'company_name', label: 'Company name' },
+  { id: 'created_at', label: 'Created' },
+  { id: 'sla', label: 'SLA' },
+];
 
 export type SolarCategory = 'Operation' | 'Finance';
 
@@ -275,6 +290,32 @@ export function isSolarSlaBreached(
     return false;
   }
   return due < nowMs;
+}
+
+export function solarSlaDisplay(
+  row: Parameters<typeof isSolarSlaBreached>[0],
+  nowMs: number = Date.now(),
+): { primary: string; state: 'breached' | 'ok' } {
+  const due = solarDeadlineMs(row);
+  if (!isSolarSlaBreached(row, nowMs)) {
+    return { primary: Number.isFinite(due) ? 'On track' : '', state: 'ok' };
+  }
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const from = Date.parse(`${fmt.format(new Date(due))}T00:00:00Z`);
+  const to = Date.parse(`${fmt.format(new Date(nowMs))}T00:00:00Z`);
+  const days = Number.isFinite(from) && Number.isFinite(to)
+    ? Math.round((to - from) / 86_400_000)
+    : 0;
+  if (days <= 0) return { primary: 'Breached · today', state: 'breached' };
+  return {
+    primary: `Breached · ${days} ${days === 1 ? 'day' : 'days'}`,
+    state: 'breached',
+  };
 }
 
 export function countSolarSlaBreached(
