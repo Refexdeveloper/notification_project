@@ -88,6 +88,28 @@ export function isEmsSlaBreached(row: AppRecordRow, nowMs: number = Date.now()):
   return due < nowMs;
 }
 
+export function emsSlaDisplay(row: AppRecordRow, nowMs: number = Date.now()): {
+  primary: string;
+  state: 'breached' | 'ok';
+} {
+  const due = toMs(row.expected_at ?? row.deadline ?? row.Deadline);
+  if (!Number.isFinite(due)) return { primary: '', state: 'ok' };
+  if (!isEmsSlaBreached(row, nowMs)) return { primary: 'On track', state: 'ok' };
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const from = Date.parse(`${fmt.format(new Date(due))}T00:00:00Z`);
+  const to = Date.parse(`${fmt.format(new Date(nowMs))}T00:00:00Z`);
+  const days = Number.isFinite(from) && Number.isFinite(to)
+    ? Math.round((to - from) / 86_400_000)
+    : 0;
+  if (days <= 0) return { primary: 'Breached · today', state: 'breached' };
+  return { primary: `Breached · ${days} ${days === 1 ? 'day' : 'days'}`, state: 'breached' };
+}
+
 export function countEmsSlaBreached(rows: AppRecordRow[], nowMs: number = Date.now()): number {
   return (rows || []).filter((row) => isEmsSlaBreached(row, nowMs)).length;
 }

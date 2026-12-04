@@ -218,6 +218,18 @@ describe('itsmSlaDisplay', () => {
     }, new Date('2026-10-03T00:00:00Z'));
     expect(sla.primary).toBe('On track');
   });
+
+  it('approval steps never breach while open even when past budget', () => {
+    const sla = itsmSlaDisplay({
+      id: '6',
+      status: 'open',
+      form_status: 'Pending Approval',
+      current_step: 'L1 Approval',
+      created_at: '2026-10-01T00:00:00Z',
+      closure_minutes: 60,
+    }, new Date('2026-10-03T00:00:00Z'));
+    expect(sla.primary).toBe('On track');
+  });
 });
 
 describe('itsmTicketName', () => {
