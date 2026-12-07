@@ -78,7 +78,7 @@ export function applicationDetailTabsForEmbed(applicationId?: string): AppDetail
 }
 
 /** Backend-only sidebar routes (PostgreSQL); prototype mode keeps its own Schedules page. */
-const BACKEND_ONLY_NAV_IDS = new Set(['schedules', 'cron-control']);
+const BACKEND_ONLY_NAV_IDS = new Set(['schedules', 'sync-logs']);
 
 /** Analytics role: dashboards / apps / MIS records / users only — no credentials or schedulers. */
 const ANALYTICS_NAV_IDS = new Set(['dashboard', 'applications', 'database', 'users', 'history']);

@@ -1,29 +1,81 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CalendarClock, Search } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  CalendarClock,
+  ChevronDown,
+  ChevronRight,
+  Mail,
+  Search,
+} from 'lucide-react';
 import Layout from '@/components/feature/Layout';
 import type { KissflowApplication } from '@/mocks/applications';
 import type { ReportScheduler } from '@/stores/reportSchedulers';
-import { loadApplicationsFromBackend } from '@/services/applicationsApi';
-import { describeBackendSchedule, loadSchedulesFromBackend } from '@/services/reportsApi';
+import { loadApplicationsFromBackend, resolveBackendApplicationId } from '@/services/applicationsApi';
+import {
+  describeBackendSchedule,
+  loadScheduleHistoryFromBackend,
+  loadSchedulesFromBackend,
+  type ScheduleHistoryItem,
+} from '@/services/reportsApi';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Input } from '@/components/ui/Input';
-import ScheduleRecipientsEditor from '@/pages/schedules/components/ScheduleRecipientsEditor';
 
 type StatusFilter = 'all' | 'active' | 'paused';
 
 const statusChip = (status: ReportScheduler['status']) =>
   status === 'active' ? 'chip-success' : 'chip-muted';
 
-/** Every HTML report schedule across applications — To / Cc / Bcc only. */
+function emailList(values: string[]): string {
+  return values.length ? values.join(', ') : 'None';
+}
+
+function lastStatusLabel(item?: ScheduleHistoryItem | null): string {
+  if (!item) return 'No send yet';
+  if (item.status === 'delivered') return 'Last send delivered';
+  if (item.status === 'failed' || item.status === 'partial') {
+    return item.recovered ? 'Earlier send failed' : 'Last send failed';
+  }
+  return 'Send in progress';
+}
+
+/** Application-grouped schedule board: timings, recipients, template, history, send now. */
 export default function SchedulesPage() {
+  const navigate = useNavigate();
   const [apps, setApps] = useState<KissflowApplication[]>([]);
   const [schedules, setSchedules] = useState<ReportScheduler[]>([]);
+  const [historyById, setHistoryById] = useState<Record<string, ScheduleHistoryItem[]>>({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [search, setSearch] = useState('');
-  const [appFilter, setAppFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [selectedId, setSelectedId] = useState('');
+  const [openApps, setOpenApps] = useState<Record<string, boolean>>({});
+
+  const reloadSchedules = async (list = apps) => {
+    const results = await Promise.all(list.map((app) => loadSchedulesFromBackend(app)));
+    const all: ReportScheduler[] = [];
+    const errors: string[] = [];
+    results.forEach((result, i) => {
+      all.push(...result.schedulers);
+      if (result.error) errors.push(`${list[i].displayName || list[i].name}: ${result.error}`);
+    });
+    all.sort((a, b) => a.name.localeCompare(b.name));
+    setSchedules(all);
+    return { all, errors };
+  };
+
+  const loadHistoryFor = async (list: ReportScheduler[], appList: KissflowApplication[]) => {
+    const appById = new Map(appList.map((app) => [app.id, app]));
+    const next: Record<string, ScheduleHistoryItem[]> = {};
+    await Promise.all(
+      list.map(async (schedule) => {
+        const app = appById.get(schedule.applicationId);
+        if (!app) return;
+        const result = await loadScheduleHistoryFromBackend(app, schedule.id);
+        next[schedule.id] = result.items;
+      }),
+    );
+    setHistoryById(next);
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -33,52 +85,69 @@ export default function SchedulesPage() {
       if (cancelled) return;
       const list = appsResult.applications || [];
       setApps(list);
-      const errors: string[] = appsResult.error ? [appsResult.error] : [];
-      const results = await Promise.all(list.map((app) => loadSchedulesFromBackend(app)));
+      setOpenApps(Object.fromEntries(list.map((app) => [app.id, true])));
+      const { all, errors } = await reloadSchedules(list);
       if (cancelled) return;
-      const all: ReportScheduler[] = [];
-      results.forEach((result, i) => {
-        all.push(...result.schedulers);
-        if (result.error) errors.push(`${list[i].displayName || list[i].name}: ${result.error}`);
-      });
-      all.sort((a, b) => a.name.localeCompare(b.name));
-      setSchedules(all);
+      if (appsResult.error) errors.unshift(appsResult.error);
       setLoadError(errors.join(' · '));
       setLoading(false);
+      void loadHistoryFor(all, list);
     });
     return () => {
       cancelled = true;
     };
+    // Initial load only. Later refreshes call reloadSchedules / loadHistoryFor directly.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const appById = useMemo(() => new Map(apps.map((a) => [a.id, a])), [apps]);
-  const appName = (id: string) => appById.get(id)?.displayName || appById.get(id)?.name || 'App';
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return schedules.filter((s) => {
-      if (appFilter && s.applicationId !== appFilter) return false;
       if (statusFilter !== 'all' && s.status !== statusFilter) return false;
       if (!q) return true;
-      return [s.name, s.templateName, ...s.recipients, ...s.cc, ...(s.bcc || [])]
+      const appName = appById.get(s.applicationId)?.displayName || appById.get(s.applicationId)?.name || '';
+      return [s.name, s.templateName, appName, ...s.recipients, ...s.cc, ...(s.bcc || [])]
         .some((v) => String(v || '').toLowerCase().includes(q));
     });
-  }, [schedules, search, appFilter, statusFilter]);
+  }, [schedules, search, statusFilter, appById]);
 
-  const selected = schedules.find((s) => s.id === selectedId) || null;
-  const selectedApp = selected ? appById.get(selected.applicationId) || null : null;
-
-  const handleSaved = (next: ReportScheduler) => {
-    setSchedules((prev) => prev.map((s) => (s.id === next.id ? { ...s, ...next } : s)));
-  };
+  const grouped = useMemo(() => {
+    const byApp = new Map<string, ReportScheduler[]>();
+    filtered.forEach((schedule) => {
+      const list = byApp.get(schedule.applicationId) || [];
+      list.push(schedule);
+      byApp.set(schedule.applicationId, list);
+    });
+    const withSchedules = new Set(schedules.map((s) => s.applicationId));
+    const uniqueApps: KissflowApplication[] = [];
+    const seenBackend = new Map<string, number>();
+    apps.forEach((app) => {
+      const key = resolveBackendApplicationId(app);
+      const existingIndex = seenBackend.get(key);
+      if (existingIndex == null) {
+        seenBackend.set(key, uniqueApps.length);
+        uniqueApps.push(app);
+        return;
+      }
+      const existing = uniqueApps[existingIndex];
+      if (!withSchedules.has(existing.id) && withSchedules.has(app.id)) {
+        uniqueApps[existingIndex] = app;
+      }
+    });
+    return uniqueApps
+      .map((app) => ({
+        app,
+        schedules: byApp.get(app.id) || [],
+      }))
+      .filter((group) => group.schedules.length > 0 || (!search.trim() && statusFilter === 'all' && !withSchedules.size));
+  }, [apps, filtered, schedules, search, statusFilter]);
 
   return (
     <Layout breadcrumbs={[{ label: 'Home', path: '/applications' }, { label: 'Schedules' }]}>
       <div className="mb-6">
         <h1 className="page-title">Schedules</h1>
-        <p className="page-subtitle">
-          Every HTML report schedule across applications. Open one to edit its To, Cc and Bcc.
-        </p>
       </div>
 
       {loadError && (
@@ -92,23 +161,10 @@ export default function SchedulesPage() {
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search name, template or email…"
+            placeholder="Search application, schedule, template or email…"
             leftSlot={<Search className="w-4 h-4" />}
           />
         </div>
-        <select
-          value={appFilter}
-          onChange={(e) => setAppFilter(e.target.value)}
-          className="field-input !h-11 w-full sm:!w-auto sm:min-w-[200px]"
-          aria-label="Application"
-        >
-          <option value="">All applications</option>
-          {apps.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.displayName || a.name}
-            </option>
-          ))}
-        </select>
         <div className="flex items-center gap-1 glass rounded-[14px] p-1 self-start">
           {(['all', 'active', 'paused'] as const).map((s) => (
             <button
@@ -125,64 +181,104 @@ export default function SchedulesPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_420px] gap-5 items-start">
-        {selected && selectedApp ? (
-          <div className="order-first xl:order-last xl:sticky xl:top-4">
-            <ScheduleRecipientsEditor
-              app={selectedApp}
-              schedule={selected}
-              onSaved={handleSaved}
-              onClose={() => setSelectedId('')}
-            />
-          </div>
-        ) : null}
-
-        <div className="min-w-0">
+      <div className="space-y-3">
           {loading ? (
             <div className="surface p-8 text-center text-sm text-foreground-500">Loading schedules…</div>
-          ) : filtered.length === 0 ? (
+          ) : grouped.length === 0 ? (
             <EmptyState
               variant="schedules"
               title={schedules.length ? 'No schedules for this filter' : 'No schedules yet'}
-              description="Schedules are created from an application's Schedules tab."
+              description="Create a schedule from the application page."
             />
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              {filtered.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => setSelectedId(s.id)}
-                  aria-pressed={s.id === selectedId}
-                  className={`surface p-4 text-left cursor-pointer min-w-0 hover:border-primary-300/70 ${
-                    s.id === selectedId ? 'border-primary-400 ring-1 ring-primary-300' : ''
-                  }`}
-                >
-                  <div className="flex items-start gap-3 min-w-0">
-                    <span className="icon-well shrink-0">
-                      <CalendarClock className="w-4 h-4" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 mb-0.5 flex-wrap">
-                        <h3 className="text-sm font-semibold text-foreground-900 break-words">{s.name}</h3>
-                        <span className={`${statusChip(s.status)} capitalize`}>{s.status}</span>
-                      </div>
-                      <p className="text-xs text-foreground-500 break-words">
-                        {s.templateName} · {describeBackendSchedule(s)}
+            grouped.map(({ app, schedules: appSchedules }) => {
+              const open = openApps[app.id] !== false;
+              return (
+                <section key={app.id} className="surface overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setOpenApps((prev) => ({ ...prev, [app.id]: !open }))}
+                    className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left cursor-pointer hover:bg-background-50"
+                  >
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-semibold text-foreground-900 break-words">
+                        {app.displayName || app.name}
+                      </h2>
+                      <p className="text-[11px] text-foreground-500">
+                        {appSchedules.length} schedule{appSchedules.length === 1 ? '' : 's'}
                       </p>
-                      <div className="flex items-center gap-2 mt-2 text-[11px] text-foreground-500 flex-wrap">
-                        <span className="chip-muted">{appName(s.applicationId)}</span>
-                        <span>To {s.recipients.length}</span>
-                        <span>Cc {s.cc.length}</span>
-                        <span>Bcc {(s.bcc || []).length}</span>
-                      </div>
                     </div>
-                  </div>
-                </button>
-              ))}
-            </div>
+                    {open ? <ChevronDown className="w-4 h-4 text-foreground-400" /> : <ChevronRight className="w-4 h-4 text-foreground-400" />}
+                  </button>
+                  {open && (
+                    <div className="border-t border-background-200 divide-y divide-background-200">
+                      {appSchedules.length === 0 ? (
+                        <p className="px-4 py-3 text-xs text-foreground-500">No schedules on this application.</p>
+                      ) : (
+                        appSchedules.map((schedule) => {
+                          const latest = (historyById[schedule.id] || [])[0] || null;
+                          return (
+                            <div
+                              key={schedule.id}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() => navigate(`/schedules/${encodeURIComponent(schedule.id)}`)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  navigate(`/schedules/${encodeURIComponent(schedule.id)}`);
+                                }
+                              }}
+                              className="w-full text-left px-4 py-3 hover:bg-background-50 cursor-pointer"
+                            >
+                              <div className="flex items-start gap-3 min-w-0">
+                                <span className="icon-well shrink-0">
+                                  <CalendarClock className="w-4 h-4" />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <h3 className="text-sm font-semibold text-foreground-900 break-words">{schedule.name}</h3>
+                                    <span className={`${statusChip(schedule.status)} capitalize`}>{schedule.status}</span>
+                                    <span className={latest?.status === 'failed' && !latest.recovered ? 'chip-warn' : 'chip-muted'}>
+                                      {lastStatusLabel(latest)}
+                                    </span>
+                                  </div>
+                                  <p className="text-xs text-foreground-600 mt-1">{describeBackendSchedule(schedule)}</p>
+                                  <p className="text-[11px] text-foreground-500 mt-1 break-words">
+                                    From: {schedule.fromEmail || 'None'}
+                                  </p>
+                                  <p className="text-[11px] text-foreground-500 break-words">
+                                    To: {emailList(schedule.recipients)}
+                                  </p>
+                                  <p className="text-[11px] text-foreground-500 break-words">
+                                    Cc: {emailList(schedule.cc)} · Bcc: {emailList(schedule.bcc || [])}
+                                  </p>
+                                  <p className="text-[11px] mt-1 flex items-center gap-1.5 flex-wrap">
+                                    <Mail className="w-3 h-3 text-foreground-400" />
+                                    {schedule.templateId ? (
+                                      <Link
+                                        to={`/templates/${encodeURIComponent(schedule.templateId)}?app=${encodeURIComponent(schedule.applicationId)}`}
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="text-primary-700 hover:underline"
+                                      >
+                                        {schedule.templateName}
+                                      </Link>
+                                    ) : (
+                                      <span className="text-foreground-500">{schedule.templateName}</span>
+                                    )}
+                                  </p>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </section>
+              );
+            })
           )}
-        </div>
       </div>
     </Layout>
   );

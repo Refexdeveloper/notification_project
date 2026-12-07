@@ -11,6 +11,7 @@ source "${REPO_ROOT}/ops/runbooks/report-template-lib.sh"
 PGDATABASE="${PGDATABASE:-engagement_reporting}"
 PGUSER="${PGUSER:-postgres}"
 export PGPASSWORD="${PGPASSWORD:-}"
+export PGOPTIONS="-c statement_timeout=600000"
 
 TIMESTAMP="$(date -u +'%Y%m%dT%H%M%SZ')"
 OUTPUT_FILE="${TEMPLATES_DIR}/solar-report-${TIMESTAMP}.html"
@@ -154,7 +155,8 @@ tasks AS (
       ELSE 'operation'
     END AS cat
   FROM engagement_reporting.item i, latest l
-  WHERE i.snapshot_run_id = l.snapshot_run_id
+  WHERE i.environment = 'production'
+    AND i.snapshot_run_id = l.snapshot_run_id
     AND i.process_id = '${SOLAR_PROCESS_ID}'
     AND NOT (
       lower(coalesce(i.process_status, '')) LIKE '%draft%'
@@ -290,6 +292,7 @@ activity AS (
     FROM engagement_reporting.item_assignment ia
     JOIN engagement_reporting.item i
       ON i.instance_id = ia.instance_id AND i.snapshot_at = ia.snapshot_at
+     AND i.environment = 'production'
     WHERE ia.process_id = '${SOLAR_PROCESS_ID}'
       AND ia.principal_type = 'USER'
       AND i.process_status = 'InProgress'
@@ -313,7 +316,8 @@ activity AS (
        AND ia.snapshot_at = i.snapshot_at
        AND ia.principal_type = 'USER'
        AND ia.snapshot_run_id = i.snapshot_run_id
-      WHERE i.process_id = '${SOLAR_PROCESS_ID}'
+      WHERE i.environment = 'production'
+        AND i.process_id = '${SOLAR_PROCESS_ID}'
         AND i.process_status = 'Completed'
         AND i.snapshot_run_id = (SELECT snapshot_run_id FROM latest)
       ORDER BY i.instance_id, ia.principal_id NULLS LAST
@@ -415,7 +419,8 @@ SELECT COALESCE(json_agg(json_build_object(
   'source_payload', COALESCE(i.source_payload, '{}'::jsonb)
 ) ORDER BY i.instance_id), '[]'::json)
 FROM engagement_reporting.item i, latest l
-WHERE i.snapshot_run_id = l.snapshot_run_id
+WHERE i.environment = 'production'
+  AND i.snapshot_run_id = l.snapshot_run_id
   AND i.process_id = '${SOLAR_PROCESS_ID}';
 " | psql "host=${PGHOST:-localhost} port=${PGPORT:-5432} dbname=${PGDATABASE} user=${PGUSER}" | tr -d "\r" | grep -v "^Output format")"
 [[ -n "${SOLAR_ITEMS_JSON}" ]] || SOLAR_ITEMS_JSON='[]'

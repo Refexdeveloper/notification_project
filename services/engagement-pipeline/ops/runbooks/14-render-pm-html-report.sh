@@ -11,6 +11,7 @@ source "${REPO_ROOT}/ops/runbooks/report-template-lib.sh"
 PGDATABASE="${PGDATABASE:-engagement_reporting}"
 PGUSER="${PGUSER:-postgres}"
 export PGPASSWORD="${PGPASSWORD:-}"
+export PGOPTIONS="-c statement_timeout=600000"
 
 TIMESTAMP="$(date -u +'%Y%m%dT%H%M%SZ')"
 OUTPUT_FILE="${TEMPLATES_DIR}/pm-report-${TIMESTAMP}.html"
@@ -78,7 +79,7 @@ mkdir -p "${TEMPLATES_DIR}" "${AUDIT_DIR}"
 
 if [[ "${ENTITY_CODE_MODE}" == "ril_rmc" ]]; then
   log "RIL_RMC PM fast path — seed template, RMC entity code or RMC project, live Kissflow KPIs"
-  export PGOPTIONS="-c statement_timeout=60000"
+  export PGOPTIONS="-c statement_timeout=600000"
   PM_SUMMARY_JSON="$(psql "host=${PGHOST:-localhost} port=${PGPORT:-5432} dbname=${PGDATABASE} user=${PGUSER}" -t -A -c "
     WITH $(report_latest_snapshot_cte "'${PM_APP_ID}'" "'${PM_PROCESS_ID}'")
     SELECT json_build_object(
@@ -89,14 +90,15 @@ if [[ "${ENTITY_CODE_MODE}" == "ril_rmc" ]]; then
       'closed_today', 0
     )
     FROM engagement_reporting.item i, latest l
-    WHERE i.snapshot_run_id = l.snapshot_run_id
+    WHERE i.environment = 'production'
+      AND i.snapshot_run_id = l.snapshot_run_id
       AND i.process_id = '${PM_PROCESS_ID}'
       AND (${ENTITY_CODE_SQL});
-  " 2>/dev/null | tr -d '\r' || true)"
+  " | tr -d '\r')"
   if ! jq -e . >/dev/null 2>&1 <<< "${PM_SUMMARY_JSON:-}"; then
-    PM_SUMMARY_JSON='{"total_tasks":0,"pending_tasks":0,"completed_tasks":0,"opened_today":0,"closed_today":0}'
+    stop "RIL_RMC PM snapshot summary failed — not sending a zeroed report."
   fi
-  export PGOPTIONS="-c statement_timeout=180000"
+  export PGOPTIONS="-c statement_timeout=600000"
   TODAY_IST="$(TZ='Asia/Kolkata' date +'%Y-%m-%d')"
   log "Building RIL_RMC PM user table from the snapshot (pending step, pending with, days, completed)"
   PM_USERS_JSON="$(echo "
@@ -109,8 +111,12 @@ activity AS (
     SELECT ia.principal_id AS user_id, count(*)::int AS pending_count, 0 AS completed_count
     FROM engagement_reporting.item_assignment ia
     JOIN engagement_reporting.item i
-      ON i.instance_id = ia.instance_id AND i.snapshot_at = ia.snapshot_at
-    WHERE ia.process_id = '${PM_PROCESS_ID}'
+      ON i.environment = ia.environment
+     AND i.process_id = ia.process_id
+     AND i.instance_id = ia.instance_id
+     AND i.snapshot_at = ia.snapshot_at
+    WHERE ia.environment = 'production'
+      AND ia.process_id = '${PM_PROCESS_ID}'
       AND ia.principal_type = 'USER'
       AND i.process_status = 'InProgress'
       AND ia.snapshot_run_id = (SELECT snapshot_run_id FROM latest)
@@ -133,11 +139,14 @@ activity AS (
         ) AS assignee_id
       FROM engagement_reporting.item i
       LEFT JOIN engagement_reporting.item_assignment ia
-        ON ia.instance_id = i.instance_id
+        ON ia.environment = i.environment
+       AND ia.process_id = i.process_id
+       AND ia.instance_id = i.instance_id
        AND ia.snapshot_at = i.snapshot_at
        AND ia.principal_type = 'USER'
        AND ia.snapshot_run_id = i.snapshot_run_id
-      WHERE i.process_id = '${PM_PROCESS_ID}'
+      WHERE i.environment = 'production'
+        AND i.process_id = '${PM_PROCESS_ID}'
         AND i.process_status = 'Completed'
         AND i.snapshot_run_id = (SELECT snapshot_run_id FROM latest)
         AND (${ENTITY_CODE_SQL})
@@ -330,7 +339,8 @@ tasks AS (
     (${REPORT_ITEM_CREATED_AT_SQL}) AS created_at,
     (${REPORT_ITEM_COMPLETED_AT_SQL}) AS completed_at
   FROM engagement_reporting.item i, latest l
-  WHERE i.snapshot_run_id = l.snapshot_run_id
+  WHERE i.environment = 'production'
+    AND i.snapshot_run_id = l.snapshot_run_id
     AND i.process_id = '${PM_PROCESS_ID}'
     AND (${ENTITY_CODE_SQL})
 )
@@ -366,7 +376,8 @@ tasks AS (
     (${REPORT_ITEM_CREATED_AT_SQL}) AS created_at,
     (${REPORT_ITEM_COMPLETED_AT_SQL}) AS completed_at
   FROM engagement_reporting.item i, latest l
-  WHERE i.snapshot_run_id = l.snapshot_run_id
+  WHERE i.environment = 'production'
+    AND i.snapshot_run_id = l.snapshot_run_id
     AND i.process_id = '${PM_PROCESS_ID}'
     AND (${ENTITY_CODE_SQL})
 ),
@@ -470,8 +481,12 @@ activity AS (
     SELECT ia.principal_id AS user_id, count(*)::int AS pending_count, 0 AS completed_count
     FROM engagement_reporting.item_assignment ia
     JOIN engagement_reporting.item i
-      ON i.instance_id = ia.instance_id AND i.snapshot_at = ia.snapshot_at
-    WHERE ia.process_id = '${PM_PROCESS_ID}'
+      ON i.environment = ia.environment
+     AND i.process_id = ia.process_id
+     AND i.instance_id = ia.instance_id
+     AND i.snapshot_at = ia.snapshot_at
+    WHERE ia.environment = 'production'
+      AND ia.process_id = '${PM_PROCESS_ID}'
       AND ia.principal_type = 'USER'
       AND i.process_status = 'InProgress'
       AND ia.snapshot_run_id = (SELECT snapshot_run_id FROM latest)
@@ -491,11 +506,14 @@ activity AS (
         ) AS assignee_id
       FROM engagement_reporting.item i
       LEFT JOIN engagement_reporting.item_assignment ia
-        ON ia.instance_id = i.instance_id
+        ON ia.environment = i.environment
+       AND ia.process_id = i.process_id
+       AND ia.instance_id = i.instance_id
        AND ia.snapshot_at = i.snapshot_at
        AND ia.principal_type = 'USER'
        AND ia.snapshot_run_id = i.snapshot_run_id
-      WHERE i.process_id = '${PM_PROCESS_ID}'
+      WHERE i.environment = 'production'
+        AND i.process_id = '${PM_PROCESS_ID}'
         AND i.process_status = 'Completed'
         AND i.snapshot_run_id = (SELECT snapshot_run_id FROM latest)
         AND (${ENTITY_CODE_SQL})

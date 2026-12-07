@@ -9,6 +9,12 @@ const { assertTemplateForApplication } = require('../lib/templateRepository');
 const { invokeScheduleRunner, dispatchScheduleRunnerAsync } = require('../lib/scheduleRunnerClient');
 const { syncScheduleCloudJob, resolveLegacySchedulerId } = require('../lib/cloudSchedulerSync');
 const { validateScheduleFromEmail } = require('../lib/smtpFromValidation');
+const {
+  loadScheduleHistory,
+  isRmcTravelSchedule,
+  countRmcTravelSnapshotItems,
+  uniqueEmails,
+} = require('../lib/scheduleSendHistory');
 
 const router = express.Router({ mergeParams: true });
 
@@ -484,6 +490,171 @@ router.post('/:scheduleId/test-send', async (req, res) => {
       return fail(res, req.correlationId, err.code, err.message, 502);
     }
     return fail(res, req.correlationId, 'SCHEDULE_TEST_SEND_FAILED', err.message, err.status || 500, true);
+  }
+});
+
+async function loadScheduleContext(environment, applicationId, scheduleId) {
+  const { rows } = await getPool().query(SCHEDULE_BY_ID_QUERY, [environment, applicationId, scheduleId]);
+  return rows[0] || null;
+}
+
+router.get('/:scheduleId/history', async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return fail(res, req.correlationId, 'DATABASE_NOT_CONFIGURED', 'PostgreSQL required', 503);
+  }
+
+  const session = await resolveSession(req);
+  if (!session) {
+    return fail(res, req.correlationId, 'UNAUTHENTICATED', 'No session context', 401);
+  }
+
+  const environment = normalizeEnvironment(req.query.environment);
+  if (!environment) {
+    return fail(res, req.correlationId, 'ENVIRONMENT_REQUIRED', 'Query parameter environment is required', 400);
+  }
+
+  const applicationId = req.params.applicationId;
+  const scheduleId = req.params.scheduleId;
+
+  try {
+    const row = await loadScheduleContext(environment, applicationId, scheduleId);
+    if (!row) {
+      return fail(res, req.correlationId, 'SCHEDULE_NOT_FOUND', 'Schedule not found for this application', 404);
+    }
+
+    const mapped = mapScheduleRow(row);
+    const { rows: siblingRows } = await getPool().query(SCHEDULES_QUERY, [environment, applicationId]);
+    const items = await loadScheduleHistory(getPool(), {
+      environment,
+      applicationId,
+      processId: mapped.process_id,
+      scheduleId,
+      scheduleEmails: uniqueEmails([...(mapped.recipients || []), ...(mapped.cc || []), ...(mapped.bcc || [])]),
+      knownScheduleIds: siblingRows.map((item) => item.id),
+    });
+
+    return ok(res, req.correlationId, {
+      items,
+      count: items.length,
+      schedule_id: scheduleId,
+      application_id: applicationId,
+      latest: items[0] || null,
+    });
+  } catch (err) {
+    if (err.code === '42P01') {
+      return ok(res, req.correlationId, { items: [], count: 0, warning: 'SCHEMA_NOT_MIGRATED' });
+    }
+    return fail(res, req.correlationId, 'SCHEDULE_HISTORY_FAILED', err.message, 500, true);
+  }
+});
+
+router.post('/:scheduleId/send-now', async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return fail(res, req.correlationId, 'DATABASE_NOT_CONFIGURED', 'PostgreSQL required', 503);
+  }
+
+  const session = await resolveSession(req);
+  if (!session) {
+    return fail(res, req.correlationId, 'UNAUTHENTICATED', 'No session context', 401);
+  }
+
+  const environment = normalizeEnvironment(req.query.environment || req.body?.environment);
+  if (!environment) {
+    return fail(res, req.correlationId, 'ENVIRONMENT_REQUIRED', 'Query parameter environment is required', 400);
+  }
+
+  const applicationId = req.params.applicationId;
+  const scheduleId = req.params.scheduleId;
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const isResend = body.resend === true || String(body.mode || '').toLowerCase() === 'resend';
+
+  try {
+    const row = await loadScheduleContext(environment, applicationId, scheduleId);
+    if (!row) {
+      return fail(res, req.correlationId, 'SCHEDULE_NOT_FOUND', 'Schedule not found for this application', 404);
+    }
+
+    const mapped = mapScheduleRow(row);
+    if (mapped.template_id) {
+      await assertTemplateForApplication(getPool(), {
+        environment,
+        applicationId,
+        templateId: mapped.template_id,
+      });
+    }
+
+    if (!mapped.from_email) {
+      return fail(
+        res,
+        req.correlationId,
+        'FROM_EMAIL_REQUIRED',
+        'Save a From email on this schedule before sending.',
+        400,
+      );
+    }
+    if (!mapped.recipients.length) {
+      return fail(
+        res,
+        req.correlationId,
+        'RECIPIENTS_REQUIRED',
+        'Add at least one To recipient on this schedule before sending.',
+        400,
+      );
+    }
+
+    if (isRmcTravelSchedule(applicationId, mapped.entity_filter)) {
+      const rmcCount = await countRmcTravelSnapshotItems(getPool(), { environment, applicationId });
+      if (rmcCount <= 0) {
+        return fail(
+          res,
+          req.correlationId,
+          'RMC_TRAVEL_SNAPSHOT_EMPTY',
+          'RMC Travel latest snapshot has no exact RIL_RMC records. Send now was not started so a zero report is not emailed.',
+          409,
+        );
+      }
+    }
+
+    if (!String(process.env.SCHEDULE_RUNNER_URL || '').trim()) {
+      const err = new Error(
+        'SCHEDULE_RUNNER_URL is not configured on backend-api. Set it to the refex-schedule-runner Cloud Run URL.',
+      );
+      err.code = 'SCHEDULE_RUNNER_NOT_CONFIGURED';
+      err.status = 503;
+      throw err;
+    }
+
+    dispatchScheduleRunnerAsync(scheduleId, { fullIngest: false });
+
+    return ok(res, req.correlationId, {
+      schedule_id: scheduleId,
+      application_id: applicationId,
+      template_name: mapped.template_name,
+      from_email: mapped.from_email,
+      recipients: mapped.recipients,
+      cc: mapped.cc,
+      bcc: mapped.bcc,
+      resend: isResend,
+      report_run_id: body.report_run_id || body.reportRunId || null,
+      dispatched: true,
+      async: true,
+      status: 'queued',
+      snapshot: 'latest',
+      message: isResend
+        ? 'Resend queued from the latest snapshot to the saved To, Cc and Bcc addresses. Check Sent history in a few minutes.'
+        : 'Send now queued from the latest snapshot to the saved To, Cc and Bcc addresses. Check Sent history in a few minutes.',
+    }, 202);
+  } catch (err) {
+    if (err.code === 'SCHEDULE_RUNNER_NOT_CONFIGURED') {
+      return fail(res, req.correlationId, err.code, err.message, err.status || 503);
+    }
+    if (err.code === 'SCHEDULE_RUNNER_AUTH_FAILED') {
+      return fail(res, req.correlationId, err.code, err.message, 502);
+    }
+    if (err.code === 'TEMPLATE_NOT_FOUND' || err.code === 'TEMPLATE_APPLICATION_MISMATCH') {
+      return fail(res, req.correlationId, err.code, err.message, err.status || 400);
+    }
+    return fail(res, req.correlationId, 'SCHEDULE_SEND_NOW_FAILED', err.message, err.status || 500, true);
   }
 });
 

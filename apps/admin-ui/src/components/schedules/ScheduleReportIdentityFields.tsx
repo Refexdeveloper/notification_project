@@ -4,7 +4,6 @@ import { LEAD_TRACKER_SALES_GROUPS, resolveLeadCompany } from '@/services/leadRe
 import {
   defaultEntityFilterForProcess,
   isExpenseApp,
-  isExtrovisProcess,
   isItsmApp,
   isPmApp,
   isRilRmcLabel,
@@ -50,7 +49,6 @@ export default function ScheduleReportIdentityFields({
   const showTravelEntityFilter = isTravelApp(app.appId, app.displayName || app.name);
   const showPmPortfolioHint = isPmApp(app.appId, app.displayName || app.name);
   const showExpenseEntityFilter = isExpenseApp(app.appId, app.displayName || app.name);
-  const extrovis = isExtrovisProcess(value.processId);
 
   const selectTemplate = (templateId: string) => {
     const tpl = templates.find((t) => t.id === templateId);
@@ -84,14 +82,6 @@ export default function ScheduleReportIdentityFields({
     <div className="rounded-lg border border-primary-200/70 bg-primary-50/40 px-4 py-4 space-y-3">
       <div>
         <h4 className="text-xs font-semibold text-foreground-900 uppercase tracking-wide">Report to send</h4>
-        <p className="text-[11px] text-foreground-500 mt-0.5">
-          Choose the HTML template and Kissflow process. For Extrovis, pick the Extrovis process so Refex users are
-          excluded. For Travel Management, all three app processes are combined into one report — pick Venwind, Refex,
-          or entity code RIL_RMC. RIL_RMC records are not included in the common report.
-          {showPmPortfolioHint
-            ? ' For Project Management, register Project Tasks (Project_Sub_Task_A01) and Sub-tasks (Sub_Task_Process_A00); the schedule email also counts the Projects board.'
-            : ''}
-        </p>
       </div>
 
       <div>
@@ -109,9 +99,6 @@ export default function ScheduleReportIdentityFields({
             </option>
           ))}
         </select>
-        {value.templateId && (
-          <p className="text-[11px] text-foreground-400 mt-1 font-mono truncate">Template ID: {value.templateId}</p>
-        )}
       </div>
 
       <div>
@@ -138,15 +125,6 @@ export default function ScheduleReportIdentityFields({
             placeholder="e.g. Live_IT_Service_Request_Extrovis_A00"
             className="field-input w-full font-mono text-xs disabled:opacity-60"
           />
-        )}
-        {extrovis ? (
-          <p className="text-[11px] text-emerald-700 mt-1">
-            Extrovis process selected — report uses Extrovis tickets/users only (Refex entity filter off).
-          </p>
-        ) : (
-          <p className="text-[11px] text-foreground-400 mt-1">
-            Process used to fetch report data when the schedule runs.
-          </p>
         )}
       </div>
 
@@ -178,10 +156,6 @@ export default function ScheduleReportIdentityFields({
             <option value="Modepro">Entity = Modepro</option>
             <option value="Refex">Entity = Refex</option>
           </select>
-          <p className="text-[11px] text-foreground-400 mt-1">
-            Extrovis process shares Kavis / Modepro tickets — pick one entity per schedule.
-            Refex ITSM (<code>Live_IT_Service_Request_A00</code>) counts every ticket on that process when Entity is blank.
-          </p>
         </div>
       )}
 
@@ -206,10 +180,6 @@ export default function ScheduleReportIdentityFields({
             <option value="Refex">Entity = Refex only</option>
             <option value={RIL_RMC_ENTITY_CODE}>Entity code = RIL_RMC only</option>
           </select>
-          <p className="text-[11px] text-foreground-400 mt-1">
-            One email per entity. Advance Payment, Expense Management, and Travel Management are combined, then filtered
-            to this entity. RIL_RMC matches the record entity code and is left out of Venwind and Refex.
-          </p>
         </div>
       )}
 
@@ -227,9 +197,6 @@ export default function ScheduleReportIdentityFields({
             <option value="">All other entities (common report)</option>
             <option value={RIL_RMC_ENTITY_CODE}>Entity code = RIL_RMC only</option>
           </select>
-          <p className="text-[11px] text-foreground-400 mt-1">
-            Records whose entity code is RIL_RMC use the RIL_RMC template. Every other entity stays on the common report.
-          </p>
         </div>
       )}
 
@@ -271,11 +238,6 @@ export default function ScheduleReportIdentityFields({
               </option>
             ))}
           </select>
-          <p className="text-[11px] text-foreground-400 mt-1">
-            One email per website — same as the Lead Tracker dashboard Website filter
-            (Kissflow Website And Form). Sends that website&apos;s leads and those users only.
-            Never the full report.
-          </p>
         </div>
       )}
     </div>

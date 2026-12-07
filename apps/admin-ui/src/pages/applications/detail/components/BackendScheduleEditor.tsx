@@ -23,17 +23,6 @@ import { Input } from '@/components/ui/Input';
 
 const SUGGESTED_FROM_EMAIL = 'reports@refex.co.in';
 
-function formatCloudSchedulerMessage(sync?: { ok?: boolean; state?: string; job_name?: string; skipped?: boolean; reason?: string; error?: string }): string {
-  if (!sync) return '';
-  if (sync.ok) {
-    return ` Cloud Scheduler is ${sync.state === 'ENABLED' ? 'enabled' : 'paused'} (${sync.job_name || 'job synced'}).`;
-  }
-  if (sync.skipped) {
-    return ` Cloud Scheduler was not auto-synced: ${sync.reason || 'skipped'}.`;
-  }
-  return ` Cloud Scheduler sync issue: ${sync.error || 'unknown error'}.`;
-}
-
 interface BackendScheduleEditorProps {
   app: KissflowApplication;
   schedule: ReportScheduler;
@@ -121,8 +110,8 @@ export default function BackendScheduleEditor({
   const hasValidFrom = isValidEmail(normalizedFrom);
   const activationBlockers = useMemo(() => {
     const blockers: string[] = [];
-    if (!hasValidFrom) blockers.push(`Add a valid From address (e.g. ${SUGGESTED_FROM_EMAIL})`);
-    if (!toRecipients.length) blockers.push('Add at least one To recipient email');
+    if (!hasValidFrom) blockers.push('From address');
+    if (!toRecipients.length) blockers.push('To address');
     return blockers;
   }, [hasValidFrom, toRecipients.length]);
   const canActivate = activationBlockers.length === 0;
@@ -179,7 +168,7 @@ export default function BackendScheduleEditor({
       setError(result.error || 'Save failed');
       return;
     }
-    setSuccess(`Schedule saved to PostgreSQL.${formatCloudSchedulerMessage(result.cloudScheduler)}`);
+    setSuccess('Schedule saved.');
     onUpdated();
     setTimeout(() => setSuccess(''), 3500);
   };
@@ -200,9 +189,7 @@ export default function BackendScheduleEditor({
       return;
     }
     setSuccess(
-      nextActive
-        ? `Schedule activated.${formatCloudSchedulerMessage(result.cloudScheduler)}`
-        : `Schedule paused.${formatCloudSchedulerMessage(result.cloudScheduler)}`,
+      nextActive ? 'Schedule activated.' : 'Schedule paused.',
     );
     onUpdated();
     setTimeout(() => setSuccess(''), 3500);
@@ -286,7 +273,7 @@ export default function BackendScheduleEditor({
           onClick={onClose}
           className="text-xs text-foreground-500 hover:text-foreground-800 cursor-pointer"
         >
-          Close
+          Back
         </button>
       </div>
 
@@ -312,14 +299,9 @@ export default function BackendScheduleEditor({
         <ScheduleCadenceFields value={cadence} onChange={setCadence} disabled={busy} />
       </div>
 
-      <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
-        From, To, Cc and Bcc are stored in PostgreSQL. Click <strong>Save schedule</strong> after editing.
-        Activate requires a Workspace-authorized From address plus at least one To recipient; Cloud Scheduler syncs automatically on save/activate.
-      </div>
-
       {schedule.status !== 'active' && activationBlockers.length > 0 && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-950 space-y-1">
-          <p className="font-semibold">Before you can Activate:</p>
+          <p className="font-semibold">Activate needs:</p>
           <ul className="list-disc pl-4 space-y-0.5">
             {activationBlockers.map((item) => (
               <li key={item}>{item}</li>
@@ -336,7 +318,7 @@ export default function BackendScheduleEditor({
       />
 
       <div>
-        <label className="block text-xs font-semibold text-foreground-700 mb-1.5">To (required to activate)</label>
+        <label className="block text-xs font-semibold text-foreground-700 mb-1.5">To</label>
         <textarea
           value={recipientsText}
           onChange={(e) => setRecipientsText(e.target.value)}
@@ -345,12 +327,12 @@ export default function BackendScheduleEditor({
           placeholder="manager@company.com, lead@company.com"
         />
         {!toRecipients.length && (
-          <p className="text-[11px] text-amber-700 mt-1">At least one To address is required to activate.</p>
+          <p className="text-[11px] text-amber-700 mt-1">Add at least one To address.</p>
         )}
       </div>
 
       <div>
-        <label className="block text-xs font-semibold text-foreground-700 mb-1.5">Cc (optional)</label>
+        <label className="block text-xs font-semibold text-foreground-700 mb-1.5">Cc</label>
         <textarea
           value={ccText}
           onChange={(e) => setCcText(e.target.value)}
@@ -361,7 +343,7 @@ export default function BackendScheduleEditor({
       </div>
 
       <div>
-        <label className="block text-xs font-semibold text-foreground-700 mb-1.5">Bcc (optional)</label>
+        <label className="block text-xs font-semibold text-foreground-700 mb-1.5">Bcc</label>
         <textarea
           value={bccText}
           onChange={(e) => setBccText(e.target.value)}
@@ -369,9 +351,6 @@ export default function BackendScheduleEditor({
           className="field-input !h-auto py-2.5 resize-none font-mono text-xs w-full"
           placeholder="audit@company.com"
         />
-        <p className="text-[11px] text-foreground-500 mt-1">
-          Bcc recipients get the email but are hidden from To / Cc. Test email never goes to Bcc.
-        </p>
       </div>
 
       <div className="flex items-center gap-2 flex-wrap pt-1">
@@ -431,9 +410,6 @@ export default function BackendScheduleEditor({
       <Modal open={testModalOpen} onClose={() => !testing && setTestModalOpen(false)} className="max-w-md">
         <div className="px-6 py-5 border-b border-background-200/70">
           <h2 className="text-lg font-heading font-semibold text-foreground-950">Send test email</h2>
-          <p className="text-sm text-foreground-500 mt-1">
-            Runs ingest → render → send for this schedule only. Usually takes 2–5 minutes.
-          </p>
         </div>
         <div className="px-6 py-4 space-y-3">
           <div>
@@ -447,8 +423,7 @@ export default function BackendScheduleEditor({
             />
           </div>
           <p className="text-[11px] text-foreground-500">
-            From: <span className="font-mono">{normalizedFrom || '—'}</span> · Settings are saved automatically
-            before send.
+            From: <span className="font-mono">{normalizedFrom || '—'}</span>
           </p>
         </div>
         <div className="px-6 py-4 flex items-center justify-end gap-2.5 bg-background-50/40">

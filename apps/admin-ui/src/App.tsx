@@ -4,6 +4,7 @@ import { I18nextProvider } from "react-i18next";
 import i18n from "./i18n";
 import { AuthProvider } from "@/hooks/AuthContext";
 import { ToastProvider } from "@/components/ui/Toast";
+import RequireAuth from "@/components/routing/RequireAuth";
 
 function App() {
   return (
@@ -11,7 +12,9 @@ function App() {
       <AuthProvider>
         <ToastProvider>
           <BrowserRouter basename={__BASE_PATH__}>
-            <AppRoutes />
+            <RequireAuth>
+              <AppRoutes />
+            </RequireAuth>
           </BrowserRouter>
         </ToastProvider>
       </AuthProvider>

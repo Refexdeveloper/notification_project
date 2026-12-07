@@ -46,7 +46,10 @@ export default function LoginPage() {
       next.delete('google_token');
       setSearchParams(next, { replace: true });
       setGoogleLoading(false);
-      if (result.success) navigate('/dashboard', { replace: true });
+      if (result.success) {
+        const from = (location.state as { from?: string } | null)?.from;
+        navigate(from && from !== '/login' ? from : '/dashboard', { replace: true });
+      }
       else setError(result.error || 'Google sign-in failed');
     });
     return () => {
@@ -63,7 +66,8 @@ export default function LoginPage() {
   }
 
   if (isAuthenticated) {
-    return <Navigate to="/dashboard" replace />;
+    const from = (location.state as { from?: string } | null)?.from;
+    return <Navigate to={from && from !== '/login' ? from : '/dashboard'} replace />;
   }
 
   const handleSubmit = async (e: FormEvent) => {
@@ -81,7 +85,10 @@ export default function LoginPage() {
     setLoading(true);
     const result = await login(email, password);
     setLoading(false);
-    if (result.success) navigate('/dashboard', { replace: true });
+    if (result.success) {
+      const from = (location.state as { from?: string } | null)?.from;
+      navigate(from && from !== '/login' ? from : '/dashboard', { replace: true });
+    }
     else setError(result.error || 'Invalid username or password.');
   };
 

@@ -10,7 +10,8 @@ import TemplateDetailPage from "@/pages/templates/detail/page";
 import SchedulersPage from "@/pages/schedulers/page";
 import SchedulerDetailPage from "@/pages/schedulers/detail/page";
 import SchedulesPage from "@/pages/schedules/page";
-import CronControlPage from "@/pages/cron-control/page";
+import ScheduleDetailPage from "@/pages/schedules/detail/page";
+import SyncLogsPage from "@/pages/sync-logs/page";
 import { isBackendApiMode } from "@/services/backendApi";
 import HistoryPage from "@/pages/history/page";
 import LogsPage from "@/pages/logs/page";
@@ -19,6 +20,7 @@ import SettingsPage from "@/pages/settings/page";
 import EmailSettingsPage from "@/pages/email-settings/page";
 import ExternalApisPage from "@/pages/external-apis/page";
 import CommentMailPage from "@/pages/comment-mail/page";
+import RefexoneUserListPage from "@/pages/refexone-user-list/page";
 import UsersPage from "@/pages/users/page";
 import AccessPage from "@/pages/access/page";
 import PlatformUsersPage from "@/pages/platform-users/page";
@@ -70,8 +72,12 @@ const routes: RouteObject[] = [
     element: isBackendApiMode() ? <SchedulesPage /> : <Navigate to="/schedulers" replace />,
   },
   {
-    path: "/cron-control",
-    element: isBackendApiMode() ? <CronControlPage /> : <Navigate to="/schedulers" replace />,
+    path: "/schedules/:scheduleId",
+    element: isBackendApiMode() ? <ScheduleDetailPage /> : <Navigate to="/schedulers" replace />,
+  },
+  {
+    path: "/sync-logs",
+    element: isBackendApiMode() ? <SyncLogsPage /> : <Navigate to="/schedulers" replace />,
   },
   {
     path: "/history",
@@ -90,6 +96,7 @@ const routes: RouteObject[] = [
   { path: "/email-settings", element: <EmailSettingsPage /> },
   { path: "/external-apis", element: <ExternalApisPage /> },
   { path: "/comment-mail", element: <CommentMailPage /> },
+  { path: "/refexone-user-list", element: <RefexoneUserListPage /> },
   { path: "*", element: <NotFound /> },
 ];
 

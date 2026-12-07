@@ -525,39 +525,6 @@ export function pmRowMatchesPack(
 }
 
 /**
- * One Records row per Project ID for Projects card clicks
- * (Total / In progress / Completed projects).
- */
-export function listPmProjectRows(
-  items: AppRecordRow[],
-  pack: { key: 'projects'; metric: PmPackMetric },
-  projectState: Map<string, PmProjectState> = buildPmProjectState(items),
-): AppRecordRow[] {
-  const matched = (items || []).filter((row) => pmRowMatchesPack(row, pack, projectState));
-  const byProject = new Map<string, AppRecordRow>();
-  for (const row of matched) {
-    const key = pmRecordProjectKey(row);
-    if (!key || byProject.has(key)) continue;
-    const entry = projectState.get(key);
-    const projectName = String(
-      (row as Record<string, unknown>).project_name
-      || (row as Record<string, unknown>).Project_Name
-      || '',
-    ).trim();
-    byProject.set(key, {
-      ...row,
-      id: `project:${key}`,
-      request_id: key,
-      subject: projectName || key,
-      status: entry?.hasOpen ? 'open' : 'closed',
-      project_id: key,
-      project_key: key,
-    });
-  }
-  return [...byProject.values()];
-}
-
-/**
  * Client-side PM portfolio KPIs — same split as email count-pm-portfolio-kpis.js
  * and backend pmPortfolio.js. Uses Entity/Company/User/Period-scoped records.
  */

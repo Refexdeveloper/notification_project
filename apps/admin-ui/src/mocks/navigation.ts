@@ -7,13 +7,14 @@ import {
   ShieldCheck,
   Mail,
   CalendarClock,
+  RefreshCw,
   History,
   Settings,
   KeyRound,
   Plug,
   Database,
   AtSign,
-  Terminal,
+  Contact,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -34,11 +35,12 @@ export const navigationItems: NavItem[] = [
   { id: 'platform-users', label: 'Platform users', hint: 'Portal access & roles', icon: Shield, path: '/platform-users' },
   { id: 'templates', label: 'Report templates', hint: 'HTML emails per app', icon: Mail, path: '/templates' },
   { id: 'schedulers', label: 'Schedules', hint: 'When & who to send', icon: CalendarClock, path: '/schedulers' },
-  { id: 'schedules', label: 'Schedules', hint: 'All HTML report schedules · To, Cc, Bcc', icon: CalendarClock, path: '/schedules' },
-  { id: 'cron-control', label: 'Cron Control', hint: 'Pause cron · To/Cc · run now · daily sent/failed reports', icon: Terminal, path: '/cron-control' },
+  { id: 'schedules', label: 'Schedules', hint: 'Timings, recipients, history', icon: CalendarClock, path: '/schedules' },
+  { id: 'sync-logs', label: 'Sync logs', hint: 'Incremental sync by application', icon: RefreshCw, path: '/sync-logs' },
   { id: 'history', label: 'Sent history', hint: 'What went out', icon: History, path: '/history' },
-  { id: 'email-settings', label: 'Settings', hint: 'SMTP login, app password, and full refresh', icon: KeyRound, path: '/email-settings' },
+  { id: 'email-settings', label: 'Settings', hint: 'Email and refresh', icon: KeyRound, path: '/email-settings' },
   { id: 'external-apis', label: 'External APIs', hint: 'GCP APIs used outside Notification Engine, with request logs', icon: Plug, path: '/external-apis' },
   { id: 'comment-mail', label: 'Comment mail', hint: 'Who receives a Tech Help Desk comment', icon: AtSign, path: '/comment-mail' },
+  { id: 'refexone-user-list', label: 'RefexOne user list', hint: 'Import RefexOne users into Kissflow dataset', icon: Contact, path: '/refexone-user-list' },
   { id: 'settings', label: 'Settings', hint: 'Users & email setup', icon: Settings, path: '/settings' },
 ];

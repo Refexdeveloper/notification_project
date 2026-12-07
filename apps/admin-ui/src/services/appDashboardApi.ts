@@ -103,6 +103,8 @@ export type AppDashboardData = {
     inactive_users?: number;
     amount_total?: number;
     amount_open?: number;
+    opened_today?: number;
+    closed_today?: number;
     status_model?: 'open_closed' | 'open_in_progress_closed';
     sla?: PmSlaReport;
   };
@@ -151,8 +153,8 @@ export type AppDashboardData = {
 const APP_DASHBOARD_CACHE_PREFIX = 'ne_app_dashboard_v13';
 /** Fresh cache — skip network on filter switch. */
 const APP_DASHBOARD_CACHE_STALE_MS = 5 * 60 * 1000;
-/** Stale-but-usable cache — instant paint while revalidating in embed. */
-const APP_DASHBOARD_CACHE_MAX_MS = 30 * 60 * 1000;
+/** Stale-but-usable cache — instant paint while revalidating. */
+const APP_DASHBOARD_CACHE_MAX_MS = 7 * 24 * 60 * 60 * 1000;
 
 type AppDashboardCacheEntry = {
   ts: number;
@@ -212,15 +214,15 @@ export function readAppDashboardCacheEntry(
   queryKey: string,
 ): AppDashboardCacheEntry | null {
   try {
-    const raw = sessionStorage.getItem(appDashboardCacheKey(applicationId, queryKey));
+    const raw = neCacheRead(appDashboardCacheKey(applicationId, queryKey));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as AppDashboardCacheEntry;
     if (!parsed?.data?.application_id) {
-      sessionStorage.removeItem(appDashboardCacheKey(applicationId, queryKey));
+      neCacheRemove(appDashboardCacheKey(applicationId, queryKey));
       return null;
     }
     if (Date.now() - parsed.ts > APP_DASHBOARD_CACHE_MAX_MS) {
-      sessionStorage.removeItem(appDashboardCacheKey(applicationId, queryKey));
+      neCacheRemove(appDashboardCacheKey(applicationId, queryKey));
       return null;
     }
     return parsed;
@@ -238,21 +240,21 @@ export function isAppDashboardCacheFresh(
   return Boolean(entry && Date.now() - entry.ts <= maxAgeMs);
 }
 
-/** Soft paint — newest cached dashboard for this app (any filter combo, up to 30 min). */
+/** Soft paint — newest cached dashboard for this app (any filter combo). */
 export function readAppDashboardCacheSoft(applicationId: string): AppDashboardData | null {
   try {
     const prefix = `${APP_DASHBOARD_CACHE_PREFIX}:${applicationId}:`;
     let best: AppDashboardCacheEntry | null = null;
-    for (let i = 0; i < sessionStorage.length; i += 1) {
-      const key = sessionStorage.key(i);
-      if (!key?.startsWith(prefix)) continue;
-      const raw = sessionStorage.getItem(key);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw) as AppDashboardCacheEntry;
-      if (!parsed?.data?.application_id) continue;
-      if (Date.now() - parsed.ts > APP_DASHBOARD_CACHE_MAX_MS) continue;
-      if (!best || parsed.ts > best.ts) best = parsed;
-    }
+    neCacheForEach(prefix, (_key, raw) => {
+      try {
+        const parsed = JSON.parse(raw) as AppDashboardCacheEntry;
+        if (!parsed?.data?.application_id) return;
+        if (Date.now() - parsed.ts > APP_DASHBOARD_CACHE_MAX_MS) return;
+        if (!best || parsed.ts > best.ts) best = parsed;
+      } catch {
+        /* ignore one bad entry */
+      }
+    });
     return best?.data ?? null;
   } catch {
     return null;
@@ -272,12 +274,8 @@ export function readAppDashboardCache(
 }
 
 function writeAppDashboardCache(applicationId: string, queryKey: string, data: AppDashboardData) {
-  try {
-    const entry: AppDashboardCacheEntry = { ts: Date.now(), data };
-    sessionStorage.setItem(appDashboardCacheKey(applicationId, queryKey), JSON.stringify(entry));
-  } catch {
-    /* ignore quota / private mode */
-  }
+  const entry: AppDashboardCacheEntry = { ts: Date.now(), data };
+  neCacheWrite(appDashboardCacheKey(applicationId, queryKey), JSON.stringify(entry));
 }
 
 export async function loadApplicationDashboard(opts: {
@@ -341,11 +339,8 @@ export async function loadApplicationDashboard(opts: {
 
   const path = `/dashboard/application/${encodeURIComponent(opts.applicationId)}?${params.toString()}`;
   const useCachePath = opts.preferCache !== false;
-  const slowApp = /solar|technician_reimbursement|reinvestment|IT_Service_Management|itsm|tech.?help|Project_Management|project_tracker|EMS_|Expense_and_Travel/i.test(
-    String(opts.applicationId || ''),
-  );
-  // GCP ITSM/PM/EMS rebuilds often take 45–140s; match Vite proxyTimeout (180s).
-  const timeoutMs = useCachePath ? (slowApp ? 180000 : 60000) : 180000;
+  const slowApp = /solar|technician_reimbursement|reinvestment/i.test(String(opts.applicationId || ''));
+  const timeoutMs = useCachePath ? 90000 : (slowApp ? 90000 : 120000);
   const res = await apiV1Fetch<AppDashboardData>(path, { cache: 'no-store' }, { timeoutMs });
 
   if (!res.ok || !res.data) {
@@ -396,49 +391,7 @@ export async function refreshApplicationDashboardLive(opts: {
   return data;
 }
 
-function sameApplicationId(left: string, right: string): boolean {
-  const norm = (value: string) => String(value || '').trim().replace(/^(production|development)-/i, '');
-  const a = norm(left);
-  const b = norm(right);
-  return Boolean(a) && a === b;
-}
-
-/** Expense Management role list — one row per user id, same 108 as workspace Total users. */
-export async function loadApplicationRoleUsers(opts: {
-  applicationId: string;
-  environment: 'production' | 'development' | string;
-}): Promise<AppDashboardUser[]> {
-  const environment = String(opts.environment || 'production').toLowerCase() === 'development'
-    ? 'development'
-    : 'production';
-  const applicationId = String(opts.applicationId || '').trim().replace(/^(production|development)-/i, '');
-  if (!applicationId) return [];
-  const res = await apiV1Fetch<{
-    items?: Array<{
-      user_id: string;
-      user_name: string;
-      email?: string | null;
-      last_sign_in?: string | null;
-      ever_logged_in?: boolean;
-    }>;
-  }>(`/applications/${encodeURIComponent(applicationId)}/engagement?environment=${encodeURIComponent(environment)}`);
-  if (!res.ok || !res.data?.items) return [];
-  return res.data.items
-    .map((u) => ({
-      user_id: String(u.user_id || '').trim(),
-      user_name: String(u.user_name || '').trim(),
-      email: String(u.email || ''),
-      last_sign_in: u.last_sign_in ?? null,
-      ever_logged_in: u.ever_logged_in,
-      open: 0,
-      closed: 0,
-      rejected: 0,
-      total: 0,
-    }))
-    .filter((u) => u.user_id && u.user_name);
-}
-
-/** APP_ROLE members for one app — one row per user id (same basis as the 108 overview count). */
+/** APP_ROLE members for one app — fallback when dashboard payload has no app_users. */
 export async function loadApplicationAppUsers(opts: {
   applicationId: string;
   environment: 'production' | 'development';
@@ -455,7 +408,7 @@ export async function loadApplicationAppUsers(opts: {
   }>(`/users/management?environment=${encodeURIComponent(opts.environment)}`);
   if (!res.ok || !res.data?.items) return [];
   return res.data.items
-    .filter((u) => (u.applications || []).some((a) => sameApplicationId(a.application_id, opts.applicationId)))
+    .filter((u) => (u.applications || []).some((a) => a.application_id === opts.applicationId))
     .map((u) => ({
       user_id: u.user_id,
       user_name: u.user_name,

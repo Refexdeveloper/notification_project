@@ -207,13 +207,49 @@ for addr in "${RCPT[@]}"; do
 done
 
 smtp_send() {
-  curl --silent --show-error \
-    --url "smtps://smtp.gmail.com:465" \
-    --ssl-reqd \
-    --mail-from "${FROM_EMAIL}" \
-    "${CURL_RCPT[@]}" \
-    --user "${SMTP_USER}:${SMTP_APP_PASSWORD}" \
-    --upload-file "${MIME_FILE}"
+  # Python SMTP on 587/STARTTLS. curl SMTP can stall past --max-time on this network.
+  # Compact app-password spaces before login. Exit 67 on auth denial, 28 on timeout.
+  SMTP_MIME_FILE="${MIME_FILE}" \
+  SMTP_FROM_EMAIL="${FROM_EMAIL}" \
+  SMTP_LOGIN_USER="${SMTP_USER}" \
+  SMTP_LOGIN_PASSWORD="${SMTP_APP_PASSWORD}" \
+  SMTP_RCPT_LIST="$(IFS=','; echo "${RCPT[*]}")" \
+  python3 - <<'PY'
+import os, smtplib, ssl, sys
+
+mime_path = os.environ["SMTP_MIME_FILE"]
+from_email = os.environ["SMTP_FROM_EMAIL"]
+user = os.environ["SMTP_LOGIN_USER"].strip()
+password = os.environ["SMTP_LOGIN_PASSWORD"].replace(" ", "").strip()
+recipients = [addr.strip() for addr in os.environ.get("SMTP_RCPT_LIST", "").split(",") if addr.strip()]
+if not user or not password or not recipients:
+    print("SMTP send missing user, password, or recipients", file=sys.stderr)
+    sys.exit(1)
+
+with open(mime_path, "rb") as fh:
+    payload = fh.read()
+
+context = ssl.create_default_context()
+try:
+    with smtplib.SMTP("smtp.gmail.com", 587, timeout=45) as server:
+        server.ehlo()
+        server.starttls(context=context)
+        server.ehlo()
+        server.login(user, password)
+        refused = server.sendmail(from_email, recipients, payload)
+        if refused:
+            print("SMTP refused recipients: " + ",".join(sorted(refused)), file=sys.stderr)
+            sys.exit(1)
+except smtplib.SMTPAuthenticationError as exc:
+    print(f"SMTP login denied: {exc.smtp_code}", file=sys.stderr)
+    sys.exit(67)
+except (TimeoutError, smtplib.SMTPServerDisconnected, OSError) as exc:
+    print(f"SMTP timeout or disconnect: {exc}", file=sys.stderr)
+    sys.exit(28)
+except smtplib.SMTPException as exc:
+    print(f"SMTP error: {exc}", file=sys.stderr)
+    sys.exit(1)
+PY
 }
 
 STATUS="FAILED"
@@ -225,10 +261,15 @@ for attempt in 1 2 3; do
     log "Email sent successfully to ${TO_HEADER_VALUE}"
     break
   fi
-  log "Email send attempt ${attempt} failed (curl ${curl_status})"
-  # 67 = Gmail login denied under concurrent sends. 7/28/35/55/56 are transient SMTP drops.
+  log "Email send attempt ${attempt} failed (smtp ${curl_status})"
+  # 67 = Gmail login denied. Rapid retries extend the temporary auth lock (454 Too many login attempts).
+  # 7/28/35/55/56 are transient SMTP drops.
   if [[ "${attempt}" -lt 3 && "${curl_status}" =~ ^(7|28|35|55|56|67)$ ]]; then
-    sleep $((attempt * 20))
+    if [[ "${curl_status}" -eq 67 ]]; then
+      sleep $((attempt * 180))
+    else
+      sleep $((attempt * 20))
+    fi
     continue
   fi
   break

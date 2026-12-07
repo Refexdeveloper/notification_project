@@ -6,6 +6,7 @@ const { getPool, isDatabaseConfigured } = require('../lib/db');
 const { resolveSession } = require('../lib/session');
 const { normalizeEnvironment } = require('../lib/kissflowClient');
 const { runIncrementalSyncAll } = require('../lib/incrementalSync');
+const { loadIncrementalSyncLogs } = require('../lib/incrementalSyncLog');
 const { syncScheduleCloudJob, resolveLegacySchedulerId } = require('../lib/cloudSchedulerSync');
 const { dispatchScheduleRunnerAsync } = require('../lib/scheduleRunnerClient');
 const {
@@ -14,7 +15,6 @@ const {
   applyPendingQueue,
   mailPresyncIfDirty,
 } = require('../lib/mirrorStore');
-const { evaluateMailReadiness } = require('../lib/mailReadiness');
 
 const router = express.Router();
 
@@ -30,6 +30,37 @@ function authorizeCronOrSession(req) {
   }
   return null;
 }
+
+/**
+ * GET /api/v1/ops/incremental-sync-logs
+ * Read-only success/failure history for hourly incremental sync, schedule ingest, and mail pre-sync.
+ */
+router.get('/incremental-sync-logs', async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return fail(res, req.correlationId, 'DATABASE_NOT_CONFIGURED', 'PostgreSQL is required', 503);
+  }
+
+  try {
+    const session = await resolveSession(req);
+    if (!session) {
+      return fail(res, req.correlationId, 'UNAUTHENTICATED', 'No session context', 401);
+    }
+  } catch (err) {
+    return fail(res, req.correlationId, 'UNAUTHENTICATED', err.message, 401);
+  }
+
+  const environment = normalizeEnvironment(
+    req.query.environment || 'production',
+  );
+  const limit = Number(req.query.limit || 80);
+
+  try {
+    const logs = await loadIncrementalSyncLogs(getPool(), { environment, limit });
+    return ok(res, req.correlationId, { environment, ...logs });
+  } catch (err) {
+    return fail(res, req.correlationId, 'INCREMENTAL_SYNC_LOGS_FAILED', err.message, 500, true);
+  }
+});
 
 /**
  * POST /api/v1/ops/incremental-sync
@@ -514,52 +545,6 @@ router.post('/mirror-presync', async (req, res) => {
     });
   } catch (err) {
     return fail(res, req.correlationId, 'MIRROR_PRESYNC_FAILED', err.message, 500, true);
-  }
-});
-
-/**
- * POST /api/v1/ops/mail-readiness
- * Mail T-10m data check — suppress send when mirror/snapshot has no items.
- * Cloud Scheduler companion job calls this before the mail cron.
- */
-router.post('/mail-readiness', async (req, res) => {
-  if (!isDatabaseConfigured()) {
-    return fail(res, req.correlationId, 'DATABASE_NOT_CONFIGURED', 'PostgreSQL is required', 503);
-  }
-  const cronAuth = authorizeCronOrSession(req);
-  if (!cronAuth) {
-    try {
-      const session = await resolveSession(req);
-      if (!session) {
-        return fail(res, req.correlationId, 'UNAUTHENTICATED', 'Session or sync token required', 401);
-      }
-    } catch (err) {
-      return fail(res, req.correlationId, 'UNAUTHENTICATED', err.message, 401);
-    }
-  }
-
-  const environment = normalizeEnvironment(
-    req.query.environment || req.body?.environment || 'production',
-  );
-  const scheduleId = String(req.query.schedule_id || req.body?.schedule_id || '').trim();
-  const forceAllow = req.body?.force_allow === true || String(req.query.force_allow || '') === 'true';
-
-  if (!scheduleId) {
-    return fail(res, req.correlationId, 'SCHEDULE_ID_REQUIRED', 'schedule_id is required', 400);
-  }
-
-  try {
-    const result = await evaluateMailReadiness({
-      scheduleId,
-      environment,
-      forceAllow,
-    });
-    return ok(res, req.correlationId, result);
-  } catch (err) {
-    if (err.code === 'SCHEDULE_NOT_FOUND' || err.code === 'APPLICATION_ID_REQUIRED') {
-      return fail(res, req.correlationId, err.code, err.message, err.status || 400);
-    }
-    return fail(res, req.correlationId, 'MAIL_READINESS_FAILED', err.message, 500, true);
   }
 });
 

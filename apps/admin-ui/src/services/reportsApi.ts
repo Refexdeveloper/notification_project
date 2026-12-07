@@ -724,3 +724,167 @@ export async function testSendScheduleOnBackend(
     error: delivered ? undefined : 'Test send did not confirm delivery',
   };
 }
+
+export type ScheduleHistoryRecipient = {
+  email: string;
+  status: string;
+  error_message?: string | null;
+  delivered_at?: string | null;
+};
+
+export type ScheduleHistoryItem = {
+  report_run_id: string;
+  status: 'delivered' | 'failed' | 'partial' | 'pending' | string;
+  raw_status?: string;
+  sent_at?: string | null;
+  process_id?: string | null;
+  snapshot_run_id?: string | null;
+  error_message?: string | null;
+  reason?: string | null;
+  recovered?: boolean;
+  can_resend?: boolean;
+  recipients: ScheduleHistoryRecipient[];
+};
+
+export type ScheduleHistoryResult = {
+  items: ScheduleHistoryItem[];
+  latest: ScheduleHistoryItem | null;
+  error?: string;
+};
+
+export async function loadScheduleHistoryFromBackend(
+  app: KissflowApplication,
+  scheduleId: string,
+): Promise<ScheduleHistoryResult> {
+  if (!isBackendApiMode()) {
+    return { items: [], latest: null };
+  }
+
+  const environment = toDbEnvironment(app.environment);
+  const applicationId = resolveBackendApplicationId(app);
+  const path = `/applications/${encodeURIComponent(applicationId)}/schedules/${encodeURIComponent(scheduleId)}/history?environment=${encodeURIComponent(environment)}`;
+  const res = await apiV1Fetch<{
+    items?: ScheduleHistoryItem[];
+    latest?: ScheduleHistoryItem | null;
+  }>(path);
+
+  if (!res.ok || !res.data) {
+    return { items: [], latest: null, error: res.error || 'Failed to load schedule history' };
+  }
+
+  const items = res.data.items || [];
+  return {
+    items,
+    latest: res.data.latest || items[0] || null,
+  };
+}
+
+export type ScheduleSendNowResult = {
+  ok: boolean;
+  dispatched?: boolean;
+  message?: string;
+  error?: string;
+  recipients?: string[];
+  cc?: string[];
+  bcc?: string[];
+};
+
+export async function sendScheduleNowOnBackend(
+  app: KissflowApplication,
+  scheduleId: string,
+  options?: { resend?: boolean; reportRunId?: string },
+): Promise<ScheduleSendNowResult> {
+  if (!isBackendApiMode()) {
+    return { ok: false, error: 'Backend API mode is not enabled' };
+  }
+
+  const environment = toDbEnvironment(app.environment);
+  const applicationId = resolveBackendApplicationId(app);
+  const path = `/applications/${encodeURIComponent(applicationId)}/schedules/${encodeURIComponent(scheduleId)}/send-now?environment=${encodeURIComponent(environment)}`;
+  const res = await apiV1Fetch<{
+    dispatched?: boolean;
+    message?: string;
+    recipients?: string[];
+    cc?: string[];
+    bcc?: string[];
+    status?: string;
+  }>(path, {
+    method: 'POST',
+    body: JSON.stringify({
+      resend: Boolean(options?.resend),
+      report_run_id: options?.reportRunId || undefined,
+    }),
+  });
+
+  if (!res.ok) {
+    return { ok: false, error: res.error || 'Send now failed' };
+  }
+
+  return {
+    ok: true,
+    dispatched: Boolean(res.data?.dispatched),
+    message: res.data?.message,
+    recipients: res.data?.recipients,
+    cc: res.data?.cc,
+    bcc: res.data?.bcc,
+  };
+}
+
+export type IncrementalSyncLogItem = {
+  id: string;
+  source: string;
+  kind: string;
+  application_id?: string | null;
+  application_name?: string | null;
+  process_id?: string | null;
+  status: 'success' | 'failed' | 'running' | string;
+  raw_status?: string;
+  started_at?: string | null;
+  completed_at?: string | null;
+  item_count?: number | null;
+  reason?: string | null;
+  skipped?: boolean;
+  skip_reason?: string | null;
+};
+
+export type IncrementalSyncLogsResult = {
+  items: IncrementalSyncLogItem[];
+  success_count: number;
+  failed_count: number;
+  running_count: number;
+  error?: string;
+};
+
+export async function loadIncrementalSyncLogsFromBackend(
+  environment = 'production',
+  limit = 200,
+): Promise<IncrementalSyncLogsResult> {
+  if (!isBackendApiMode()) {
+    return { items: [], success_count: 0, failed_count: 0, running_count: 0 };
+  }
+
+  const path = `/ops/incremental-sync-logs?environment=${encodeURIComponent(environment)}&limit=${encodeURIComponent(String(limit))}`;
+  const res = await apiV1Fetch<{
+    items?: IncrementalSyncLogItem[];
+    success_count?: number;
+    failed_count?: number;
+    running_count?: number;
+  }>(path);
+
+  if (!res.ok || !res.data) {
+    return {
+      items: [],
+      success_count: 0,
+      failed_count: 0,
+      running_count: 0,
+      error: res.error || 'Failed to load incremental sync logs',
+    };
+  }
+
+  return {
+    items: res.data.items || [],
+    success_count: res.data.success_count || 0,
+    failed_count: res.data.failed_count || 0,
+    running_count: res.data.running_count || 0,
+  };
+}

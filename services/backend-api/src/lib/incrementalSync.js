@@ -1,6 +1,7 @@
 'use strict';
 
 const { getPool } = require('./db');
+const { persistHourlyIncrementalSyncLog } = require('./incrementalSyncLog');
 const { syncAllProcessFields } = require('./fieldSyncService');
 const { fetchLiveAppMetrics } = require('./kissflowLiveMetrics');
 const {
@@ -122,7 +123,7 @@ async function runIncrementalSyncAll({
     results.push(...batchResults);
   }
 
-  return {
+  const summary = {
     environment,
     synced_at: new Date().toISOString(),
     application_count: apps.length,
@@ -130,6 +131,14 @@ async function runIncrementalSyncAll({
     mode: 'in_progress_and_newly_modified',
     results,
   };
+
+  try {
+    await persistHourlyIncrementalSyncLog(pool, summary);
+  } catch (err) {
+    console.warn('[incremental-sync] log persist failed:', err.message || err);
+  }
+
+  return summary;
 }
 
 module.exports = {

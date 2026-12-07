@@ -20,7 +20,6 @@ import {
   updateScheduleOnBackend,
   updateTemplateOnBackend,
 } from '@/services/reportsApi';
-import BackendScheduleEditor from './BackendScheduleEditor';
 import { Button } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 import Modal from '@/components/ui/Modal';
@@ -56,7 +55,6 @@ export default function SchedulersTab({ app }: SchedulersTabProps) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadWarning, setLoadWarning] = useState<string | null>(null);
   const [backendList, setBackendList] = useState<ReportScheduler[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [createTemplates, setCreateTemplates] = useState<ReportTemplate[]>([]);
@@ -168,23 +166,11 @@ export default function SchedulersTab({ app }: SchedulersTabProps) {
     }
     setCreateDialogOpen(false);
     setTick((n) => n + 1);
-    setSelectedId(result.schedule.id);
+    if (backendMode) navigate(`/schedules/${encodeURIComponent(result.schedule.id)}`);
   };
 
   const cadenceLabel = (sch: ReportScheduler) =>
     backendMode ? describeBackendSchedule(sch) : describeCadence(sch.cadence);
-
-  const selected = list.find((sch) => sch.id === selectedId);
-
-  useEffect(() => {
-    if (!selectedId) return;
-    const el = document.getElementById(`schedule-editor-${selectedId}`);
-    if (!el) return;
-    const timer = window.setTimeout(() => {
-      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }, 50);
-    return () => window.clearTimeout(timer);
-  }, [selectedId]);
 
   type NonRefexEntitySetup = {
     entityFilter: 'Extrovis' | 'KavisPharma' | 'ModePro';
@@ -545,7 +531,7 @@ export default function SchedulersTab({ app }: SchedulersTabProps) {
           title="No schedules for this app"
           description={
             backendMode
-              ? 'Schedules will appear here once report_schedule rows exist for this application.'
+              ? 'No schedules for this application yet.'
               : 'Publish an HTML template first, then schedule it to chosen people.'
           }
           primaryLabel={backendMode ? 'New schedule' : undefined}
@@ -554,21 +540,14 @@ export default function SchedulersTab({ app }: SchedulersTabProps) {
       ) : (
         <div className="space-y-2">
           {list.map((sch) => {
-            const isOpen = Boolean(backendMode && selectedId === sch.id && selected);
             return (
               <div key={sch.id} className="space-y-2">
                 <button
                   type="button"
                   onClick={() => {
-                    if (backendMode) {
-                      setSelectedId((current) => (current === sch.id ? null : sch.id));
-                      return;
-                    }
-                    navigate(`/schedulers/${sch.id}`);
+                    navigate(backendMode ? `/schedules/${encodeURIComponent(sch.id)}` : `/schedulers/${sch.id}`);
                   }}
-                  className={`surface w-full p-4 text-left flex items-center gap-3 hover:border-primary-300/70 cursor-pointer ${
-                    isOpen ? 'border-primary-400 ring-1 ring-primary-200' : ''
-                  }`}
+                  className="surface w-full p-4 text-left flex items-center gap-3 hover:border-primary-300/70 cursor-pointer"
                 >
                   <span className="icon-well">
                     <CalendarClock className="w-4 h-4" />
@@ -615,20 +594,6 @@ export default function SchedulersTab({ app }: SchedulersTabProps) {
                     </p>
                   </div>
                 </button>
-                {isOpen && selected ? (
-                  <div id={`schedule-editor-${sch.id}`} className="scroll-mt-3">
-                    <BackendScheduleEditor
-                      app={app}
-                      schedule={selected}
-                      onUpdated={() => setTick((n) => n + 1)}
-                      onDeleted={() => {
-                        setSelectedId(null);
-                        setTick((n) => n + 1);
-                      }}
-                      onClose={() => setSelectedId(null)}
-                    />
-                  </div>
-                ) : null}
               </div>
             );
           })}
