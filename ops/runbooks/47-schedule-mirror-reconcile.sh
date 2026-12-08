@@ -15,7 +15,7 @@ cd "${REPO_ROOT}"
 
 GCP_PROJECT="${GCP_PROJECT:-master-diorama-489103-u2}"
 GCP_REGION="${GCP_REGION:-asia-south1}"
-BACKEND_URL="${BACKEND_URL:-https://refex-backend-api-645830234926.asia-south1.run.app}"
+BACKEND_URL="${BACKEND_URL:-https://refex-backend-api-dhwffeu7pq-el.a.run.app}"
 SYNC_TOKEN="${INCREMENTAL_SYNC_TOKEN:-refex-incremental-sync-${GCP_PROJECT}}"
 TIME_ZONE="${TIME_ZONE:-Asia/Kolkata}"
 

@@ -470,7 +470,22 @@ export function countItsmSlaBreached(rows: AppRecordRow[], now = new Date()): nu
   return (rows || []).filter((row) => isItsmSlaBreached(row, now)).length;
 }
 
+/** Display Request ID — upgrade bare sequences like "376" to IT-SR-376 / IT-IC-376. */
+export function itsmRequestIdDisplay(row: AppRecordRow): string {
+  const id = String(row.request_id || '').trim();
+  if (!id) return '';
+  if (/^IT-/i.test(id)) return id;
+  if (!/^\d+$/.test(id)) return id;
+  const type = String(row.ticket_type || '').toLowerCase();
+  let prefix = 'IT-SR';
+  if (type.includes('incident') || type === 'ic') prefix = 'IT-IC';
+  else if (type.includes('change') || type === 'cr') prefix = 'IT-CR';
+  else if (type.includes('service') || type === 'sr') prefix = 'IT-SR';
+  return `${prefix}-${id}`;
+}
+
 export function itsmRecordCellText(row: AppRecordRow, colId: string): string {
+  if (colId === 'request_id') return itsmRequestIdDisplay(row) || '—';
   if (colId === 'assigned_to') return itsmHumanName(row) || '—';
   if (colId === 'requested_by' || colId === 'requester_name') return itsmRequesterName(row) || '—';
   if (colId === 'closed_by') return itsmClosedByDisplay(row) || '—';

@@ -674,6 +674,19 @@ async function fetchLiveAppMetricsUncached(environment, applicationId, { persist
         },
       },
     });
+
+    // Keep kissflow_mirror current from the same live Get-all-items set (logs via sync_run).
+    try {
+      const { upsertMirrorFromLiveItems } = require('./mirrorStore');
+      await upsertMirrorFromLiveItems({
+        environment,
+        applicationId,
+        items: allItems,
+        pool,
+      });
+    } catch (err) {
+      console.warn('[mirror-live-upsert] after engagement cache:', err.message || err);
+    }
   }
 
   return result;

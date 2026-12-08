@@ -1,7 +1,8 @@
 /** Bump this on each dashboard KPI / MIS / filter change so we can revert by version. */
-export const DASHBOARD_VERSION = '2026.11.20-itsm-closed-excludes-rejected';
+export const DASHBOARD_VERSION = '2026.12.08-itsm-live-cache-over-stale-mirror';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'IT Help Desk: prefer fresher engagement_cache over stale kissflow_mirror so Total/Open/Closed match live; Request ID shows IT-SR-/IT-IC- not bare 376.',
   'IT Help Desk: Top users Closed (incl. Top 10 service request) counts/filters Ticket Status closed only — rejected excluded from Closed list.',
   'IT Help Desk: SLA Breached card uses the same production rules (flag for closed; tech-work In Progress elapsed>budget; approval steps excluded).',
   'IT Help Desk: Top users Open / Closed / SLA Breached drills match card counts (Requester + issue type + SR/Incident kind + status/SLA).',

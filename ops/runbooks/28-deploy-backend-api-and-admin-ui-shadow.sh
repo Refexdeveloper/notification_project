@@ -191,7 +191,7 @@ deploy_backend() {
     env_args+=(--update-secrets="COMMENT_MAIL_API_KEY=comment-mail-api-key:latest")
     # Gen2 unix socket path for this instance exceeds ~108 chars → EISDIR/README-only mount.
     # Keep connector-on unless an operator explicitly opts into FORCE_CLOUDSQL_SOCKET.
-    env_args+=(--update-env-vars="FORCE_CLOUDSQL_CONNECTOR=true")
+    env_args+=(--update-env-vars="FORCE_CLOUDSQL_CONNECTOR=true,PG_STATEMENT_TIMEOUT_MS=300000")
   fi
   gcloud run deploy "${BACKEND_SERVICE}" \
     --project="${GCP_PROJECT}" \
@@ -203,6 +203,7 @@ deploy_backend() {
     --service-account="${SERVICE_ACCOUNT}" \
     --memory=512Mi \
     --cpu=1 \
+    --timeout=1800 \
     --min-instances=0 \
     --max-instances=3 \
     ${env_args[@]+"${env_args[@]}"} \

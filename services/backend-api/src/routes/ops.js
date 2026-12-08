@@ -14,6 +14,7 @@ const {
   reconcileMirror,
   applyPendingQueue,
   mailPresyncIfDirty,
+  loadMirrorStatus,
 } = require('../lib/mirrorStore');
 
 const router = express.Router();
@@ -110,24 +111,20 @@ router.post('/incremental-sync', async (req, res) => {
   }
 
   try {
-    incrementalSyncInFlight = runIncrementalSyncAll({ environment, refreshEngagement, force })
-      .catch((err) => {
-        console.error('[incremental-sync]', err.message || err);
-      })
-      .finally(() => {
-        incrementalSyncLastFinishedAt = Date.now();
-        incrementalSyncInFlight = null;
-      });
-
-    // Return immediately — sync runs in background (Cloud Scheduler / cron callers).
-    res.status(202);
+    // Await the full run — Cloud Run throttles CPU after the response, so a 202
+    // background promise was leaving mirror/live upsert half-finished.
+    incrementalSyncInFlight = runIncrementalSyncAll({ environment, refreshEngagement, force });
+    const summary = await incrementalSyncInFlight;
+    incrementalSyncLastFinishedAt = Date.now();
+    incrementalSyncInFlight = null;
     return ok(res, req.correlationId, {
-      accepted: true,
       environment,
       refresh_engagement: refreshEngagement,
-      message: 'Incremental sync started in background',
+      ...summary,
     });
   } catch (err) {
+    incrementalSyncLastFinishedAt = Date.now();
+    incrementalSyncInFlight = null;
     return fail(res, req.correlationId, 'INCREMENTAL_SYNC_FAILED', err.message, 500, true);
   }
 });
@@ -376,6 +373,42 @@ router.post('/travel-live-send', async (req, res) => {
 });
 
 /**
+ * GET /api/v1/ops/mirror-status
+ * Per-app kissflow_mirror freshness vs engagement_cache (for Sync logs / ops).
+ */
+router.get('/mirror-status', async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return fail(res, req.correlationId, 'DATABASE_NOT_CONFIGURED', 'PostgreSQL is required', 503);
+  }
+  const cronAuth = authorizeCronOrSession(req);
+  if (!cronAuth) {
+    try {
+      const session = await resolveSession(req);
+      if (!session) {
+        return fail(res, req.correlationId, 'UNAUTHENTICATED', 'Session or sync token required', 401);
+      }
+    } catch (err) {
+      return fail(res, req.correlationId, 'UNAUTHENTICATED', err.message, 401);
+    }
+  }
+
+  const environment = normalizeEnvironment(
+    req.query.environment || 'production',
+  );
+  const applicationId = String(req.query.application_id || '').trim() || null;
+
+  try {
+    const result = await loadMirrorStatus({ environment, applicationId });
+    if (!result.ok) {
+      return fail(res, req.correlationId, result.reason || 'MIRROR_STATUS_FAILED', result.reason, 503);
+    }
+    return ok(res, req.correlationId, result);
+  } catch (err) {
+    return fail(res, req.correlationId, 'MIRROR_STATUS_FAILED', err.message, 500, true);
+  }
+});
+
+/**
  * POST /api/v1/ops/mirror-bootstrap
  * One-time / re-runnable copy of latest engagement_reporting snapshots → kissflow_mirror.
  */
@@ -436,20 +469,15 @@ router.post('/mirror-reconcile', async (req, res) => {
   );
   const applicationId = String(req.query.application_id || req.body?.application_id || '').trim() || null;
 
-  // Return 202 — reconcile can be large.
-  res.status(202);
-  ok(res, req.correlationId, {
-    accepted: true,
-    environment,
-    application_id: applicationId,
-    message: 'Mirror reconcile started in background',
-  });
-
-  setImmediate(() => {
-    reconcileMirror({ environment, applicationId })
-      .then((result) => console.log('[mirror-reconcile]', JSON.stringify(result)))
-      .catch((err) => console.error('[mirror-reconcile]', err.message || err));
-  });
+  // Await — Cloud Scheduler attempt-deadline is 30m; background-after-202 was killed by CPU throttle.
+  try {
+    const result = await reconcileMirror({ environment, applicationId });
+    console.log('[mirror-reconcile]', JSON.stringify(result));
+    return ok(res, req.correlationId, result);
+  } catch (err) {
+    console.error('[mirror-reconcile]', err.message || err);
+    return fail(res, req.correlationId, 'MIRROR_RECONCILE_FAILED', err.message, 500, true);
+  }
 });
 
 /**

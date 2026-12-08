@@ -174,10 +174,12 @@ function isDeadConnectionError(err) {
 function guardPool(nextPool) {
   nextPool.on('error', (err) => {
     console.error('[pg-pool] idle client error', err && err.message);
-    if (isDeadConnectionError(err)) {
-      if (/EISDIR|ENOENT/i.test(String(err && err.message || '')) || err.code === 'EISDIR' || err.code === 'ENOENT') {
-        markConnectorOnly(err.message);
-      }
+    // Only hard-reset on Cloud SQL socket mount failures. Ending the pool on
+    // transient idle errors (timeouts / resets) aborts in-flight mirror syncs
+    // with "Cannot use a pool after calling end on the pool".
+    const msg = String(err && err.message || '');
+    if (err.code === 'EISDIR' || err.code === 'ENOENT' || /EISDIR|ENOENT/i.test(msg)) {
+      markConnectorOnly(msg);
       resetPool().catch(() => undefined);
     }
   });

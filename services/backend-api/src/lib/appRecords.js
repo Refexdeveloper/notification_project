@@ -17,6 +17,7 @@ const {
   isEngagementCacheFresh,
   hasUsableEngagementRecords,
   shouldPreferEngagementCache,
+  preferFresherEngagementShape,
 } = require('./engagementCache');
 const { latestApplicationSnapshotAt } = require('./snapshotRuns');
 const {
@@ -108,6 +109,24 @@ const ITSM_SUMMARY_KEYS = [
   'Summary',
   'Name',
   '_name',
+];
+/**
+ * Human Request ID columns (aasik_ITSM process + report). Prefer these over bare
+ * `_request_number` which is often only the numeric sequence ("376").
+ */
+const ITSM_REQUEST_ID_KEYS = [
+  'Column_mounmTXexo',
+  'Column_zJdeaoDWy8',
+  'Column_0jda6rzCc3',
+  'Column_y4srngcUo1',
+  'Column_rPLlKkQoX4',
+  'Column_hqnL2kNhrf',
+  'Request_ID',
+  'Request_Id',
+  'Ticket_ID',
+  'Ticket_Number',
+  'Request_Number',
+  '_request_number',
 ];
 /** Service-queue Description: Refex Column_E-ofBZkcFS, Extrovis Column_AS7UbLz7Mg. */
 const ITSM_DESCRIPTION_KEYS = [
@@ -277,10 +296,15 @@ async function loadItsmMisExtrasById(pool, environment, applicationId) {
   SELECT
     i.instance_id,
     COALESCE(
-      NULLIF(trim(i.source_payload->>'_request_number'), ''),
+      NULLIF(trim(i.source_payload->>'Column_mounmTXexo'), ''),
+      NULLIF(trim(i.source_payload->>'Column_zJdeaoDWy8'), ''),
+      NULLIF(trim(i.source_payload->>'Column_0jda6rzCc3'), ''),
+      NULLIF(trim(i.source_payload->>'Column_y4srngcUo1'), ''),
+      NULLIF(trim(i.source_payload->>'Column_rPLlKkQoX4'), ''),
       NULLIF(trim(i.source_payload->>'Request_ID'), ''),
       NULLIF(trim(i.source_payload->>'Request_Id'), ''),
-      NULLIF(trim(i.source_payload->>'Ticket_ID'), '')
+      NULLIF(trim(i.source_payload->>'Ticket_ID'), ''),
+      NULLIF(trim(i.source_payload->>'_request_number'), '')
     ) AS request_id,
     (${payloadFieldSql(ITSM_TICKET_TYPE_KEYS)}) AS ticket_type,
     (${payloadFieldSql(ITSM_SUMMARY_KEYS)}) AS summary,
@@ -1093,7 +1117,7 @@ function serializeRecordItem(it, opts = {}) {
   const assigned = usableAssignedName(it.assigned_to);
   return {
     id: String(it.id || it.instance_id || it.request_id),
-    request_id: it.request_id,
+    request_id: itsm ? (normalizeItsmCachedRequestId(it) || it.request_id) : it.request_id,
     expense_type: it.expense_type,
     assignee_id: it.assignee_id,
     assignee_email: it.assignee_email,
@@ -2647,6 +2671,72 @@ function itsmLookupDepartmentSql() {
   return `COALESCE(${parts.join(',\n      ')})`;
 }
 
+/** Kissflow instance id fragments like BLbcD57I / PkDz… — never show these as Request ID. */
+function looksLikeKissflowRequestIdJunk(value, instanceId = '') {
+  const token = String(value ?? '').trim();
+  if (!token || token === '—') return true;
+  const id = String(instanceId ?? '').trim();
+  if (id && (token === id || token === id.slice(-8) || id.endsWith(token) || token.endsWith(id))) {
+    return true;
+  }
+  // Mixed-case alphanumeric Kissflow _id tails (typically 8 chars).
+  if (
+    token.length === 8
+    && /^[A-Za-z0-9]{8}$/.test(token)
+    && /[A-Z]/.test(token)
+    && /[a-z]/.test(token)
+    && /\d/.test(token)
+  ) {
+    return true;
+  }
+  // Longer Kissflow instance ids (e.g. PkDzONdlXZiJ).
+  return /^[A-Za-z]{2}[\w-]{8,}$/.test(token) && !/\s/.test(token) && !/^IT-/i.test(token);
+}
+
+/**
+ * Human Request ID for Tech Helpdesk — prefer IT-SR-/IT-IC- columns over bare `_request_number`.
+ */
+function pickItsmRequestId(raw) {
+  const instanceId = String(raw?._id || raw?.instance_id || '').trim();
+  let numericFallback = '';
+  let otherFallback = '';
+  for (const key of ITSM_REQUEST_ID_KEYS) {
+    const token = pickString(raw || {}, [key]);
+    if (!token || looksLikeKissflowRequestIdJunk(token, instanceId)) continue;
+    if (/^IT-/i.test(token)) return token;
+    if (/^\d+$/.test(token)) {
+      if (!numericFallback) numericFallback = token;
+      continue;
+    }
+    if (!otherFallback) otherFallback = token;
+  }
+  if (otherFallback) return otherFallback;
+  if (numericFallback) {
+    return formatItsmNumericRequestId(numericFallback, pickString(raw || {}, ITSM_TICKET_TYPE_KEYS));
+  }
+  return '';
+}
+
+/** Turn bare sequence numbers into IT-SR-/IT-IC-/IT-CR- display ids. */
+function formatItsmNumericRequestId(sequence, ticketType) {
+  const num = String(sequence || '').trim();
+  if (!/^\d+$/.test(num)) return String(sequence || '').trim();
+  const type = String(ticketType || '').toLowerCase();
+  let prefix = 'IT-SR';
+  if (type.includes('incident') || type === 'ic') prefix = 'IT-IC';
+  else if (type.includes('change') || type === 'cr') prefix = 'IT-CR';
+  else if (type.includes('service') || type === 'sr') prefix = 'IT-SR';
+  return `${prefix}-${num}`;
+}
+
+/** Upgrade cached ITSM rows that still store bare `_request_number` digits. */
+function normalizeItsmCachedRequestId(row) {
+  const id = String(row?.request_id || '').trim();
+  if (!id || /^IT-/i.test(id)) return id;
+  if (!/^\d+$/.test(id)) return id;
+  return formatItsmNumericRequestId(id, row?.ticket_type);
+}
+
 function entityKeyFromRaw(raw, applicationId, processId) {
   if (isItsmApp(applicationId)) {
     const pid = String(processId || raw?._process_id || '').toLowerCase();
@@ -2743,29 +2833,31 @@ function buildLiveRecordRows(allItems, applicationId) {
           || '—'
         );
     const requestId = (
-      pm
-        ? (isTask
-          ? pickString(raw, ['Task_ID_Formulated', 'Task_ID', 'Sub_Task_ID', 'Task_Id', '_request_number', 'Request_ID', '_id'])
-          : pickString(raw, ['Project_ID_Formulated', 'Project_ID', 'Project_Id', '_request_number', 'Request_ID', '_id']))
-        : travel
-          ? pickString(raw, ['Request_ID', 'Request_Id', 'Request_Number', 'Travel_Request_ID', 'Travel_Request_ID_1', 'Advance_Request_ID', 'Request_No', '_request_number'])
-          : lead
-            ? pickString(raw, ['Lead_ID', 'Lead_Id', 'Lead_Number', '_request_number', '_id'])
-            : solar
-              ? pickString(raw, [
-                'Request_ID',
-                'Req_ID',
-                'Reimbursement_ID',
-                'Claim_ID',
-                'Expense_ID',
-                '_request_number',
-                'Request_Number',
-                'Request_Id',
-                '_id',
-              ])
-              : ems
-                ? pickString(raw, ['Expense_ID', 'Exp_ID', 'Expense_Id', '_request_number', 'Request_ID'])
-                : pickString(raw, ['_request_number', 'Request_Number', 'Request_ID', 'Request_Id', 'Ticket_ID', 'Ticket_Number'])
+      itsm
+        ? pickItsmRequestId(raw)
+        : pm
+          ? (isTask
+            ? pickString(raw, ['Task_ID_Formulated', 'Task_ID', 'Sub_Task_ID', 'Task_Id', '_request_number', 'Request_ID', '_id'])
+            : pickString(raw, ['Project_ID_Formulated', 'Project_ID', 'Project_Id', '_request_number', 'Request_ID', '_id']))
+          : travel
+            ? pickString(raw, ['Request_ID', 'Request_Id', 'Request_Number', 'Travel_Request_ID', 'Travel_Request_ID_1', 'Advance_Request_ID', 'Request_No', '_request_number'])
+            : lead
+              ? pickString(raw, ['Lead_ID', 'Lead_Id', 'Lead_Number', '_request_number', '_id'])
+              : solar
+                ? pickString(raw, [
+                  'Request_ID',
+                  'Req_ID',
+                  'Reimbursement_ID',
+                  'Claim_ID',
+                  'Expense_ID',
+                  '_request_number',
+                  'Request_Number',
+                  'Request_Id',
+                  '_id',
+                ])
+                : ems
+                  ? pickString(raw, ['Expense_ID', 'Exp_ID', 'Expense_Id', '_request_number', 'Request_ID'])
+                  : pickString(raw, ['_request_number', 'Request_Number', 'Request_ID', 'Request_Id', 'Ticket_ID', 'Ticket_Number'])
     ) || String(raw?._id || '') || '—';
     const created =
       (typeof raw?._created_at === 'string' && raw._created_at)
@@ -3084,12 +3176,23 @@ async function loadKissflowRecords(pool, {
     const snapshotAt = await latestApplicationSnapshotAt(pool, environment, applicationId);
 
     // Mirror-first inventory (Admin + CEO + Analytics) — same plane as dashboard KPIs.
+    // Prefer a fresher engagement_cache over a stale kissflow_mirror bootstrap.
+    // Skip the full mirror rebuild when cache timestamps already win.
     if (preferMirror && !forceLive) {
       try {
-        const { loadMirrorEngagementShape } = require('./mirrorStore');
-        const mirrorCache = await loadMirrorEngagementShape(pool, environment, applicationId);
-        if (mirrorCache && Array.isArray(mirrorCache.records) && mirrorCache.records.length > 0) {
-          cache = mirrorCache;
+        const { mirrorFreshness, loadMirrorEngagementShape } = require('./mirrorStore');
+        const { shapeFetchedMs } = require('./engagementCache');
+        const freshness = await mirrorFreshness(pool, environment, applicationId);
+        const mirrorMs = freshness.synced_at ? new Date(freshness.synced_at).getTime() : 0;
+        const cacheMs = shapeFetchedMs(cache);
+        const cacheHasRows = Array.isArray(cache?.records) && cache.records.length > 0;
+        let mirrorCache = null;
+        if (!(cacheHasRows && cacheMs >= mirrorMs) && freshness.count > 0) {
+          mirrorCache = await loadMirrorEngagementShape(pool, environment, applicationId);
+        }
+        const chosen = preferFresherEngagementShape(cache, mirrorCache, { allowStaleCache: true });
+        if (chosen && Array.isArray(chosen.records) && chosen.records.length > 0) {
+          cache = chosen;
         }
       } catch {
         /* fall through to engagement_cache / snapshot */
@@ -3140,15 +3243,16 @@ async function loadKissflowRecords(pool, {
         all = applyTravelRoutePolicyMetrics(all);
       }
       if (inventory && itsm) {
-        try {
-          const extras = await loadItsmMisExtrasById(pool, environment, applicationId);
-          all = applyItsmMisExtras(all, extras);
-        } catch {
-          /* keep cache rows — extras overlay is display-only */
-        }
-        // Live Kissflow report closer overlay is expensive (dual process reports).
-        // Only on explicit force_live refresh — cache inventory stays fast for landing.
+        // Snapshot extras scan (latestRunsCte over every item) saturates db-f1-micro and
+        // timed out Tech Helpdesk inventory (~90s). Live/engagement cache rows already
+        // carry MIS fields from buildLiveRecordRows — only overlay on force_live.
         if (forceLive) {
+          try {
+            const extras = await loadItsmMisExtrasById(pool, environment, applicationId);
+            all = applyItsmMisExtras(all, extras);
+          } catch {
+            /* keep cache rows — extras overlay is display-only */
+          }
           try {
             const reportExtras = await loadItsmReportCloserById(environment);
             all = applyItsmMisExtras(all, reportExtras);
@@ -3440,13 +3544,18 @@ classified AS (
       NULLIF(trim(i.source_payload->>'Project_ID'), ''),
       NULLIF(trim(i.source_payload->>'Project_Id'), ''),
       NULLIF(trim(i.source_payload->>'Lead_ID'), ''),
-      NULLIF(trim(i.source_payload->>'_request_number'), ''),
-      NULLIF(trim(i.source_payload->>'Request_Number'), ''),
+      NULLIF(trim(i.source_payload->>'Column_mounmTXexo'), ''),
+      NULLIF(trim(i.source_payload->>'Column_zJdeaoDWy8'), ''),
+      NULLIF(trim(i.source_payload->>'Column_0jda6rzCc3'), ''),
+      NULLIF(trim(i.source_payload->>'Column_y4srngcUo1'), ''),
+      NULLIF(trim(i.source_payload->>'Column_rPLlKkQoX4'), ''),
       NULLIF(trim(i.source_payload->>'Request_ID'), ''),
       NULLIF(trim(i.source_payload->>'Request_Id'), ''),
       NULLIF(trim(i.source_payload->>'Ticket_ID'), ''),
       NULLIF(trim(i.source_payload->>'Ticket_Number'), ''),
+      NULLIF(trim(i.source_payload->>'Request_Number'), ''),
       NULLIF(trim(i.source_payload->>'Req_ID'), ''),
+      NULLIF(trim(i.source_payload->>'_request_number'), ''),
       NULLIF(trim(i.source_payload->>'_id'), ''),
       i.instance_id
     ) AS request_id,
@@ -3934,6 +4043,8 @@ module.exports = {
   loadKissflowRecords,
   loadP2pRecords,
   buildLiveRecordRows,
+  pickItsmRequestId,
+  normalizeItsmCachedRequestId,
   serializeRecordItem,
   travelPlaceFieldsFromRaw,
   travelDetailFieldsFromRaw,

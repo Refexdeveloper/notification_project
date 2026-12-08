@@ -6,6 +6,7 @@ import {
   itsmClosedByDisplay,
   itsmHumanName,
   itsmRecordCellText,
+  itsmRequestIdDisplay,
   itsmRequesterName,
   stampItsmRequesterNames,
   itsmTicketUserName,
@@ -18,6 +19,15 @@ import {
   itsmReopenedStamp,
   itsmStageLabel,
 } from './itsmRecordDisplay';
+
+describe('itsmRequestIdDisplay', () => {
+  it('keeps IT- prefixed ids and upgrades bare sequences', () => {
+    expect(itsmRequestIdDisplay({ id: '1', request_id: 'IT-SR-376' })).toBe('IT-SR-376');
+    expect(itsmRequestIdDisplay({ id: '2', request_id: '376', ticket_type: 'Incident' })).toBe('IT-IC-376');
+    expect(itsmRequestIdDisplay({ id: '3', request_id: '344', ticket_type: 'Service Request' })).toBe('IT-SR-344');
+    expect(itsmRecordCellText({ id: '4', request_id: '332', ticket_type: 'Service Request' }, 'request_id')).toBe('IT-SR-332');
+  });
+});
 
 describe('getPersonInitials', () => {
   it('matches newceo compact requester labels', () => {

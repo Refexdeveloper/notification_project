@@ -1499,12 +1499,44 @@ async function loadApplicationDashboard(pool, opts) {
   }
 
   const preferMirror = opts.preferMirror === true;
-  if (preferMirror) {
+  const preferCache = opts.preferCache !== false && !opts.forceFullSql;
+  const allowStale = opts.allowStaleCache === true || solar || preferMirror;
+
+  // Mirror-first landing, but never hide a fresher engagement_cache (hourly live).
+  // Compare timestamps first so we skip the expensive full mirror rebuild when cache wins.
+  if (preferMirror || preferCache) {
+    let mirrorCache = null;
+    let engagementCache = null;
     try {
-      const { loadMirrorEngagementShape } = require('./mirrorStore');
-      const mirrorCache = await loadMirrorEngagementShape(pool, environment, applicationId);
-      if (mirrorCache) {
-        const fromMirror = await buildDashboardFromEngagementCache(pool, {
+      const {
+        loadApplicationEngagementCache,
+        preferFresherEngagementShape,
+        shapeFetchedMs,
+      } = require('./engagementCache');
+      engagementCache = await loadApplicationEngagementCache(pool, environment, applicationId);
+
+      if (preferMirror) {
+        try {
+          const { mirrorFreshness, loadMirrorEngagementShape } = require('./mirrorStore');
+          const freshness = await mirrorFreshness(pool, environment, applicationId);
+          const mirrorMs = freshness.synced_at ? new Date(freshness.synced_at).getTime() : 0;
+          const cacheMs = shapeFetchedMs(engagementCache);
+          const cacheHasRows = Array.isArray(engagementCache?.records) && engagementCache.records.length > 0;
+          if (!(cacheHasRows && cacheMs >= mirrorMs) && freshness.count > 0) {
+            mirrorCache = await loadMirrorEngagementShape(pool, environment, applicationId);
+          }
+        } catch (err) {
+          if (err.code !== '42P01') {
+            console.warn('[appDashboard] mirror read failed, falling back:', err.message || err);
+          }
+        }
+      }
+
+      const chosen = preferFresherEngagementShape(engagementCache, mirrorCache, {
+        allowStaleCache: allowStale,
+      });
+      if (chosen) {
+        const fromChosen = await buildDashboardFromEngagementCache(pool, {
           environment,
           applicationId,
           applicationName,
@@ -1526,49 +1558,52 @@ async function loadApplicationDashboard(pool, opts) {
           datasetIds,
           allowStale: true,
           excludeBot,
-          cacheOverride: mirrorCache,
+          cacheOverride: chosen,
         });
-        if (fromMirror) {
-          fromMirror.data_source = 'kissflow_mirror';
-          fromMirror.data_plane = 'kissflow_mirror';
-          return fromMirror;
+        if (fromChosen) {
+          const fromMirrorPlane = chosen === mirrorCache
+            || chosen?.data_source === 'kissflow_mirror';
+          if (fromMirrorPlane) {
+            fromChosen.data_source = 'kissflow_mirror';
+            fromChosen.data_plane = 'kissflow_mirror';
+          }
+          return fromChosen;
         }
       }
     } catch (err) {
       if (err.code !== '42P01') {
-        console.warn('[appDashboard] mirror read failed, falling back:', err.message || err);
+        console.warn('[appDashboard] engagement/mirror pick failed, falling back:', err.message || err);
       }
     }
-  }
 
-  const preferCache = opts.preferCache !== false && !opts.forceFullSql;
-  if (preferCache) {
-    let fromCache = await buildDashboardFromEngagementCache(pool, {
-      environment,
-      applicationId,
-      applicationName,
-      entityFilter,
-      userFilter,
-      processIdFilter,
-      boardIdFilter,
-      effectivePeriod,
-      dateFrom,
-      dateTo,
-      itsm,
-      travel,
-      solar,
-      pm,
-      lead,
-      processRows,
-      boardIds,
-      dataformIds,
-      datasetIds,
-      allowStale: opts.allowStaleCache === true || solar || preferMirror,
-      excludeBot,
-    });
-    // Do not Kissflow Get-all-items on dashboard GET. Incremental sync / Refresh
-    // updates engagement_cache; landing falls through to PostgreSQL snapshot.
-    if (fromCache) return fromCache;
+    if (preferCache) {
+      const fromCache = await buildDashboardFromEngagementCache(pool, {
+        environment,
+        applicationId,
+        applicationName,
+        entityFilter,
+        userFilter,
+        processIdFilter,
+        boardIdFilter,
+        effectivePeriod,
+        dateFrom,
+        dateTo,
+        itsm,
+        travel,
+        solar,
+        pm,
+        lead,
+        processRows,
+        boardIds,
+        dataformIds,
+        datasetIds,
+        allowStale,
+        excludeBot,
+      });
+      // Do not Kissflow Get-all-items on dashboard GET. Incremental sync / Refresh
+      // updates engagement_cache; landing falls through to PostgreSQL snapshot.
+      if (fromCache) return fromCache;
+    }
   }
 
   const entityClause = entityFilterOnKeySql(entityFilter, 'entity_key');

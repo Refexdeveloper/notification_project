@@ -44,14 +44,33 @@ function pickEntity(payload) {
 }
 
 async function schemaReady(client = getPool()) {
-  try {
-    const { rows } = await client.query(
-      `SELECT to_regclass('kissflow_mirror.item') IS NOT NULL AS ok`,
-    );
-    return Boolean(rows[0]?.ok);
-  } catch {
-    return false;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const { rows } = await client.query(
+        `SELECT to_regclass('kissflow_mirror.item') IS NOT NULL AS ok`,
+      );
+      return Boolean(rows[0]?.ok);
+    } catch (err) {
+      const msg = String(err && err.message || '');
+      if (attempt === 0 && /pool after calling end|DATABASE_NOT_INITIALIZED/i.test(msg)) {
+        try {
+          const { initDatabase } = require('./db');
+          await initDatabase();
+          client = getPool();
+          continue;
+        } catch {
+          /* fall through */
+        }
+      }
+      // Transient query errors ≠ missing schema (avoids false MIRROR_SCHEMA_MISSING).
+      if (/statement timeout|canceling statement|ECONNRESET|timeout/i.test(msg)) {
+        console.warn('[mirror] schemaReady transient error:', msg);
+        return true;
+      }
+      return false;
+    }
   }
+  return false;
 }
 
 async function startSyncRun(client, {
@@ -88,9 +107,24 @@ async function finishSyncRun(client, syncRunId, {
   );
 }
 
-async function upsertMirrorItem(client, row) {
+async function upsertMirrorItem(client, row, { onlyIfNewer = false } = {}) {
   const modifiedAt = row.modified_at || pickModifiedAt(row.source_payload);
   const hash = row.row_hash || payloadHash(row.source_payload);
+  // Snapshot reconcile must not overwrite fresher live upserts or resurrect
+  // rows soft-deleted by a full live Get-all-items pass.
+  // Null EXCLUDED.modified_at must not clobber an existing live timestamp.
+  const conflictWhere = onlyIfNewer
+    ? `WHERE kissflow_mirror.item.is_deleted = false
+        AND kissflow_mirror.item.row_hash IS DISTINCT FROM EXCLUDED.row_hash
+        AND (
+          kissflow_mirror.item.modified_at IS NULL
+          OR (
+            EXCLUDED.modified_at IS NOT NULL
+            AND EXCLUDED.modified_at >= kissflow_mirror.item.modified_at
+          )
+        )`
+    : `WHERE kissflow_mirror.item.row_hash IS DISTINCT FROM EXCLUDED.row_hash
+        OR kissflow_mirror.item.is_deleted = true`;
   await client.query(
     `INSERT INTO kissflow_mirror.item (
        environment, application_id, process_id, instance_id,
@@ -116,8 +150,7 @@ async function upsertMirrorItem(client, row) {
        synced_at = now(),
        snapshot_run_id = COALESCE(EXCLUDED.snapshot_run_id, kissflow_mirror.item.snapshot_run_id),
        is_deleted = false
-     WHERE kissflow_mirror.item.row_hash IS DISTINCT FROM EXCLUDED.row_hash
-        OR kissflow_mirror.item.is_deleted = true`,
+     ${conflictWhere}`,
     [
       row.environment,
       row.application_id,
@@ -254,10 +287,14 @@ async function bootstrapMirrorFromSnapshots({
     let upserted = 0;
     const touched = new Map();
     for (const row of rows) {
-      await upsertMirrorItem(client, {
-        ...row,
-        modified_at: pickModifiedAt(row.source_payload, row.snapshot_at),
-      });
+      await upsertMirrorItem(
+        client,
+        {
+          ...row,
+          modified_at: pickModifiedAt(row.source_payload, row.snapshot_at),
+        },
+        { onlyIfNewer: true },
+      );
       upserted += 1;
       const tk = `${row.application_id}|${row.process_id}`;
       touched.set(tk, {
@@ -391,9 +428,16 @@ async function enqueueFromLatestSnapshot(client, {
        ON m.environment = $1
       AND m.process_id = l.process_id
       AND m.instance_id = l.instance_id
-      AND m.is_deleted = false
      WHERE m.instance_id IS NULL
-        OR m.row_hash IS DISTINCT FROM l.row_hash`,
+        OR (
+          m.is_deleted = false
+          AND m.row_hash IS DISTINCT FROM l.row_hash
+          AND (
+            m.modified_at IS NULL
+            OR l.snapshot_at IS NULL
+            OR l.snapshot_at >= m.modified_at
+          )
+        )`,
     params,
   );
 
@@ -462,24 +506,28 @@ async function applyPendingQueue({
           const meta = q.payload?._mirror_meta || {};
           const sourcePayload = { ...(q.payload || {}) };
           delete sourcePayload._mirror_meta;
-          await upsertMirrorItem(client, {
-            environment: q.environment,
-            application_id: q.application_id,
-            process_id: q.process_id,
-            instance_id: q.instance_id,
-            process_status: meta.process_status || sourcePayload._status || null,
-            current_step: meta.current_step || null,
-            stage: meta.stage || null,
-            request_number: meta.request_number ?? null,
-            request_id: meta.request_id || sourcePayload.Request_ID || null,
-            criticality: meta.criticality || null,
-            entity: meta.entity || null,
-            requester_email: meta.requester_email || null,
-            source_payload: sourcePayload,
-            row_hash: meta.row_hash || q.payload_hash,
-            modified_at: q.modified_at,
-            snapshot_run_id: meta.snapshot_run_id || null,
-          });
+          await upsertMirrorItem(
+            client,
+            {
+              environment: q.environment,
+              application_id: q.application_id,
+              process_id: q.process_id,
+              instance_id: q.instance_id,
+              process_status: meta.process_status || sourcePayload._status || null,
+              current_step: meta.current_step || null,
+              stage: meta.stage || null,
+              request_number: meta.request_number ?? null,
+              request_id: meta.request_id || sourcePayload.Request_ID || null,
+              criticality: meta.criticality || null,
+              entity: meta.entity || null,
+              requester_email: meta.requester_email || null,
+              source_payload: sourcePayload,
+              row_hash: meta.row_hash || q.payload_hash,
+              modified_at: q.modified_at,
+              snapshot_run_id: meta.snapshot_run_id || null,
+            },
+            { onlyIfNewer: true },
+          );
           await setWatermark(client, {
             environment: q.environment,
             applicationId: q.application_id,
@@ -533,8 +581,25 @@ async function applyPendingQueue({
   }
 }
 
+/** Close hung sync_run rows so Sync logs / status stay truthful. */
+async function closeStaleSyncRuns(pool = getPool(), { olderThanMinutes = 45 } = {}) {
+  if (!(await schemaReady(pool))) return { closed: 0 };
+  const { rowCount } = await pool.query(
+    `UPDATE kissflow_mirror.sync_run
+     SET status = 'FAILED',
+         completed_at = now(),
+         error_message = COALESCE(error_message, 'stale_in_progress_auto_closed')
+     WHERE status = 'IN_PROGRESS'
+       AND started_at < now() - ($1::text || ' minutes')::interval`,
+    [String(Math.max(15, Number(olderThanMinutes) || 45))],
+  );
+  return { closed: Number(rowCount || 0) };
+}
+
 /**
  * Full reconcile: enqueue deltas from engagement_reporting then apply.
+ * Runs per application with a raised statement_timeout so midnight/05:30
+ * jobs do not die on the default 30s pool guardrail.
  */
 async function reconcileMirror({
   environment = 'production',
@@ -545,50 +610,89 @@ async function reconcileMirror({
     return { ok: false, reason: 'MIRROR_SCHEMA_MISSING' };
   }
 
+  await closeStaleSyncRuns(pool).catch(() => undefined);
+
+  const appParams = [environment];
+  let appFilter = '';
+  if (applicationId) {
+    appParams.push(applicationId);
+    appFilter = 'AND application_id = $2';
+  }
+  const { rows: apps } = await pool.query(
+    `SELECT DISTINCT environment, application_id, process_id
+     FROM engagement_reporting.process
+     WHERE environment = $1 AND is_current = true ${appFilter}
+     ORDER BY application_id, process_id`,
+    appParams,
+  );
+
+  // Group processes by application so one heavy app cannot abort the whole job.
+  const byApp = new Map();
+  for (const row of apps) {
+    const list = byApp.get(row.application_id) || [];
+    list.push(row);
+    byApp.set(row.application_id, list);
+  }
+
+  let enqueued = 0;
+  const perApp = [];
+  let syncRunId = null;
+
   const client = await pool.connect();
-  let syncRunId;
   try {
-    await client.query('BEGIN');
+    await client.query("SET statement_timeout = '900000'"); // 15 min for snapshot delta scan
     syncRunId = await startSyncRun(client, {
       environment,
       applicationId,
       kind: 'reconcile',
     });
 
-    const appParams = [environment];
-    let appFilter = '';
-    if (applicationId) {
-      appParams.push(applicationId);
-      appFilter = 'AND application_id = $2';
-    }
-    const { rows: apps } = await client.query(
-      `SELECT DISTINCT environment, application_id, process_id
-       FROM engagement_reporting.process
-       WHERE environment = $1 AND is_current = true ${appFilter}`,
-      appParams,
-    );
-
-    let enqueued = 0;
-    for (const app of apps) {
-      enqueued += await enqueueFromLatestSnapshot(client, {
-        environment: app.environment,
-        applicationId: app.application_id,
-        processId: app.process_id,
+    for (const [appId, procs] of byApp.entries()) {
+      let appEnqueued = 0;
+      let appError = null;
+      try {
+        for (const app of procs) {
+          appEnqueued += await enqueueFromLatestSnapshot(client, {
+            environment: app.environment,
+            applicationId: app.application_id,
+            processId: app.process_id,
+          });
+        }
+      } catch (err) {
+        appError = err.message || String(err);
+        console.error('[mirror-reconcile]', appId, appError);
+      }
+      enqueued += appEnqueued;
+      perApp.push({
+        application_id: appId,
+        processes: procs.length,
+        enqueued: appEnqueued,
+        error: appError,
       });
     }
 
+    const failedApps = perApp.filter((a) => a.error).length;
     await finishSyncRun(client, syncRunId, {
-      status: 'COMPLETED',
+      status: failedApps ? (failedApps === perApp.length ? 'FAILED' : 'PARTIAL') : 'COMPLETED',
       itemCount: enqueued,
-      evidence: { processes: apps.length, enqueued },
+      evidence: { processes: apps.length, enqueued, per_app: perApp },
+      errorMessage: failedApps ? `${failedApps} application(s) failed enqueue` : null,
     });
-    await client.query('COMMIT');
   } catch (err) {
-    await client.query('ROLLBACK').catch(() => undefined);
-    throw err;
-  } finally {
+    if (syncRunId) {
+      try {
+        await finishSyncRun(client, syncRunId, {
+          status: 'FAILED',
+          errorMessage: err.message,
+        });
+      } catch {
+        /* ignore */
+      }
+    }
     client.release();
+    throw err;
   }
+  client.release();
 
   const applied = await applyPendingQueue({ environment, pool });
   // Mark reconcile OK on watermarks for touched apps
@@ -642,6 +746,8 @@ async function mailPresyncIfDirty({
 
   const client = await pool.connect();
   let syncRunId;
+  let dirty = force;
+  let reason = force ? 'forced' : 'clean';
   try {
     syncRunId = await startSyncRun(client, {
       environment,
@@ -659,9 +765,6 @@ async function mailPresyncIfDirty({
           [environment, applicationId],
         )
       ).rows;
-
-    let dirty = force;
-    let reason = force ? 'forced' : 'clean';
 
     if (!dirty) {
       for (const p of procs) {
@@ -755,6 +858,344 @@ async function mirrorItemCount(pool, environment, applicationId) {
   return Number(rows[0]?.n || 0);
 }
 
+/** Lightweight freshness probe — avoids rebuilding all mirror payloads when cache is newer. */
+async function mirrorFreshness(pool, environment, applicationId) {
+  if (!(await schemaReady(pool))) return { count: 0, synced_at: null };
+  const { rows } = await pool.query(
+    `SELECT COUNT(*)::int AS n, MAX(synced_at) AS synced_at
+     FROM kissflow_mirror.item
+     WHERE environment = $1 AND application_id = $2 AND is_deleted = false`,
+    [environment, applicationId],
+  );
+  return {
+    count: Number(rows[0]?.n || 0),
+    synced_at: rows[0]?.synced_at ? new Date(rows[0].synced_at).toISOString() : null,
+  };
+}
+
+let liveUpsertKindReady = false;
+
+async function ensureLiveUpsertKindAllowed(client) {
+  if (liveUpsertKindReady) return;
+  try {
+    await client.query(`
+      ALTER TABLE kissflow_mirror.sync_run
+        DROP CONSTRAINT IF EXISTS kissflow_mirror_sync_run_kind_chk
+    `);
+    await client.query(`
+      ALTER TABLE kissflow_mirror.sync_run
+        ADD CONSTRAINT kissflow_mirror_sync_run_kind_chk CHECK (
+          kind IN ('bootstrap', 'queue_apply', 'reconcile', 'mail_presync', 'live_upsert')
+        )
+    `);
+    liveUpsertKindReady = true;
+  } catch (err) {
+    // Concurrent deploy may race; allow insert to validate.
+    if (/already exists/i.test(String(err.message || ''))) {
+      liveUpsertKindReady = true;
+      return;
+    }
+    console.warn('[mirror] ensureLiveUpsertKindAllowed:', err.message || err);
+  }
+}
+
+function pickRequestNumber(payload) {
+  const sp = payload && typeof payload === 'object' ? payload : {};
+  const n = sp._request_number ?? sp.Request_Number ?? sp.request_number;
+  const num = Number(n);
+  return Number.isFinite(num) ? Math.trunc(num) : null;
+}
+
+function pickRequestIdForMirror(applicationId, payload) {
+  const sp = payload && typeof payload === 'object' ? payload : {};
+  try {
+    const { pickItsmRequestId, isItsmApp } = require('./appRecords');
+    if (typeof isItsmApp === 'function' && isItsmApp(applicationId)) {
+      const id = pickItsmRequestId(sp);
+      if (id) return id;
+    }
+  } catch {
+    /* ignore */
+  }
+  const candidates = [
+    sp.Request_ID,
+    sp.Request_Id,
+    sp._request_number,
+    sp.Ticket_ID,
+    sp.Ticket_Number,
+  ];
+  for (const c of candidates) {
+    const s = String(c || '').trim();
+    if (s) return s;
+  }
+  return null;
+}
+
+function pickRequesterEmail(payload) {
+  const sp = payload && typeof payload === 'object' ? payload : {};
+  const person = sp.Requester || sp.Requested_By || sp._created_by || sp.Created_By;
+  if (person && typeof person === 'object') {
+    return person.Email || person.email || person.MailId || null;
+  }
+  return sp.Requester_Email || sp.requester_email || null;
+}
+
+/**
+ * Upsert a full live Kissflow Get-all-items set into kissflow_mirror.
+ * Soft-deletes mirror rows for this app that are absent from the live set.
+ * Safe to call after engagement_cache persist; does not change incremental sync.
+ */
+async function upsertMirrorFromLiveItems({
+  environment,
+  applicationId,
+  items = [],
+  pool = getPool(),
+  softDeleteMissing = true,
+} = {}) {
+  if (!isDatabaseConfigured()) return { ok: false, reason: 'DATABASE_NOT_CONFIGURED' };
+  if (!(await schemaReady(pool))) return { ok: false, reason: 'SCHEMA_NOT_READY' };
+  if (!applicationId) return { ok: false, reason: 'APPLICATION_ID_REQUIRED' };
+
+  const list = Array.isArray(items) ? items : [];
+  const client = await pool.connect();
+  let syncRunId = null;
+  try {
+    await client.query("SET statement_timeout = '900000'");
+    await ensureLiveUpsertKindAllowed(client);
+    syncRunId = await startSyncRun(client, {
+      environment,
+      applicationId,
+      kind: 'live_upsert',
+    });
+
+    let upserted = 0;
+    const processIds = new Set();
+    const seenProcessIds = [];
+    const seenInstanceIds = [];
+
+    for (const raw of list) {
+      const processId = String(raw?._process_id || raw?.process_id || '').trim();
+      const instanceId = String(raw?._id || raw?.instance_id || raw?.Id || '').trim();
+      if (!processId || !instanceId) continue;
+
+      processIds.add(processId);
+      seenProcessIds.push(processId);
+      seenInstanceIds.push(instanceId);
+
+      const sourcePayload = { ...raw };
+      await upsertMirrorItem(client, {
+        environment,
+        application_id: applicationId,
+        process_id: processId,
+        instance_id: instanceId,
+        process_status: raw?._status || raw?.Status || null,
+        current_step: raw?._current_step || raw?.Current_Step || null,
+        stage: raw?._stage || raw?.Stage || null,
+        request_number: pickRequestNumber(raw),
+        request_id: pickRequestIdForMirror(applicationId, raw),
+        criticality: raw?.Criticality || raw?.criticality || null,
+        entity: pickEntity(raw),
+        requester_email: pickRequesterEmail(raw),
+        source_payload: sourcePayload,
+        modified_at: pickModifiedAt(raw, new Date()),
+        snapshot_run_id: null,
+      });
+      upserted += 1;
+    }
+
+    let softDeleted = 0;
+    if (softDeleteMissing && seenInstanceIds.length > 0) {
+      const existingCount = await mirrorItemCount(client, environment, applicationId);
+      // Guard: incomplete Kissflow pages must not wipe most of the mirror.
+      const minSafe = existingCount > 20 ? Math.floor(existingCount * 0.85) : 0;
+      if (seenInstanceIds.length < minSafe) {
+        console.warn(
+          '[mirror-live-upsert] skip soft-delete (possible partial live fetch)',
+          JSON.stringify({
+            application_id: applicationId,
+            live_count: seenInstanceIds.length,
+            mirror_count: existingCount,
+            min_safe: minSafe,
+          }),
+        );
+      } else {
+        const { rowCount } = await client.query(
+          `UPDATE kissflow_mirror.item m
+           SET is_deleted = true, synced_at = now()
+           WHERE m.environment = $1
+             AND m.application_id = $2
+             AND m.is_deleted = false
+             AND NOT EXISTS (
+               SELECT 1
+               FROM unnest($3::text[], $4::text[]) AS t(process_id, instance_id)
+               WHERE t.process_id = m.process_id AND t.instance_id = m.instance_id
+             )`,
+          [environment, applicationId, seenProcessIds, seenInstanceIds],
+        );
+        softDeleted = Number(rowCount || 0);
+      }
+    }
+
+    const now = new Date();
+    for (const processId of processIds) {
+      await setWatermark(client, {
+        environment,
+        applicationId,
+        processId,
+        watermarkValue: now,
+        reconcileOk: true,
+      });
+    }
+
+    await finishSyncRun(client, syncRunId, {
+      status: 'COMPLETED',
+      itemCount: upserted,
+      evidence: {
+        source: 'live_kissflow',
+        soft_deleted: softDeleted,
+        process_count: processIds.size,
+      },
+    });
+
+    console.log(
+      '[mirror-live-upsert]',
+      JSON.stringify({
+        environment,
+        application_id: applicationId,
+        upserted,
+        soft_deleted: softDeleted,
+        sync_run_id: syncRunId,
+      }),
+    );
+
+    return {
+      ok: true,
+      item_count: upserted,
+      soft_deleted: softDeleted,
+      sync_run_id: syncRunId,
+    };
+  } catch (err) {
+    console.error('[mirror-live-upsert]', err.message || err);
+    if (syncRunId) {
+      try {
+        await finishSyncRun(client, syncRunId, {
+          status: 'FAILED',
+          errorMessage: err.message,
+        });
+      } catch {
+        /* ignore */
+      }
+    }
+    return { ok: false, reason: err.message || 'LIVE_UPSERT_FAILED' };
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Ops / Sync logs: mirror vs engagement_cache freshness per application.
+ */
+async function loadMirrorStatus({ environment, applicationId = null, pool = getPool() } = {}) {
+  if (!isDatabaseConfigured()) return { ok: false, reason: 'DATABASE_NOT_CONFIGURED' };
+  if (!(await schemaReady(pool))) return { ok: false, reason: 'SCHEMA_NOT_READY', applications: [] };
+
+  const params = [environment];
+  let appFilter = '';
+  if (applicationId) {
+    params.push(applicationId);
+    appFilter = `AND application_id = $2`;
+  }
+
+  const { rows: mirrorRows } = await pool.query(
+    `SELECT application_id,
+            COUNT(*) FILTER (WHERE is_deleted = false)::int AS item_count,
+            MAX(synced_at) FILTER (WHERE is_deleted = false) AS synced_at,
+            MAX(modified_at) FILTER (WHERE is_deleted = false) AS modified_at
+     FROM kissflow_mirror.item
+     WHERE environment = $1 ${appFilter}
+     GROUP BY application_id
+     ORDER BY application_id`,
+    params,
+  );
+
+  const { rows: cacheRows } = await pool.query(
+    `SELECT application_id,
+            (source_payload->'engagement_cache'->>'fetched_at') AS fetched_at,
+            COALESCE(jsonb_array_length(source_payload->'engagement_cache'->'records'), 0)::int AS record_count,
+            source_payload->'engagement_cache'->>'data_source' AS data_source
+     FROM engagement_reporting.application
+     WHERE environment = $1 AND is_current = true ${appFilter}`,
+    params,
+  ).catch(() => ({ rows: [] }));
+
+  const { rows: runRows } = await pool.query(
+    `SELECT DISTINCT ON (application_id)
+       application_id, kind, status, started_at, completed_at, item_count, error_message
+     FROM kissflow_mirror.sync_run
+     WHERE environment = $1
+       AND application_id IS NOT NULL
+       ${applicationId ? 'AND application_id = $2' : ''}
+     ORDER BY application_id, started_at DESC`,
+    params,
+  ).catch(() => ({ rows: [] }));
+
+  const cacheByApp = new Map(cacheRows.map((r) => [r.application_id, r]));
+  const runByApp = new Map(runRows.map((r) => [r.application_id, r]));
+  const appIds = new Set([
+    ...mirrorRows.map((r) => r.application_id),
+    ...cacheRows.map((r) => r.application_id),
+  ]);
+
+  const applications = [...appIds].sort().map((id) => {
+    const m = mirrorRows.find((r) => r.application_id === id) || {};
+    const c = cacheByApp.get(id) || {};
+    const run = runByApp.get(id) || null;
+    const mirrorMs = m.synced_at ? new Date(m.synced_at).getTime() : 0;
+    const cacheMs = c.fetched_at ? new Date(c.fetched_at).getTime() : 0;
+    const mirrorCount = Number(m.item_count || 0);
+    const cacheCount = Number(c.record_count || 0);
+    const countsAligned = cacheCount === 0
+      ? mirrorCount === 0
+      : Math.abs(mirrorCount - cacheCount) <= Math.max(5, Math.floor(cacheCount * 0.02));
+    // Equal counts with a recent mirror mean UI is fine — don't flag lag-only noise.
+    const mirrorBehind = Boolean(
+      cacheMs
+      && (
+        (!mirrorMs && cacheCount > 0)
+        || (mirrorMs + 60_000 < cacheMs && !countsAligned)
+      ),
+    );
+    return {
+      application_id: id,
+      mirror_item_count: mirrorCount,
+      mirror_synced_at: m.synced_at ? new Date(m.synced_at).toISOString() : null,
+      mirror_modified_at: m.modified_at ? new Date(m.modified_at).toISOString() : null,
+      cache_record_count: cacheCount,
+      cache_fetched_at: c.fetched_at ? new Date(c.fetched_at).toISOString() : null,
+      cache_data_source: c.data_source || null,
+      mirror_lag_ms: cacheMs && mirrorMs ? Math.max(0, cacheMs - mirrorMs) : null,
+      mirror_behind_cache: mirrorBehind,
+      last_sync_run: run
+        ? {
+            kind: run.kind,
+            status: run.status,
+            started_at: run.started_at,
+            completed_at: run.completed_at,
+            item_count: run.item_count,
+            error_message: run.error_message,
+          }
+        : null,
+    };
+  });
+
+  return {
+    ok: true,
+    environment,
+    applications,
+    behind_count: applications.filter((a) => a.mirror_behind_cache).length,
+  };
+}
+
 /**
  * Shape compatible with engagement_cache for dashboard builders.
  */
@@ -813,8 +1254,12 @@ module.exports = {
   applyPendingQueue,
   reconcileMirror,
   mailPresyncIfDirty,
+  upsertMirrorFromLiveItems,
+  loadMirrorStatus,
+  closeStaleSyncRuns,
   loadMirrorEngagementShape,
   mirrorItemCount,
+  mirrorFreshness,
   getWatermark,
   setWatermark,
   watermarkKey,

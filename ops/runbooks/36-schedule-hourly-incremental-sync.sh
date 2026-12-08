@@ -15,7 +15,7 @@ cd "${REPO_ROOT}"
 
 GCP_PROJECT="${GCP_PROJECT:-master-diorama-489103-u2}"
 GCP_REGION="${GCP_REGION:-asia-south1}"
-BACKEND_URL="${BACKEND_URL:-https://refex-backend-api-645830234926.asia-south1.run.app}"
+BACKEND_URL="${BACKEND_URL:-https://refex-backend-api-dhwffeu7pq-el.a.run.app}"
 JOB_NAME="${JOB_NAME:-refex-hourly-incremental-sync}"
 SYNC_TOKEN="${INCREMENTAL_SYNC_TOKEN:-refex-incremental-sync-${GCP_PROJECT}}"
 # Minute 0 of hours 9–18, Monday–Friday
@@ -40,7 +40,7 @@ if gcloud scheduler jobs describe "${JOB_NAME}" --location="${GCP_REGION}" --pro
     --http-method=POST \
     --update-headers="Content-Type=application/json,X-Sync-Token=${SYNC_TOKEN}" \
     --message-body='{"refresh_engagement":true,"environment":"production"}' \
-    --attempt-deadline=540s
+      --attempt-deadline=1800s
 else
   log "Creating scheduler job ${JOB_NAME}"
   gcloud scheduler jobs create http "${JOB_NAME}" \
@@ -52,7 +52,7 @@ else
     --http-method=POST \
     --headers="Content-Type=application/json,X-Sync-Token=${SYNC_TOKEN}" \
     --message-body='{"refresh_engagement":true,"environment":"production"}' \
-    --attempt-deadline=540s
+    --attempt-deadline=1800s
 fi
 
 log "Done. Job: ${JOB_NAME} (${SCHEDULE} ${TIME_ZONE})"

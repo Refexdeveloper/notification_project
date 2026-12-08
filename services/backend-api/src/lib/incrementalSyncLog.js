@@ -255,7 +255,7 @@ async function loadIncrementalSyncLogs(pool, { environment = 'production', limit
              started_at, completed_at, item_count, error_message, evidence
       FROM kissflow_mirror.sync_run
       WHERE environment = $1
-        AND kind IN ('mail_presync', 'reconcile', 'queue_apply')
+        AND kind IN ('mail_presync', 'reconcile', 'queue_apply', 'live_upsert', 'bootstrap')
         AND started_at >= now() - interval '14 days'
       ORDER BY started_at DESC
       LIMIT $2
@@ -271,14 +271,21 @@ async function loadIncrementalSyncLogs(pool, { environment = 'production', limit
         staleLabel:
           row.kind === 'mail_presync'
             ? 'Mail pre-sync started but never finished. The schedule may have continued from the existing snapshot.'
-            : 'Mirror sync started but never finished.',
+            : row.kind === 'live_upsert'
+              ? 'Mirror live upsert started but never finished.'
+              : 'Mirror sync started but never finished.',
       });
       const kindLabel =
         row.kind === 'mail_presync'
           ? 'Mail pre-sync'
           : row.kind === 'reconcile'
             ? 'Mirror reconcile'
-            : 'Mirror queue apply';
+            : row.kind === 'live_upsert'
+              ? 'Mirror live upsert'
+              : row.kind === 'bootstrap'
+                ? 'Mirror bootstrap'
+                : 'Mirror queue apply';
+      const softDeleted = evidence.soft_deleted != null ? ` · soft-deleted ${evidence.soft_deleted}` : '';
       items.push({
         id: row.id,
         source: 'mirror',
@@ -291,7 +298,10 @@ async function loadIncrementalSyncLogs(pool, { environment = 'production', limit
         started_at: row.started_at,
         completed_at: row.completed_at,
         item_count: row.item_count,
-        reason: mapped.reason,
+        reason: mapped.reason
+          || (row.kind === 'live_upsert' && row.status === 'COMPLETED'
+            ? `Live Kissflow → mirror (${row.item_count || 0} items${softDeleted})`
+            : null),
         skipped: row.status === 'SKIPPED_CLEAN',
         skip_reason: evidence.reason || (row.status === 'SKIPPED_CLEAN' ? 'No Kissflow changes since last watermark' : null),
       });

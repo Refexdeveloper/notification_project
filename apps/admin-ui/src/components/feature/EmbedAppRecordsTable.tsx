@@ -700,7 +700,7 @@ export default function EmbedAppRecordsTable({
                         return (
                           <td key={col.id} className="whitespace-nowrap px-5 py-2.5">
                             <span className="inline-block rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[12px] font-semibold tracking-wide text-slate-900 ring-1 ring-slate-200">
-                              {displayDashText(raw, '—')}
+                              {cellValue(row, col)}
                             </span>
                           </td>
                         );

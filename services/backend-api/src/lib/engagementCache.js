@@ -5,8 +5,8 @@
 const ENGAGEMENT_CACHE_TTL_MS = Number(process.env.ENGAGEMENT_CACHE_TTL_MS || 1 * 60 * 60 * 1000);
 /** ITSM tickets change constantly — 1h live cache looks like “old data” vs Kissflow. */
 const ENGAGEMENT_CACHE_ITSM_TTL_MS = Number(process.env.ENGAGEMENT_CACHE_ITSM_TTL_MS || 10 * 60 * 1000);
-/** Bump when record mapping changes (Assigned to / Company / ITSM Behalf Of / Entity) so stale cache.records are not served. */
-const ENGAGEMENT_RECORDS_SCHEMA_VERSION = 12;
+/** Bump when record mapping changes (Assigned to / Company / ITSM Behalf Of / Entity / Request ID) so stale cache.records are not served. */
+const ENGAGEMENT_RECORDS_SCHEMA_VERSION = 13;
 
 function isItsmApplicationId(applicationId) {
   const id = String(applicationId || '').toLowerCase();
@@ -94,14 +94,21 @@ async function saveEngagementCache(pool, { environment, applicationId, payload }
     }
   }
 
-  await pool.query(
-    `UPDATE engagement_reporting.application
-     SET source_payload = COALESCE(source_payload, '{}'::jsonb)
-         || jsonb_build_object('engagement_cache', $3::jsonb),
-         last_seen_at = now()
-     WHERE environment = $1 AND application_id = $2 AND is_current = true`,
-    [environment, applicationId, JSON.stringify(body)],
-  );
+  const client = await pool.connect();
+  try {
+    // Large records JSON (Lead/PM/ITSM) exceeds the default 30s pool statement_timeout.
+    await client.query("SET statement_timeout = '300000'");
+    await client.query(
+      `UPDATE engagement_reporting.application
+       SET source_payload = COALESCE(source_payload, '{}'::jsonb)
+           || jsonb_build_object('engagement_cache', $3::jsonb),
+           last_seen_at = now()
+       WHERE environment = $1 AND application_id = $2 AND is_current = true`,
+      [environment, applicationId, JSON.stringify(body)],
+    );
+  } finally {
+    client.release();
+  }
 
   return body;
 }
@@ -118,6 +125,35 @@ async function loadApplicationEngagementCache(pool, environment, applicationId) 
   return readEngagementCache(rows[0].source_payload);
 }
 
+function shapeFetchedMs(shape) {
+  if (!shape) return 0;
+  const raw = shape.fetched_at || shape.snapshot_at || null;
+  if (!raw) return 0;
+  const t = new Date(raw).getTime();
+  return Number.isFinite(t) ? t : 0;
+}
+
+function shapeHasRecords(shape) {
+  return Boolean(shape && Array.isArray(shape.records) && shape.records.length > 0);
+}
+
+/**
+ * Prefer engagement_cache when it is usable and at least as fresh as kissflow_mirror.
+ * Stale mirror bootstraps (days old) must not hide a live hourly cache.
+ */
+function preferFresherEngagementShape(cache, mirrorShape, { allowStaleCache = true } = {}) {
+  const cacheOk = allowStaleCache
+    ? shapeHasRecords(cache)
+    : hasUsableEngagementRecords(cache);
+  const mirrorOk = shapeHasRecords(mirrorShape);
+  if (cacheOk && mirrorOk) {
+    return shapeFetchedMs(cache) >= shapeFetchedMs(mirrorShape) ? cache : mirrorShape;
+  }
+  if (cacheOk) return cache;
+  if (mirrorOk) return mirrorShape;
+  return null;
+}
+
 module.exports = {
   ENGAGEMENT_CACHE_TTL_MS,
   ENGAGEMENT_CACHE_ITSM_TTL_MS,
@@ -131,4 +167,6 @@ module.exports = {
   shouldPreferEngagementCache,
   saveEngagementCache,
   loadApplicationEngagementCache,
+  shapeFetchedMs,
+  preferFresherEngagementShape,
 };

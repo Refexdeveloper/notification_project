@@ -4,11 +4,18 @@ const { getPool } = require('./db');
 const { persistHourlyIncrementalSyncLog } = require('./incrementalSyncLog');
 const { syncAllProcessFields } = require('./fieldSyncService');
 const { fetchLiveAppMetrics } = require('./kissflowLiveMetrics');
+const { mirrorFreshness } = require('./mirrorStore');
 const {
   ENGAGEMENT_CACHE_TTL_MS,
+  ENGAGEMENT_RECORDS_SCHEMA_VERSION,
   isEngagementCacheFresh,
   loadApplicationEngagementCache,
+  ttlForApplication,
+  hasUsableEngagementRecords,
 } = require('./engagementCache');
+
+/** Mirror more than this behind engagement_cache → force live refresh (and live upsert). */
+const MIRROR_CATCHUP_LAG_MS = Number(process.env.MIRROR_CATCHUP_LAG_MS || 2 * 60 * 1000);
 
 /** Weekdays Mon–Fri, hours 9–18 inclusive, Asia/Kolkata. */
 function isWeekdayBusinessHoursIst(now = new Date()) {
@@ -88,13 +95,41 @@ async function runIncrementalSyncAll({
     if (refreshEngagement) {
       try {
         const cached = await loadApplicationEngagementCache(pool, environment, app.application_id);
-        if (isEngagementCacheFresh(cached, ENGAGEMENT_CACHE_TTL_MS)) {
+        const ttlMs = ttlForApplication(app.application_id, ENGAGEMENT_CACHE_TTL_MS);
+        const schemaOk = Number(cached?.records_schema_version || 0) >= ENGAGEMENT_RECORDS_SCHEMA_VERSION;
+        const recordsOk = hasUsableEngagementRecords(cached);
+        const cacheFresh = isEngagementCacheFresh(cached, ttlMs) && schemaOk && recordsOk;
+
+        let mirrorBehind = false;
+        let mirrorMeta = null;
+        try {
+          mirrorMeta = await mirrorFreshness(pool, environment, app.application_id);
+          const cacheMs = cached?.fetched_at ? new Date(cached.fetched_at).getTime() : 0;
+          const mirrorMs = mirrorMeta?.synced_at ? new Date(mirrorMeta.synced_at).getTime() : 0;
+          const cacheCount = Array.isArray(cached?.records) ? cached.records.length : 0;
+          const mirrorCount = Number(mirrorMeta?.count || 0);
+          mirrorBehind = Boolean(
+            cacheMs
+            && (
+              !mirrorMs
+              || mirrorMs + MIRROR_CATCHUP_LAG_MS < cacheMs
+              || (cacheCount > 0 && mirrorCount === 0)
+              || (cacheCount > 50 && Math.abs(mirrorCount - cacheCount) > Math.max(50, Math.floor(cacheCount * 0.1)))
+            ),
+          );
+        } catch {
+          /* mirror probe optional */
+        }
+
+        if (cacheFresh && !mirrorBehind) {
           entry.engagement_skipped = true;
           entry.engagement = {
             skipped: true,
             reason: 'cache_fresh',
             fetched_at: cached.fetched_at,
             user_count: cached.items?.length || 0,
+            mirror_count: mirrorMeta?.count || 0,
+            mirror_synced_at: mirrorMeta?.synced_at || null,
           };
         } else {
           const live = await fetchLiveAppMetrics(environment, app.application_id, {
@@ -107,6 +142,11 @@ async function runIncrementalSyncAll({
             open_tickets: live.metrics?.open_tickets,
             closed_tickets: live.metrics?.closed_tickets,
             fetched_at: live.fetched_at,
+            refreshed_reason: mirrorBehind
+              ? 'mirror_behind_cache'
+              : (!schemaOk
+                ? 'records_schema_outdated'
+                : (!recordsOk ? 'records_missing' : 'cache_stale')),
           };
         }
       } catch (err) {
