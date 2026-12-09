@@ -65,11 +65,11 @@ import {
   TRAVEL_DASH_COLUMNS,
   TRAVEL_DEADLINE_SLA_FILTER_OPTIONS,
   travelDeadlineSlaDisplay,
+  travelSlaFilterMatches,
 } from '@/lib/travelRecordDisplay';
 import {
   TRAVEL_AIR_SLA_FILTER_OPTIONS,
   travelAirSlaDisplay,
-  travelAirSlaFilterLabel,
   travelAirSlaTone,
 } from '@/lib/travelAirSla';
 import { resolveNeAppKind } from '@/lib/neKpiIcons';
@@ -264,10 +264,7 @@ export default function RecordsTab({ app, embed = false }: Props) {
       const valueOk = Object.entries(columnFilters).every(([colId, wanted]) => {
         if (!wanted || wanted === 'all') return true;
         if (travelMode && colId === 'sla') {
-          const label = isTravelDeadlineSlaProcess(row.process_id)
-            ? (travelDeadlineSlaDisplay(row).primary || '')
-            : travelAirSlaFilterLabel(row);
-          return label === wanted;
+          return travelSlaFilterMatches(row, wanted);
         }
         if (emsMode && colId === 'sla') {
           return emsSlaFilterMatches(row, wanted);

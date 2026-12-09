@@ -36,6 +36,7 @@ import {
   isTravelDeadlineSlaProcess,
   TRAVEL_DEADLINE_SLA_FILTER_OPTIONS,
   travelDeadlineSlaDisplay,
+  travelSlaFilterMatches,
   annotateTravelBookingFareRows,
   annotateTravelExpenseAmountRows,
   travelExpandTiles,
@@ -47,7 +48,6 @@ import {
   isTravelAirSlaBreached,
   TRAVEL_AIR_SLA_FILTER_OPTIONS,
   travelAirSlaDisplay,
-  travelAirSlaFilterLabel,
   travelAirSlaTone,
 } from '@/lib/travelAirSla';
 import TravelRouteBanner from '@/components/feature/TravelRouteBanner';
@@ -321,7 +321,7 @@ export default function EmbedAppRecordsTable({
       if (travelPackKind === 'advance' || travelPackKind === 'expense' || isTravelDeadlineSlaProcess(row.process_id)) {
         return travelDeadlineSlaDisplay(row).primary || '—';
       }
-      return travelAirSlaFilterLabel(row);
+      return travelAirSlaDisplay(row).primary || '—';
     }
     if (col.id === 'sla' && emsMode) return emsSlaDisplay(row).primary || '—';
     if (col.id === 'sla' && solarMode) return solarSlaDisplay(row).primary || '—';
@@ -389,6 +389,9 @@ export default function EmbedAppRecordsTable({
     if (!activeValues.length && !activeDates.length) return rows;
     return rows.filter((row) => {
       const valueOk = activeValues.every(([colId, wanted]) => {
+        if (travelMode && colId === 'sla') {
+          return travelSlaFilterMatches(row, wanted);
+        }
         if (!travelMode && !emsMode && !solarMode && !p2pMode && !leadMode && !itsmCompanyMode && colId === 'sla') {
           return pmSlaFilterMatches(row, wanted);
         }

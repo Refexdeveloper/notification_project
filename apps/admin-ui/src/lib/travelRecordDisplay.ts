@@ -22,6 +22,7 @@ export const TRAVEL_DASH_COLUMNS: AppRecordColumn[] = [
   ...TRAVEL_SHARED_COLUMNS,
   { id: 'amount', label: 'Booking amount' },
   { id: 'process_id', label: 'Process' },
+  { id: 'sla', label: 'SLA' },
   ...TRAVEL_TAIL_COLUMNS,
 ];
 
@@ -47,6 +48,7 @@ export const TRAVEL_ADVANCE_COLUMNS: AppRecordColumn[] = [
   ...TRAVEL_SHARED_COLUMNS,
   { id: 'amount', label: 'Advance amount' },
   { id: 'linked_request_id', label: 'Linked request' },
+  { id: 'sla', label: 'SLA' },
   ...TRAVEL_TAIL_COLUMNS,
 ];
 
@@ -56,6 +58,7 @@ export const TRAVEL_EXPENSE_COLUMNS: AppRecordColumn[] = [
   { id: 'raised_amount', label: 'Raised amount' },
   { id: 'amount', label: 'Claim amount' },
   { id: 'expense_date', label: 'Expense date' },
+  { id: 'sla', label: 'SLA' },
   ...TRAVEL_TAIL_COLUMNS,
 ];
 
@@ -68,8 +71,8 @@ export function travelColumnsForPack(pack: TravelPackKind | null | undefined): A
 
 const TRAVEL_ALWAYS_COLUMNS = new Set(TRAVEL_DASH_COLUMNS.map((col) => col.id));
 const TRAVEL_REQUEST_ALWAYS = new Set(TRAVEL_REQUEST_COLUMNS.map((col) => col.id));
-const TRAVEL_ADVANCE_ALWAYS = new Set(['request_id', 'requested_by', 'assigned_to', 'company_name', 'amount', 'status', 'created_at']);
-const TRAVEL_EXPENSE_ALWAYS = new Set(['request_id', 'requested_by', 'assigned_to', 'company_name', 'raised_amount', 'amount', 'status', 'created_at']);
+const TRAVEL_ADVANCE_ALWAYS = new Set(['request_id', 'requested_by', 'assigned_to', 'company_name', 'amount', 'sla', 'status', 'created_at']);
+const TRAVEL_EXPENSE_ALWAYS = new Set(['request_id', 'requested_by', 'assigned_to', 'company_name', 'raised_amount', 'amount', 'sla', 'status', 'created_at']);
 
 export function isTravelBookingRow(row: AppRecordRow): boolean {
   const process = String(row.process_id || row.subject || '').toLowerCase();
@@ -244,8 +247,15 @@ export function travelSlaDisplay(row: AppRecordRow): {
     return { primary: '', sub: null, state: 'none' };
   }
   const days = Math.round((depart.getTime() - created.getTime()) / 86400000);
-  const time = days === 0 ? 'Same day' : `${Math.abs(days)}d`;
-  if (days < 0) return { primary: 'Breached', sub: time, state: 'breached' };
+  if (days < 0) {
+    const late = Math.abs(days);
+    return {
+      primary: late <= 0 ? 'Breached · today' : `Breached · ${late} ${late === 1 ? 'day' : 'days'}`,
+      sub: null,
+      state: 'breached',
+    };
+  }
+  const time = days === 0 ? 'Same day' : `${days}d`;
   return { primary: 'Not breached', sub: time, state: 'ok' };
 }
 
@@ -293,6 +303,19 @@ export function countTravelDeadlineSlaBreached(rows: AppRecordRow[], nowMs: numb
   return (rows || []).filter((row) => isTravelDeadlineSlaBreached(row, nowMs)).length;
 }
 
+function istCalendarDays(dueMs: number, nowMs: number): number {
+  const fmt = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const from = Date.parse(`${fmt.format(new Date(dueMs))}T00:00:00Z`);
+  const to = Date.parse(`${fmt.format(new Date(nowMs))}T00:00:00Z`);
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return 0;
+  return Math.round((to - from) / 86_400_000);
+}
+
 export function travelDeadlineSlaDisplay(row: AppRecordRow, nowMs: number = Date.now()): {
   primary: string;
   sub: string | null;
@@ -301,9 +324,31 @@ export function travelDeadlineSlaDisplay(row: AppRecordRow, nowMs: number = Date
   const due = travelDeadlineDueMs(row);
   if (!Number.isFinite(due)) return { primary: '', sub: null, state: 'none' };
   if (isTravelDeadlineSlaBreached(row, nowMs)) {
-    return { primary: 'Breached', sub: null, state: 'breached' };
+    const days = istCalendarDays(due, nowMs);
+    return {
+      primary: days <= 0 ? 'Breached · today' : `Breached · ${days} ${days === 1 ? 'day' : 'days'}`,
+      sub: null,
+      state: 'breached',
+    };
   }
   return { primary: 'On track', sub: null, state: 'ok' };
+}
+
+/** Column filter stays Breached / On track / Not breached while the cell shows the day count. */
+export function travelSlaFilterMatches(
+  row: AppRecordRow,
+  wanted: string,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!wanted || wanted === 'all') return true;
+  const display = isTravelDeadlineSlaProcess(row.process_id)
+    ? travelDeadlineSlaDisplay(row, nowMs)
+    : travelSlaDisplay(row);
+  const label = wanted.trim().toLowerCase();
+  if (label.startsWith('breach')) return display.state === 'breached';
+  if (label === 'on track') return display.primary === 'On track';
+  if (label === 'not breached') return display.state === 'ok';
+  return (display.primary || '') === wanted;
 }
 
 export const TRAVEL_DEADLINE_SLA_FILTER_OPTIONS = ['Breached', 'On track'] as const;

@@ -13,7 +13,9 @@ import {
   isTravelBookingRow,
   isTravelCoreColumn,
   normalizeTravelExpenseAmounts,
+  travelDeadlineSlaDisplay,
   travelSlaDisplay,
+  travelSlaFilterMatches,
   travelColumnsForPack,
   travelExpandTiles,
   travelFareRoute,
@@ -31,6 +33,7 @@ describe('travel column packs', () => {
       'company_name',
       'amount',
       'process_id',
+      'sla',
       'status',
       'created_at',
     ]);
@@ -264,8 +267,8 @@ describe('travel booking fare columns', () => {
       created_at: '2026-03-20',
       departure_date: '2026-03-13',
     })).toEqual({
-      primary: 'Breached',
-      sub: '7d',
+      primary: 'Breached · 7 days',
+      sub: null,
       state: 'breached',
     });
     expect(rows[2].fare_trend).toBe('Up');
@@ -364,5 +367,27 @@ describe('travel booking fare columns', () => {
     }
     const openTiles = travelExpandTiles(rows[2], { includeFareDetails: true });
     expect(openTiles.some((t) => (t.label === 'Policy deviation cost' || t.label === 'Fare trend') && t.value)).toBe(false);
+  });
+});
+
+describe('travel SLA day labels', () => {
+  it('counts calendar days past an open advance deadline', () => {
+    const row = {
+      id: 'adv',
+      process_id: 'Travel_Advance_Payment',
+      status: 'open',
+      expected_at: '2026-12-06T10:00:00+05:30',
+    };
+    const now = Date.parse('2026-12-09T12:00:00+05:30');
+    expect(travelDeadlineSlaDisplay(row, now).primary).toBe('Breached · 3 days');
+    expect(travelSlaFilterMatches(row, 'Breached', now)).toBe(true);
+    expect(travelSlaFilterMatches(row, 'On track', now)).toBe(false);
+  });
+
+  it('keeps the SLA column on advance and expense packs', () => {
+    expect(TRAVEL_ADVANCE_COLUMNS.map((c) => c.id)).toContain('sla');
+    expect(TRAVEL_EXPENSE_COLUMNS.map((c) => c.id)).toContain('sla');
+    expect(isTravelCoreColumn('sla', 'advance')).toBe(true);
+    expect(isTravelCoreColumn('sla', 'expense')).toBe(true);
   });
 });
