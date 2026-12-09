@@ -763,6 +763,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   useEffect(() => {
     const usesOverviewRoster = appKind === 'travel'
       || appKind === 'lead'
+      || appKind === 'pm'
       || appKind === 'itsm'
       || appKind === 'solar'
       || appKind === 'p2p'
@@ -1541,7 +1542,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
       const appTotal = Number(data?.metrics.total_users || 0);
       const rosterTotal = Number(rosterAppTotals?.total || 0);
-      const unscopedRoster = (isEmsLayout || travelMode || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout) && company === 'all' && entity === 'all';
+      const unscopedRoster = (isEmsLayout || travelMode || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout || isPmLayout) && company === 'all' && entity === 'all';
       const shown = unscopedRoster && rosterTotal > 0
         ? rosterTotal
         : unscopedRoster
@@ -1697,7 +1698,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     ? 0
     : companyScopedAdoption
       ? (workAdoption.all ? Math.round((workAdoption.ever / workAdoption.all) * 100) : 0)
-      : ((isEmsLayout || travelMode || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout) && !payloadAdoption && rosterAppTotals)
+      : ((isEmsLayout || travelMode || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout || isPmLayout) && !payloadAdoption && rosterAppTotals)
         ? rosterAppTotals.rate
         : payloadAdoption;
   const adoptionToday = scopedIdle
@@ -1709,7 +1710,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     ? 0
     : companyScopedAdoption
       ? workAdoption.today
-      : ((isEmsLayout || travelMode || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout) && !Number(data?.metrics.signed_in_today) && rosterAppTotals)
+      : ((isEmsLayout || travelMode || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout || isPmLayout) && !Number(data?.metrics.signed_in_today) && rosterAppTotals)
         ? rosterAppTotals.today
         : Number(data?.metrics.signed_in_today || 0);
   // Same people as Adoption · overall: ever signed in, not the raw role-list total.
@@ -1726,20 +1727,19 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     : companyScopedAdoption
       ? workAdoption.ever
       : apiAdoptedUsers;
-  // Expense, Travel, Lead, IT Help Desk, Solar, and Procurement to Pay Users card = adopted users.
+  // Expense, Travel, Lead, IT Help Desk, Solar, Procurement to Pay, and Project Management
+  // Users card = adopted users from that application's role roster.
   const roleAdoptedUsers = roleFilterUsers.filter(
     (u) => Boolean(u.last_sign_in) || u.ever_logged_in === true,
   ).length;
   const rosterAdopted = (!companyScopedAdoption && rosterAppTotals && rosterAppTotals.total > 0)
     ? rosterAppTotals.adopted
     : roleAdoptedUsers;
-  const usersCardCount = (travelMode || isEmsLayout || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout)
+  const usersCardCount = (travelMode || isEmsLayout || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout || isPmLayout)
     ? (scopedIdle ? 0 : rosterAdopted)
-    : isPmLayout
-      ? (roleFilterUsers.length ? roleAdoptedUsers : adoptionUserCount)
-      : companyScopedAdoption
-        ? workUsers.length
-        : (workUsers.length || Number(data?.metrics.total_users || 0));
+    : companyScopedAdoption
+      ? workUsers.length
+      : (workUsers.length || Number(data?.metrics.total_users || 0));
 
   const p2pDocRows = useMemo((): P2pDocRow[] => {
     if (!isP2pLayout) return [];
