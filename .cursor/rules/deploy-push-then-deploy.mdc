@@ -1,0 +1,15 @@
+---
+description: When the user says deploy, push analytics/report-ui to GitHub first, then deploy
+alwaysApply: true
+---
+
+# Deploy means push, then deploy
+
+When the user says deploy (or "push then deploy"):
+
+1. Commit the files for that deploy if they are not already committed. Do not commit secrets (`.env`, credentials).
+2. Push **before** any Cloud Run or image deploy. Use `git push-report` only: fetch, `pull --ff-only origin analytics/report-ui`, then push `HEAD` to `refs/heads/analytics/report-ui` on `https://github.com/Refexdeveloper/notification_project.git`.
+3. Do not force-push, do not push any other branch, and do not change the GitHub default branch.
+4. Keep the GitHub token in Windows Credential Manager. Never print it.
+5. Deploy only after that push succeeds. For CEO/travel/expense/solar/helpdesk UI, deploy the Admin UI that serves those embed paths.
+6. If the push fails, stop. Do not deploy.

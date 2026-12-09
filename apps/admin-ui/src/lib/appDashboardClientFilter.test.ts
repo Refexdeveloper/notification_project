@@ -78,6 +78,26 @@ describe('countPmPortfolio', () => {
     expect(rows.filter((r) => pmRowMatchesPack(r, { key: 'subtasks', metric: 'closed' }, state)).map((r) => r.id))
       .toEqual(['5']);
   });
+
+  it('matches overdue projects, at-risk tasks, and breached sub-tasks', () => {
+    const now = Date.parse('2026-12-08T06:30:00Z');
+    const rows: AppRecordRow[] = [
+      { id: '1', process_id: 'Project_Sub_Task_A01', project_id: 'P1', status: 'open', expected_at: '2026-12-01T00:00:00Z' },
+      { id: '2', process_id: 'Project_Sub_Task_A01', project_id: 'P1', status: 'closed', expected_at: '2026-12-01T00:00:00Z' },
+      { id: '3', process_id: 'Project_Sub_Task_A01', project_id: 'P2', status: 'open', expected_at: '2026-12-10T00:00:00Z' },
+      { id: '4', process_id: 'Sub_Task_Process_A00', status: 'open', expected_at: '2026-12-01T00:00:00Z' },
+    ];
+    const state = buildPmProjectState(rows);
+    const opts = { nowMs: now };
+    expect(rows.filter((r) => pmRowMatchesPack(r, { key: 'projects', metric: 'projects_overdue' }, state, opts)).map((r) => r.id))
+      .toEqual(['1']);
+    expect(rows.filter((r) => pmRowMatchesPack(r, { key: 'tasks', metric: 'at_risk' }, state, opts)).map((r) => r.id))
+      .toEqual(['3']);
+    expect(rows.filter((r) => pmRowMatchesPack(r, { key: 'subtasks', metric: 'sla_breached' }, state, opts)).map((r) => r.id))
+      .toEqual(['4']);
+    expect(rows.filter((r) => pmRowMatchesPack(r, { key: 'tasks', metric: 'sla_breached' }, state, opts)).map((r) => r.id))
+      .toEqual(['1']);
+  });
 });
 
 describe('recordMatchesAssigned', () => {
@@ -696,6 +716,40 @@ describe('misEligibleUsers — User filter matches MIS table', () => {
     );
     const eligible = misEligibleUsers(tickets, roster);
     expect(eligible.map((u) => u.user_name)).toEqual(['Bhukkay Naik']);
+  });
+
+  it('keeps the login when an unsigned roster row is listed before the same person', () => {
+    const roster = [
+      {
+        user_id: 'UsNoSign',
+        user_name: 'Somasundaram J',
+        email: '',
+        last_sign_in: null,
+        ever_logged_in: false,
+        open: 0,
+        closed: 0,
+        rejected: 0,
+        total: 0,
+      },
+      {
+        user_id: 'UsSigned',
+        user_name: 'Somasundaram J',
+        email: 'somasundaram.j@refex.co.in',
+        last_sign_in: '2026-12-04T08:14:59Z',
+        ever_logged_in: true,
+        open: 0,
+        closed: 0,
+        rejected: 0,
+        total: 0,
+      },
+    ];
+    const tickets = buildMisUsersFromRecords(
+      [{ id: '1', assigned_to: 'Somasundaram J', assignee_id: 'UsNoSign', status: 'open' }],
+      roster,
+    );
+    const eligible = misEligibleUsers(tickets, roster);
+    expect(eligible.map((u) => u.user_name)).toEqual(['Somasundaram J']);
+    expect(eligible[0]?.last_sign_in).toBe('2026-12-04T08:14:59Z');
   });
 
   it('keeps a roster member once they have tickets and a login', () => {

@@ -261,10 +261,19 @@ function toMs(value: unknown): number {
   return Number.isFinite(ms) ? ms : NaN;
 }
 
+export function isTravelExpenseProcess(processId: unknown): boolean {
+  const pid = String(processId || '').toLowerCase();
+  if (pid.includes('travel_management') || pid.includes('advance')) return false;
+  return pid.includes('expense');
+}
+
+export function isTravelAdvanceProcess(processId: unknown): boolean {
+  return /advance_payment|travel advance|advance/i.test(String(processId || ''));
+}
+
 /** Travel Advance / Expense use Kissflow SLA_Deadline (mapped to expected_at). */
 export function isTravelDeadlineSlaProcess(processId: unknown): boolean {
-  const pid = String(processId || '').toLowerCase();
-  return /advance_payment|travel advance|expense_management|travel expense/.test(pid);
+  return isTravelAdvanceProcess(processId) || isTravelExpenseProcess(processId);
 }
 
 export function travelDeadlineDueMs(row: AppRecordRow): number {

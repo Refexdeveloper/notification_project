@@ -14,6 +14,7 @@ export const EMS_DASH_COLUMNS: AppRecordColumn[] = [
   { id: 'company_name', label: 'Company name' },
   { id: 'expense_date', label: 'Expense date' },
   { id: 'created_at', label: 'Requested on' },
+  { id: 'sla', label: 'SLA' },
 ];
 
 const EMS_ALWAYS_COLUMNS = new Set([
@@ -108,6 +109,17 @@ export function emsSlaDisplay(row: AppRecordRow, nowMs: number = Date.now()): {
     : 0;
   if (days <= 0) return { primary: 'Breached · today', state: 'breached' };
   return { primary: `Breached · ${days} ${days === 1 ? 'day' : 'days'}`, state: 'breached' };
+}
+
+export const EMS_SLA_FILTER_OPTIONS = ['Breached', 'On track'] as const;
+
+/** Column filter stays Breached / On track so day counts do not split the list. */
+export function emsSlaFilterMatches(row: AppRecordRow, wanted: string, nowMs: number = Date.now()): boolean {
+  if (!wanted || wanted === 'all') return true;
+  const display = emsSlaDisplay(row, nowMs);
+  if (wanted === 'Breached' || wanted.startsWith('Breached')) return display.state === 'breached';
+  if (wanted === 'On track') return display.primary === 'On track';
+  return (display.primary || '') === wanted;
 }
 
 export function countEmsSlaBreached(rows: AppRecordRow[], nowMs: number = Date.now()): number {

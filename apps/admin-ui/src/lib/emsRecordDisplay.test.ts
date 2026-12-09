@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMS_DASH_COLUMNS, emsExpandTiles, isEmsCoreColumn } from './emsRecordDisplay';
+import { EMS_DASH_COLUMNS, emsExpandTiles, emsSlaDisplay, emsSlaFilterMatches, isEmsCoreColumn } from './emsRecordDisplay';
 
 describe('EMS_DASH_COLUMNS', () => {
   it('matches HTML records plus Assigned to and Expense date', () => {
@@ -15,6 +15,7 @@ describe('EMS_DASH_COLUMNS', () => {
       'company_name',
       'expense_date',
       'created_at',
+      'sla',
     ]);
     expect(isEmsCoreColumn('assigned_to')).toBe(true);
     expect(isEmsCoreColumn('expense_date')).toBe(false);
@@ -63,5 +64,46 @@ describe('emsExpandTiles', () => {
       { label: 'Vehicle type', value: 'Cab' },
       { label: 'Pending at', value: 'L1 Manager Approval' },
     ]));
+  });
+});
+
+describe('emsSlaDisplay', () => {
+  const now = Date.parse('2026-12-04T10:00:00+05:30');
+
+  it('shows breached with IST calendar days past the deadline', () => {
+    const sla = emsSlaDisplay({
+      id: '1',
+      status: 'open',
+      expected_at: '2026-12-01T00:00:00+05:30',
+    }, now);
+    expect(sla).toEqual({ primary: 'Breached · 3 days', state: 'breached' });
+    expect(emsSlaFilterMatches({
+      id: '1',
+      status: 'open',
+      expected_at: '2026-12-01T00:00:00+05:30',
+    }, 'Breached', now)).toBe(true);
+  });
+
+  it('shows Breached · today when the deadline is earlier the same IST day', () => {
+    const sla = emsSlaDisplay({
+      id: '2',
+      status: 'pending',
+      expected_at: '2026-12-04T02:00:00.000Z',
+    }, now);
+    expect(sla.primary).toBe('Breached · today');
+  });
+
+  it('shows On track when the deadline is still ahead or the request is closed', () => {
+    expect(emsSlaDisplay({
+      id: '3',
+      status: 'open',
+      expected_at: '2026-12-10T00:00:00.000Z',
+    }, now).primary).toBe('On track');
+    expect(emsSlaDisplay({
+      id: '4',
+      status: 'completed',
+      expected_at: '2026-12-01T00:00:00.000Z',
+    }, now).primary).toBe('On track');
+    expect(emsSlaDisplay({ id: '5', status: 'open' }, now).primary).toBe('');
   });
 });

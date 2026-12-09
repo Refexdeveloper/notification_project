@@ -19,14 +19,16 @@ import {
   itsmSlaFilterMatches,
 } from '@/lib/itsmRecordDisplay';
 import {
+  EMS_SLA_FILTER_OPTIONS,
   emsExpandTiles,
   emsSlaDisplay,
+  emsSlaFilterMatches,
   isEmsCoreColumn,
   isEmsSlaBreached,
 } from '@/lib/emsRecordDisplay';
-import { isSolarSlaBreached, solarSlaDisplay } from '@/lib/solarCategory';
-import { isP2pSlaBreached, p2pSlaDisplay } from '@/lib/p2pSla';
-import { isLeadSlaBreached, leadSlaDisplay } from '@/lib/leadSla';
+import { isSolarSlaBreached, SOLAR_SLA_FILTER_OPTIONS, solarSlaDisplay, solarSlaFilterMatches } from '@/lib/solarCategory';
+import { isP2pSlaBreached, P2P_SLA_FILTER_OPTIONS, p2pSlaDisplay, p2pSlaFilterMatches } from '@/lib/p2pSla';
+import { isLeadSlaBreached, LEAD_SLA_FILTER_OPTIONS, leadSlaDisplay, leadSlaFilterMatches } from '@/lib/leadSla';
 import { PM_SLA_FILTER_OPTIONS, pmSlaDisplay, pmSlaFilterMatches } from '@/lib/pmSla';
 import {
   isTravelCoreColumn,
@@ -348,6 +350,22 @@ export default function EmbedAppRecordsTable({
           : [...TRAVEL_AIR_SLA_FILTER_OPTIONS];
         continue;
       }
+      if (emsMode && col.id === 'sla') {
+        map[col.id] = [...EMS_SLA_FILTER_OPTIONS];
+        continue;
+      }
+      if (leadMode && col.id === 'sla') {
+        map[col.id] = [...LEAD_SLA_FILTER_OPTIONS];
+        continue;
+      }
+      if (p2pMode && col.id === 'sla') {
+        map[col.id] = [...P2P_SLA_FILTER_OPTIONS];
+        continue;
+      }
+      if (solarMode && col.id === 'sla') {
+        map[col.id] = [...SOLAR_SLA_FILTER_OPTIONS];
+        continue;
+      }
       if (!travelMode && !emsMode && !solarMode && !p2pMode && !leadMode && !itsmCompanyMode && col.id === 'sla') {
         map[col.id] = [...PM_SLA_FILTER_OPTIONS];
         continue;
@@ -373,6 +391,18 @@ export default function EmbedAppRecordsTable({
       const valueOk = activeValues.every(([colId, wanted]) => {
         if (!travelMode && !emsMode && !solarMode && !p2pMode && !leadMode && !itsmCompanyMode && colId === 'sla') {
           return pmSlaFilterMatches(row, wanted);
+        }
+        if (emsMode && colId === 'sla') {
+          return emsSlaFilterMatches(row, wanted);
+        }
+        if (leadMode && colId === 'sla') {
+          return leadSlaFilterMatches(row, wanted);
+        }
+        if (p2pMode && colId === 'sla') {
+          return p2pSlaFilterMatches(row, wanted);
+        }
+        if (solarMode && colId === 'sla') {
+          return solarSlaFilterMatches(row, wanted);
         }
         if (itsmCompanyMode && colId === 'sla') {
           return itsmSlaFilterMatches(row, wanted);

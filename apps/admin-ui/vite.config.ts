@@ -82,8 +82,11 @@ export default defineConfig({
     host: "0.0.0.0",
     proxy: {
       "/api/v1": {
-        target: "http://localhost:8080",
+        // Local API has no database (PGPASSWORD empty), so the overview returns
+        // an empty application list. The live API is the source of registered apps.
+        target: "https://refex-backend-api-dhwffeu7pq-el.a.run.app",
         changeOrigin: true,
+        secure: true,
       },
     },
   },

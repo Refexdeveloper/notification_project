@@ -292,6 +292,31 @@ describe('isItsmSlaBreached / countItsmSlaBreached', () => {
       now,
     )).toBe(2);
   });
+
+  it('counts a plain In Progress ticket past Closure time, and not a vendor wait', () => {
+    const now = new Date('2026-10-03T00:00:00Z');
+    const inProgress = {
+      id: 'ip',
+      status: 'open',
+      status_raw: 'InProgress',
+      form_status: 'InProgress',
+      current_step: 'InProgress',
+      created_at: '2026-10-01T00:00:00Z',
+      closure_minutes: 60,
+    };
+    const vendor = {
+      id: 'vendor',
+      status: 'open',
+      form_status: 'Pending with vendor',
+      current_step: 'InProgress',
+      created_at: '2026-10-01T00:00:00Z',
+      closure_minutes: 60,
+    };
+    expect(isItsmSlaBreached(inProgress, now)).toBe(true);
+    expect(isItsmSlaBreached(vendor, now)).toBe(false);
+    expect(itsmSlaDisplay(vendor, now).primary).toBe('Hold');
+    expect(countItsmSlaBreached([inProgress, vendor], now)).toBe(1);
+  });
 });
 
 describe('getRequestTypeShort', () => {

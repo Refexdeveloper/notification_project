@@ -53,11 +53,12 @@ import {
   itsmSlaDisplay,
   stampItsmOccurrenceCounts,
 } from '@/lib/itsmRecordDisplay';
-import { EMS_DASH_COLUMNS } from '@/lib/emsRecordDisplay';
+import { EMS_DASH_COLUMNS, EMS_SLA_FILTER_OPTIONS, emsSlaDisplay, emsSlaFilterMatches } from '@/lib/emsRecordDisplay';
 import {
   PM_DASH_COLUMNS,
   PM_SLA_FILTER_OPTIONS,
   pmSlaDisplay,
+  pmSlaFilterMatches,
 } from '@/lib/pmSla';
 import {
   isTravelDeadlineSlaProcess,
@@ -268,8 +269,11 @@ export default function RecordsTab({ app, embed = false }: Props) {
             : travelAirSlaFilterLabel(row);
           return label === wanted;
         }
+        if (emsMode && colId === 'sla') {
+          return emsSlaFilterMatches(row, wanted);
+        }
         if (pmMode && colId === 'sla') {
-          return (pmSlaDisplay(row).primary || '') === wanted;
+          return pmSlaFilterMatches(row, wanted);
         }
         const raw = itsmCompanyMode
           ? itsmRecordCellText(row, colId)
@@ -774,6 +778,7 @@ export default function RecordsTab({ app, embed = false }: Props) {
                       ? (travelDeadlineSlaDisplay(row).primary || '—')
                       : travelAirSlaDisplay(row).primary;
                   }
+                  if (col.id === 'sla' && emsMode) return emsSlaDisplay(row).primary || '—';
                   if (col.id === 'sla' && pmMode) return pmSlaDisplay(row).primary || '—';
                   return displayPersonCell(raw);
                 };
@@ -848,6 +853,8 @@ export default function RecordsTab({ app, embed = false }: Props) {
                             options={
                               travelMode && col.id === 'sla'
                                 ? [...new Set([...TRAVEL_AIR_SLA_FILTER_OPTIONS, ...TRAVEL_DEADLINE_SLA_FILTER_OPTIONS])]
+                                : emsMode && col.id === 'sla'
+                                  ? [...EMS_SLA_FILTER_OPTIONS]
                                 : pmMode && col.id === 'sla'
                                   ? [...PM_SLA_FILTER_OPTIONS]
                                 : [...new Set(
@@ -953,6 +960,22 @@ export default function RecordsTab({ app, embed = false }: Props) {
                             <td key={col.id} className={cellPad}>
                               <span className={`inline-flex max-w-[14rem] whitespace-normal rounded-md border px-1.5 py-0.5 text-[11px] font-semibold leading-snug ${travelAirSlaTone(sla.state)}`}>
                                 {sla.primary}
+                              </span>
+                            </td>
+                          );
+                        }
+                        if (emsMode && col.id === 'sla') {
+                          const sla = emsSlaDisplay(row);
+                          const primary = sla.primary || '—';
+                          const tone = sla.state === 'breached'
+                            ? 'border-rose-200 bg-rose-50 text-rose-700'
+                            : sla.state === 'ok'
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : 'border-slate-200 bg-slate-50 text-slate-500';
+                          return (
+                            <td key={col.id} className={cellPad}>
+                              <span className={`inline-flex rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${tone}`}>
+                                {primary}
                               </span>
                             </td>
                           );

@@ -9,7 +9,7 @@ import {
   personDedupeKey,
 } from '@/lib/personName';
 import { getRequestTypeShort, itsmHumanName, itsmRequesterName } from '@/lib/itsmRecordDisplay';
-import { isPmSlaBreached } from '@/lib/pmSla';
+import { classifyPmSla, isPmBotOrTestTask, isPmSlaBreached } from '@/lib/pmSla';
 import {
   buildEntityBucketOptions,
   buildRefexCompanyOptions,
@@ -461,8 +461,10 @@ export function pmRecordProjectKey(row: AppRecordRow): string {
 }
 
 export type PmPackKind = 'projects' | 'tasks' | 'individual' | 'subtasks';
-export type PmPackMetric = 'total' | 'open' | 'closed' | 'sla_breached';
+export type PmPackMetric = 'total' | 'open' | 'closed' | 'sla_breached' | 'at_risk' | 'projects_overdue';
 export type PmProjectState = { hasOpen: boolean; hasClosed: boolean };
+
+type PmPackMatchOpts = { excludeBot?: boolean; nowMs?: number };
 
 /** Project ID → whether it still has open tasks / any closed tasks (same rules as portfolio KPIs). */
 export function buildPmProjectState(items: AppRecordRow[]): Map<string, PmProjectState> {
@@ -484,41 +486,63 @@ export function buildPmProjectState(items: AppRecordRow[]): Map<string, PmProjec
  * Filter MIS rows for a PM portfolio card click.
  * Projects cards show linked tasks for matching project IDs.
  */
+function pmSlaRowCounts(row: AppRecordRow, opts: PmPackMatchOpts): boolean {
+  return !(opts.excludeBot && isPmBotOrTestTask(row));
+}
+
 export function pmRowMatchesPack(
   row: AppRecordRow,
   pack: { key: PmPackKind; metric: PmPackMetric },
   projectState: Map<string, PmProjectState>,
+  opts: PmPackMatchOpts = {},
 ): boolean {
   const pid = String(row.process_id || '');
   const bucket = pmRecordBucket(row);
   const key = pmRecordProjectKey(row);
+  const nowMs = opts.nowMs ?? Date.now();
 
   if (pack.key === 'projects') {
     if (!isPmTaskProcess(pid) || !key) return false;
+    if (pack.metric === 'projects_overdue') {
+      if (/^individual task$/i.test(key) || !pmSlaRowCounts(row, opts)) return false;
+      return classifyPmSla(row, nowMs).reason === 'open_past';
+    }
     const entry = projectState.get(key);
     if (!entry) return false;
     if (pack.metric === 'total') return true;
     if (pack.metric === 'open') return entry.hasOpen;
-    return entry.hasClosed && !entry.hasOpen;
+    if (pack.metric === 'closed') return entry.hasClosed && !entry.hasOpen;
+    return false;
   }
 
   if (pack.key === 'tasks') {
     if (!isPmTaskProcess(pid)) return false;
-    if (pack.metric === 'sla_breached') return isPmSlaBreached(row);
+    if (pack.metric === 'sla_breached') return isPmSlaBreached(row, nowMs, { excludeBot: opts.excludeBot });
+    if (pack.metric === 'at_risk') {
+      if (!pmSlaRowCounts(row, opts)) return false;
+      return classifyPmSla(row, nowMs).reason === 'at_risk';
+    }
     if (pack.metric === 'total') return true;
-    return pack.metric === 'open' ? bucket === 'open' : bucket === 'closed';
+    if (pack.metric === 'open') return bucket === 'open';
+    if (pack.metric === 'closed') return bucket === 'closed';
+    return false;
   }
 
   if (pack.key === 'individual') {
     if (!isPmTaskProcess(pid) || key) return false;
     if (pack.metric === 'total') return true;
-    return pack.metric === 'open' ? bucket === 'open' : bucket === 'closed';
+    if (pack.metric === 'open') return bucket === 'open';
+    if (pack.metric === 'closed') return bucket === 'closed';
+    return false;
   }
 
   if (pack.key === 'subtasks') {
     if (!isPmSubtaskProcess(pid)) return false;
+    if (pack.metric === 'sla_breached') return isPmSlaBreached(row, nowMs, { excludeBot: opts.excludeBot });
     if (pack.metric === 'total') return true;
-    return pack.metric === 'open' ? bucket === 'open' : bucket === 'closed';
+    if (pack.metric === 'open') return bucket === 'open';
+    if (pack.metric === 'closed') return bucket === 'closed';
+    return false;
   }
 
   return false;
@@ -532,8 +556,9 @@ export function listPmProjectRows(
   items: AppRecordRow[],
   pack: { key: 'projects'; metric: PmPackMetric },
   projectState: Map<string, PmProjectState> = buildPmProjectState(items),
+  opts: PmPackMatchOpts = {},
 ): AppRecordRow[] {
-  const matched = (items || []).filter((row) => pmRowMatchesPack(row, pack, projectState));
+  const matched = (items || []).filter((row) => pmRowMatchesPack(row, pack, projectState, opts));
   const byProject = new Map<string, AppRecordRow>();
   for (const row of matched) {
     const key = pmRecordProjectKey(row);
@@ -712,11 +737,42 @@ function profileLookupKeys(user: AppDashboardUser): string[] {
   return keys;
 }
 
+function profileHasSignIn(user: { last_sign_in?: string | null; ever_logged_in?: boolean } | undefined): boolean {
+  return Boolean(user?.last_sign_in) || user?.ever_logged_in === true;
+}
+
+/** Keep company and email from either row, and prefer the row that actually signed in. */
+function mergeProfilePreferSignIn(prev: AppDashboardUser, next: AppDashboardUser): AppDashboardUser {
+  const nextMail = String(next.email || '');
+  const prevMail = String(prev.email || '');
+  const nextName = String(next.user_name || '').trim();
+  const prevName = String(prev.user_name || '').trim();
+  return {
+    ...prev,
+    ...next,
+    user_id: next.user_id || prev.user_id,
+    user_name: nextName.length >= prevName.length ? (next.user_name || prev.user_name) : prev.user_name,
+    email: (nextMail.includes('@') ? next.email : '') || (prevMail.includes('@') ? prev.email : '') || next.email || prev.email,
+    company: next.company || prev.company,
+    company_key: next.company_key || prev.company_key,
+    last_sign_in: next.last_sign_in || prev.last_sign_in || null,
+    ever_logged_in: Boolean(next.ever_logged_in || prev.ever_logged_in || next.last_sign_in || prev.last_sign_in),
+    is_active: next.is_active ?? prev.is_active,
+    active_status: next.active_status ?? prev.active_status,
+  };
+}
+
 function buildProfileLookup(roster: AppDashboardUser[]): Map<string, AppDashboardUser> {
   const profileByKey = new Map<string, AppDashboardUser>();
   for (const u of roster) {
     for (const key of profileLookupKeys(u)) {
-      if (!profileByKey.has(key)) profileByKey.set(key, u);
+      const prev = profileByKey.get(key);
+      // First write wins, except a later row with a Kissflow login replaces a row that has none.
+      // Travel app_users without last_sign_in were hiding the same assignee in data.users.
+      if (!prev) profileByKey.set(key, u);
+      else if (!profileHasSignIn(prev) && profileHasSignIn(u)) {
+        profileByKey.set(key, mergeProfilePreferSignIn(prev, u));
+      }
     }
   }
   return profileByKey;
@@ -738,11 +794,24 @@ function resolveProfileForRecord(
     personDedupeKey(name),
     personDedupeKey(name) ? `name:${personDedupeKey(name)}` : '',
   ].filter(Boolean);
+  const hits: AppDashboardUser[] = [];
+  const seen = new Set<AppDashboardUser>();
   for (const key of candidates) {
     const hit = profileByKey.get(key);
-    if (hit) return hit;
+    if (!hit || seen.has(hit)) continue;
+    seen.add(hit);
+    hits.push(hit);
   }
-  return {} as AppDashboardUser;
+  if (!hits.length) return {} as AppDashboardUser;
+  let best = hits[0];
+  for (const hit of hits.slice(1)) {
+    if (!profileHasSignIn(best) && profileHasSignIn(hit)) best = mergeProfilePreferSignIn(best, hit);
+    else if (!best.company && hit.company) best = { ...best, company: hit.company, company_key: hit.company_key || best.company_key };
+    else if (!String(best.email || '').includes('@') && String(hit.email || '').includes('@')) {
+      best = { ...best, email: hit.email };
+    }
+  }
+  return best;
 }
 
 /** Overlay legal company from the user roster when the process row only has Refex/Extrovis/Venwind. */
@@ -973,6 +1042,40 @@ function preferredFilterLabel(current: string, next: string): string {
   if (rightCased && !leftCased) return right;
   if (right.length > left.length) return right;
   return left;
+}
+
+export function uniqueUsersForFilter(users: AppDashboardUser[]): AppDashboardUser[] {
+  const byEmailOrId = new Map<string, AppDashboardUser>();
+  for (const u of users || []) {
+    const name = normalizeItsmPersonLabel(u.user_name);
+    if (!isUsableUserFilterLabel(name, u.user_id)) continue;
+    const email = String(u.email || '').trim().toLowerCase();
+    const id = String(u.user_id || '').trim();
+    const key = email.includes('@')
+      ? `email:${email}`
+      : (id ? `id:${id.toLowerCase()}` : `name:${name.trim().toLowerCase()}`);
+    if (!byEmailOrId.has(key)) {
+      byEmailOrId.set(key, { ...u, user_name: name || u.user_name });
+    }
+  }
+  const byPerson = new Map<string, AppDashboardUser>();
+  for (const u of byEmailOrId.values()) {
+    const label = normalizeItsmPersonLabel(u.user_name);
+    const key = personDedupeKey(label)
+      || String(u.email || '').trim().toLowerCase()
+      || String(u.user_id || '').trim().toLowerCase();
+    if (!key) continue;
+    const hit = byPerson.get(key);
+    if (!hit) {
+      byPerson.set(key, u);
+      continue;
+    }
+    const preferred = preferredFilterLabel(String(hit.user_name || ''), label);
+    if (preferred === label && preferred !== String(hit.user_name || '')) {
+      byPerson.set(key, { ...u, user_name: preferred });
+    }
+  }
+  return [...byPerson.values()];
 }
 
 /** Merge Sakthivel / sakthivel / two Kissflow ids into one User filter option. */
@@ -1217,7 +1320,7 @@ export function unionRosterWithTicketUsers(
 }
 
 export function misUserHasLogin(user: { last_sign_in?: string | null; ever_logged_in?: boolean }): boolean {
-  return Boolean(user.last_sign_in) || user.ever_logged_in === true;
+  return profileHasSignIn(user);
 }
 
 /**

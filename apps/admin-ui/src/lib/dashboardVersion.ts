@@ -8,7 +8,7 @@ export const DASHBOARD_VERSION_NOTES = [
   'Project Management: User filter lists each named role user. The Users card shows adopted users (ever signed in).',
   'Lead Tracker: User filter lists all 32 role users. The Users card shows adopted users (ever signed in).',
   'Expense Management: Users card shows adopted users (ever signed in). The User filter still lists every role user.',
-  'Expense Management: User filter lists every active APP_ROLE user (one row per user id), matching the workspace total of 108.',
+  'Expense Management: User filter shows every application user. The count is the application total. The Users card shows adopted users.',
   'IT Helpdesk drill-down follows the Kissflow order: Start, L1 Approval, L2 Approval, IT Manager Approval, IT Head Approval, IT Tech, IT Tech Support, Goto-IT Tech Support, Dependency Assignee.',
   'Solar Expense: each Req ID has the same drill-down as Travel Management and opens its workflow status.',
   'Procurement to Pay: each Doc ID has the same drill-down as Travel Management and opens its workflow status.',

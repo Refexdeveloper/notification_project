@@ -6,6 +6,7 @@ import {
   isSolarSlaBreached,
   solarPackCountsFromRecords,
   solarRowMatchesPack,
+  solarSlaDisplay,
 } from './solarCategory';
 
 describe('classifySolarCategory', () => {
@@ -110,5 +111,28 @@ describe('isSolarSlaBreached', () => {
       { status: 'open', expected_at: '2026-11-20T10:00:00+05:30' },
       { status: 'open', expected_at: '2026-11-25T10:00:00+05:30' },
     ], now)).toBe(1);
+    expect(solarSlaDisplay({
+      status: 'open',
+      expected_at: '2026-11-20T10:00:00+05:30',
+    }, now).primary).toBe('Breached · 4 days');
+  });
+
+  it('uses created_at + 7 days when the Solar form has no Deadline', () => {
+    expect(isSolarSlaBreached({
+      status: 'open',
+      created_at: '2026-11-01T10:00:00+05:30',
+    }, now)).toBe(true);
+    expect(isSolarSlaBreached({
+      status: 'open',
+      created_at: '2026-11-20T10:00:00+05:30',
+    }, now)).toBe(false);
+    expect(isSolarSlaBreached({
+      status: 'closed',
+      created_at: '2026-11-01T10:00:00+05:30',
+    }, now)).toBe(false);
+    expect(solarSlaDisplay({
+      status: 'open',
+      created_at: '2026-11-10T10:00:00+05:30',
+    }, now).primary).toBe('Breached · 7 days');
   });
 });

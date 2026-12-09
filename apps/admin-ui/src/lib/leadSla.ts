@@ -1,5 +1,6 @@
 import type { AppRecordColumn, AppRecordRow } from '@/services/appRecordsApi';
 import type { KissflowApplication } from '@/mocks/applications';
+import { loadDatabaseItems } from '@/services/databaseApi';
 import { REFEX_ENV_CONFIG } from '@/seeds/refexAppCatalog';
 import { fetchAllLeadItems } from '@/services/leadReport';
 
@@ -38,16 +39,25 @@ export function leadDeadlineAt(row: AppRecordRow): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+function leadIsFinished(row: AppRecordRow): boolean {
+  const status = String(row.status || row.status_raw || '').toLowerCase();
+  return status === 'closed'
+    || status === 'rejected'
+    || status === 'completed'
+    || status === 'done'
+    || status.includes('complet')
+    || status.includes('withdraw');
+}
+
+function leadClosedAt(row: AppRecordRow): Date | null {
+  const closed = row.closed_at || row.completed_at;
+  if (!closed) return null;
+  const d = new Date(String(closed));
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 function leadClosedOrNow(row: AppRecordRow, now = new Date()): Date {
-  const status = String(row.status || '').toLowerCase();
-  if (status === 'closed' || status === 'rejected' || status === 'completed' || status === 'done') {
-    const closed = row.closed_at || row.completed_at;
-    if (closed) {
-      const d = new Date(String(closed));
-      if (!Number.isNaN(d.getTime())) return d;
-    }
-  }
-  return now;
+  return leadClosedAt(row) || now;
 }
 
 function leadIstYmd(date: Date): string {
@@ -65,15 +75,96 @@ export function leadSlaDayDelta(row: AppRecordRow, now = new Date()): number | n
   return Math.round((to - from) / 86_400_000);
 }
 
-/** True when Deadline passed before the lead closed (or now if still open). */
+/**
+ * Lead Tracker SLA: Kissflow Deadline.
+ * Open (or still in progress) and the deadline has passed.
+ * A finished lead counts only when its close time is after that deadline.
+ * Finished rows with no close time are not breached — comparing them to "now" would mark every old closed lead.
+ */
 export function isLeadSlaBreached(row: AppRecordRow, now = new Date()): boolean {
   const deadline = leadDeadlineAt(row);
   if (!deadline) return false;
-  return leadClosedOrNow(row, now).getTime() > deadline.getTime();
+  if (leadIsFinished(row)) {
+    const closed = leadClosedAt(row);
+    return Boolean(closed && closed.getTime() > deadline.getTime());
+  }
+  return now.getTime() > deadline.getTime();
 }
 
 export function countLeadSlaBreached(rows: AppRecordRow[], now = new Date()): number {
   return (rows || []).filter((row) => isLeadSlaBreached(row, now)).length;
+}
+
+export const LEAD_SLA_FILTER_OPTIONS = ['Breached', 'On track'] as const;
+
+/** Column filter stays Breached / On track so each day count does not become its own option. */
+export function leadSlaFilterMatches(row: AppRecordRow, wanted: string, now = new Date()): boolean {
+  if (!wanted || wanted === 'all') return true;
+  const display = leadSlaDisplay(row, now);
+  if (wanted === 'Breached' || wanted.startsWith('Breached')) return display.state === 'breached';
+  if (wanted === 'On track') return display.state === 'ok';
+  return display.primary === wanted;
+}
+
+function deadlineFromMirrorPayload(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const raw = payload as Record<string, unknown>;
+  return coerceIsoDate(
+    raw.Deadline
+    ?? raw.deadline
+    ?? raw.Latest_Followup_Date
+    ?? raw.latest_followup_date
+    ?? raw.ExpectedAt
+    ?? raw.Expected_At,
+  );
+}
+
+/**
+ * Lean dashboard rows omit Kissflow Deadline. Copy it from the mirror snapshot
+ * (database items, source=item) so the SLA card and column use the same due date.
+ */
+export async function stampLeadDeadlinesFromMirror(
+  applicationId: string,
+  rows: AppRecordRow[],
+): Promise<AppRecordRow[]> {
+  const list = rows || [];
+  if (!list.length || list.some((row) => leadDeadlineAt(row))) return list;
+  const byId = new Map<string, string>();
+  const pageSize = 100;
+  let page = 1;
+  let pageCount = 1;
+  while (page <= pageCount && page <= 15) {
+    const batchEnd = Math.min(pageCount, page + 2, 15);
+    const pages = await Promise.all(
+      Array.from({ length: batchEnd - page + 1 }, (_, offset) => loadDatabaseItems({
+        applicationId,
+        environment: 'production',
+        page: page + offset,
+        pageSize,
+        source: 'item',
+      })),
+    );
+    for (const res of pages) {
+      if (!res.page) continue;
+      pageCount = Math.max(pageCount, Number(res.page.page_count || 1));
+      for (const item of res.page.items || []) {
+        const due = deadlineFromMirrorPayload(item.source_payload);
+        if (!due) continue;
+        const id = String(item.instance_id || '').trim();
+        const req = String(item.request_id || '').trim();
+        if (id) byId.set(id, due);
+        if (req) byId.set(`req:${req}`, due);
+      }
+    }
+    page = batchEnd + 1;
+  }
+  if (!byId.size) return list;
+  return list.map((row) => {
+    if (leadDeadlineAt(row)) return row;
+    const due = byId.get(String(row.id || '').trim())
+      || byId.get(`req:${String(row.request_id || '').trim()}`);
+    return due ? { ...row, expected_at: due } : row;
+  });
 }
 
 /** SLA column: Breached with days vs Kissflow Deadline. */
@@ -87,7 +178,10 @@ export function leadSlaDisplay(
   const breached = isLeadSlaBreached(row, now);
   if (breached) {
     if (days == null || days <= 0) return { primary: 'Breached · today', state: 'breached' };
-    return { primary: `Breached · ${days}d`, state: 'breached' };
+    return {
+      primary: `Breached · ${days} ${days === 1 ? 'day' : 'days'}`,
+      state: 'breached',
+    };
   }
   if (days == null || days >= 0) return { primary: 'Due today', state: 'ok' };
   const left = Math.abs(days);

@@ -244,7 +244,10 @@ export function solarRowMatchesPack(
   return cat === 'Finance' && bucket === metric;
 }
 
-function solarDeadlineMs(row: {
+const SOLAR_DEFAULT_SLA_DAYS = 7;
+const SOLAR_DAY_MS = 86_400_000;
+
+function solarExplicitDeadlineMs(row: {
   expected_at?: string | null;
   deadline?: string | null;
   Deadline?: string | null;
@@ -269,8 +272,33 @@ function solarDeadlineMs(row: {
 }
 
 /**
- * Solar SLA Breached — same rule as Expense Management dashboard:
- * Kissflow Deadline (expected_at) is past due while the request is still open.
+ * Kissflow Deadline when the form has one.
+ * Technician_Reimbursement has no Deadline field, so the cycle is created_at + 7 days.
+ */
+function solarDeadlineMs(row: {
+  expected_at?: string | null;
+  deadline?: string | null;
+  Deadline?: string | null;
+  created_at?: string | null;
+  source_payload?: Record<string, unknown> | null;
+}): number {
+  const explicit = solarExplicitDeadlineMs(row);
+  if (Number.isFinite(explicit)) return explicit;
+  const created = Date.parse(String(row?.created_at || ''));
+  if (!Number.isFinite(created)) return NaN;
+  return created + SOLAR_DEFAULT_SLA_DAYS * SOLAR_DAY_MS;
+}
+
+function solarIsOpen(row: { status?: string | null; status_raw?: string | null }): boolean {
+  const status = String(row.status || row.status_raw || '').toLowerCase();
+  if (!status) return true;
+  return !(status.includes('complet') || status === 'closed' || status === 'done' || status.includes('reject'));
+}
+
+/**
+ * Solar SLA Breached:
+ * open past Kissflow Deadline when that date is present;
+ * otherwise an open claim older than created_at + 7 days.
  */
 export function isSolarSlaBreached(
   row: {
@@ -279,16 +307,14 @@ export function isSolarSlaBreached(
     expected_at?: string | null;
     deadline?: string | null;
     Deadline?: string | null;
+    created_at?: string | null;
     source_payload?: Record<string, unknown> | null;
   },
   nowMs: number = Date.now(),
 ): boolean {
   const due = solarDeadlineMs(row);
   if (!Number.isFinite(due)) return false;
-  const status = String(row.status || row.status_raw || '').toLowerCase();
-  if (status.includes('complet') || status === 'closed' || status === 'done' || status.includes('reject')) {
-    return false;
-  }
+  if (!solarIsOpen(row)) return false;
   return due < nowMs;
 }
 
@@ -316,6 +342,20 @@ export function solarSlaDisplay(
     primary: `Breached · ${days} ${days === 1 ? 'day' : 'days'}`,
     state: 'breached',
   };
+}
+
+export const SOLAR_SLA_FILTER_OPTIONS = ['Breached', 'On track'] as const;
+
+export function solarSlaFilterMatches(
+  row: Parameters<typeof solarSlaDisplay>[0],
+  wanted: string,
+  nowMs: number = Date.now(),
+): boolean {
+  const label = String(wanted || '').trim().toLowerCase();
+  const sla = solarSlaDisplay(row, nowMs);
+  if (label.startsWith('breach')) return sla.state === 'breached';
+  if (label === 'on track') return sla.state === 'ok';
+  return sla.primary === String(wanted || '').trim();
 }
 
 export function countSolarSlaBreached(

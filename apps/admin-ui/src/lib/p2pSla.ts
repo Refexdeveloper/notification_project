@@ -1,4 +1,5 @@
 import type { AppRecordColumn, AppRecordRow } from '@/services/appRecordsApi';
+import { loadDatabaseItems } from '@/services/databaseApi';
 
 /** Procurement to Pay — SLA from PO expected delivery / PR required date → expected_at. */
 export const P2P_DASH_COLUMNS: AppRecordColumn[] = [
@@ -75,7 +76,18 @@ export function countP2pSlaBreached(rows: AppRecordRow[], now = new Date()): num
   return (rows || []).filter((row) => isP2pSlaBreached(row, now)).length;
 }
 
-/** SLA column: Breached with days (e.g. "Breached · 2d", "3d left"). */
+/** Column filter stays Breached / On track while the cell shows the day count. */
+export const P2P_SLA_FILTER_OPTIONS = ['Breached', 'On track'] as const;
+
+export function p2pSlaFilterMatches(row: AppRecordRow, wanted: string, now = new Date()): boolean {
+  const label = String(wanted || '').trim().toLowerCase();
+  const sla = p2pSlaDisplay(row, now);
+  if (label.startsWith('breach')) return sla.state === 'breached';
+  if (label === 'on track' || label === 'ok') return sla.state === 'ok';
+  return sla.primary === String(wanted || '').trim();
+}
+
+/** SLA column: "Breached · 2 days", "Breached · 1 day", "Breached · today". */
 export function p2pSlaDisplay(
   row: AppRecordRow,
   now = new Date(),
@@ -85,7 +97,7 @@ export function p2pSlaDisplay(
   const days = p2pSlaDayDelta(row, now);
   if (isP2pSlaBreached(row, now)) {
     if (days == null || days <= 0) return { primary: 'Breached · today', state: 'breached' };
-    return { primary: `Breached · ${days}d`, state: 'breached' };
+    return { primary: `Breached · ${days} ${days === 1 ? 'day' : 'days'}`, state: 'breached' };
   }
   if (days == null || days >= 0) return { primary: 'Due today', state: 'ok' };
   const left = Math.abs(days);
@@ -172,5 +184,73 @@ export async function enrichP2pExpectedAtFromPublicApi(
       return due ? { ...row, expected_at: due } : row;
     }
     return row;
+  });
+}
+
+function dueFromP2pPayload(processId: string, payload: Record<string, unknown>): string | null {
+  if (processId === 'purchase_orders') {
+    return coerceIsoDate(payload.expected_delivery_date ?? payload.expectedDeliveryDate);
+  }
+  if (processId === 'purchase_requests') {
+    return coerceIsoDate(payload.required_date ?? payload.requiredDate);
+  }
+  return coerceIsoDate(payload.expected_delivery_date ?? payload.required_date);
+}
+
+/**
+ * Lean P2P records omit expected_at. The database explorer already returns
+ * purchase_orders.expected_delivery_date and purchase_requests.required_date.
+ */
+export async function stampP2pDeadlinesFromMirror(
+  applicationId: string,
+  rows: AppRecordRow[],
+): Promise<AppRecordRow[]> {
+  const list = rows || [];
+  if (!list.length) return list;
+  if (list.some((row) => p2pDeadlineAt(row))) return list;
+
+  const dueByKey = new Map<string, string>();
+  const confirmedByKey = new Map<string, string>();
+  const pageSize = 100;
+  let page = 1;
+  let pages = 1;
+  while (page <= pages && page <= 8) {
+    const res = await loadDatabaseItems({
+      applicationId,
+      environment: 'production',
+      page,
+      pageSize,
+    });
+    const data = res.page;
+    if (!data) break;
+    pages = Math.max(1, Number(data.page_count) || Math.ceil(Number(data.total || 0) / pageSize) || 1);
+    for (const item of data.items || []) {
+      const payload = item.source_payload;
+      if (!payload || typeof payload !== 'object') continue;
+      const rec = payload as Record<string, unknown>;
+      const proc = String(item.process_id || '');
+      const id = String(item.instance_id || rec.id || '').replace(/^(PO|PR)-/i, '');
+      if (!proc || !id) continue;
+      const due = dueFromP2pPayload(proc, rec);
+      if (due) dueByKey.set(`${proc}:${id}`, due);
+      const confirmed = coerceIsoDate(rec.vendor_delivery_confirmed_date);
+      if (confirmed) confirmedByKey.set(`${proc}:${id}`, confirmed);
+    }
+    page += 1;
+  }
+  if (!dueByKey.size) return list;
+
+  return list.map((row) => {
+    if (p2pDeadlineAt(row)) return row;
+    const proc = String(row.process_id || '');
+    const rid = String(row.request_id || row.id || '').replace(/^(PO|PR)-/i, '');
+    const due = dueByKey.get(`${proc}:${rid}`);
+    if (!due) return row;
+    const next: AppRecordRow = { ...row, expected_at: due };
+    const confirmed = confirmedByKey.get(`${proc}:${rid}`);
+    if (confirmed && !row.vendor_delivery_confirmed_date) {
+      next.vendor_delivery_confirmed_date = confirmed;
+    }
+    return next;
   });
 }
