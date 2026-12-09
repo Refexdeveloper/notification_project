@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { kissflowCeoDashboardUrl } from './ceoDashboardUrls';
+import { isCeoDashboardsHost, kissflowCeoDashboardUrl } from './ceoDashboardUrls';
 
 describe('kissflowCeoDashboardUrl', () => {
   it('returns the hosted CEO URL for the four Kissflow dashboards', () => {
@@ -15,6 +15,12 @@ describe('kissflowCeoDashboardUrl', () => {
     expect(kissflowCeoDashboardUrl('Solar_Site_Expense_Governance_Syst_A00')).toBe(
       'https://refex-ceo-dashboards-dhwffeu7pq-el.a.run.app/solar',
     );
+  });
+
+  it('recognises only the CEO dashboards host for the officer title', () => {
+    expect(isCeoDashboardsHost('refex-ceo-dashboards-dhwffeu7pq-el.a.run.app')).toBe(true);
+    expect(isCeoDashboardsHost('refex-admin-ui-dhwffeu7pq-el.a.run.app')).toBe(false);
+    expect(isCeoDashboardsHost('refex-analytics-ui-dhwffeu7pq-el.a.run.app')).toBe(false);
   });
 
   it('leaves other applications without a CEO component URL', () => {

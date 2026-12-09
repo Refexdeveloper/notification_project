@@ -8,6 +8,16 @@ export const CEO_DASHBOARD_HOST = 'https://refex-admin-ui-dhwffeu7pq-el.a.run.ap
 /** Legacy separate CEO host (pre mirror-unify). Keep for docs / cutover checks only. */
 export const LEGACY_CEO_DASHBOARD_HOST = 'https://refex-ceo-dashboards-dhwffeu7pq-el.a.run.app';
 
+/** Top bar title on the legacy CEO dashboards host. */
+export const CEO_DASHBOARD_BRAND = 'Chief Technology Officer';
+
+export function isCeoDashboardsHost(hostname?: string): boolean {
+  const host = String(
+    hostname ?? (typeof window !== 'undefined' ? window.location.hostname : ''),
+  ).toLowerCase();
+  return host.includes('refex-ceo-dashboards');
+}
+
 const CEO_DASHBOARD_PATH_BY_APP: Record<string, string> = {
   IT_Service_Management_A00: '/techhelpdesk',
   Expense_and_Travel_Management_A00: '/travel',

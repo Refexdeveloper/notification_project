@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { LogOut, Menu, Search, X } from 'lucide-react';
 import { useAuth } from '@/hooks/AuthContext';
 import { REFEXONE_LOGO_URL } from '@/constants/branding';
+import { CEO_DASHBOARD_BRAND, isCeoDashboardsHost } from '@/lib/ceoDashboardUrls';
 
 interface BreadcrumbItem {
   label: string;
@@ -34,6 +35,7 @@ export default function Header({
 }: HeaderProps) {
   const navigate = useNavigate();
   const { logout } = useAuth();
+  const ceoBrand = isCeoDashboardsHost();
   const [searchFocused, setSearchFocused] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const searchRef = useRef<HTMLDivElement>(null);
@@ -64,7 +66,11 @@ export default function Header({
       ) : null}
 
       <div className="min-w-0 flex-1">
-        {!embed && breadcrumbs.length > 0 ? (
+        {ceoBrand ? (
+          <p className="truncate text-sm font-semibold tracking-tight text-[#1E293B] sm:text-base">
+            {CEO_DASHBOARD_BRAND}
+          </p>
+        ) : !embed && breadcrumbs.length > 0 ? (
           <nav className="flex min-w-0 items-center gap-1.5 text-sm">
             {breadcrumbs.map((crumb, i) => (
               <span key={i} className="flex min-w-0 items-center gap-1.5">
