@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isCeoDashboardsHost, kissflowCeoDashboardUrl } from './ceoDashboardUrls';
+import { ceoGreetingName, isCeoDashboardsHost, kissflowCeoDashboardUrl } from './ceoDashboardUrls';
 
 describe('kissflowCeoDashboardUrl', () => {
   it('returns the hosted CEO URL for the four Kissflow dashboards', () => {
@@ -17,10 +17,14 @@ describe('kissflowCeoDashboardUrl', () => {
     );
   });
 
-  it('recognises only the CEO dashboards host for the officer title', () => {
-    expect(isCeoDashboardsHost('refex-ceo-dashboards-dhwffeu7pq-el.a.run.app')).toBe(true);
-    expect(isCeoDashboardsHost('refex-admin-ui-dhwffeu7pq-el.a.run.app')).toBe(false);
-    expect(isCeoDashboardsHost('refex-analytics-ui-dhwffeu7pq-el.a.run.app')).toBe(false);
+  it('replaces only the CEO greeting name Refex Analytics', () => {
+    const host = 'refex-ceo-dashboards-dhwffeu7pq-el.a.run.app';
+    expect(isCeoDashboardsHost(host)).toBe(true);
+    expect(ceoGreetingName('Refex Analytics', host)).toBe('Chief Technology Officer');
+    expect(ceoGreetingName('refex analytics', host)).toBe('Chief Technology Officer');
+    expect(ceoGreetingName('Anand K', host)).toBe('Anand K');
+    expect(ceoGreetingName('Refex Analytics', 'refex-analytics-ui-dhwffeu7pq-el.a.run.app')).toBe('Refex Analytics');
+    expect(ceoGreetingName('Refex Analytics', 'refex-admin-ui-dhwffeu7pq-el.a.run.app')).toBe('Refex Analytics');
   });
 
   it('leaves other applications without a CEO component URL', () => {

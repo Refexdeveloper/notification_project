@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { ceoGreetingName } from '@/lib/ceoDashboardUrls';
 import { resolveDashboardIdentity } from '@/lib/embedMode';
 import { useAuth } from '@/hooks/AuthContext';
 import { personalGreeting } from '@/lib/timeGreeting';
@@ -28,8 +29,9 @@ export default function EmbedDashboardHero({
   const { user } = useAuth();
   const identity = resolveDashboardIdentity(searchParams, user);
   const greeting = personalGreeting();
-  const greetLine = identity.name
-    ? `${greeting}, ${identity.name}`
+  const greetingName = ceoGreetingName(identity.name);
+  const greetLine = greetingName
+    ? `${greeting}, ${greetingName}`
     : greeting;
 
   return (
@@ -38,7 +40,7 @@ export default function EmbedDashboardHero({
         <div className="ne-hero-copy min-w-0">
           <h1 className={`ne-hero-title ${NE_TYPE.pageTitle}`}>
             {greetLine}
-            {identity.name ? <span className="ne-hi-wave" role="img" aria-label="Hi">👋</span> : null}
+            {greetingName ? <span className="ne-hi-wave" role="img" aria-label="Hi">👋</span> : null}
           </h1>
           {identity.title ? (
             <p className={`mt-0.5 break-words ${NE_TYPE.pageSubtitle}`}>{identity.title}</p>

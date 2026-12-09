@@ -4,7 +4,6 @@ import { motion } from 'framer-motion';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { sidebarNavigationItems } from '@/config/backendSurface';
 import { REFEXONE_LOGO_URL } from '@/constants/branding';
-import { CEO_DASHBOARD_BRAND, isCeoDashboardsHost } from '@/lib/ceoDashboardUrls';
 import { duration, easeOutExpo } from '@/lib/motion';
 import { useAuth } from '@/hooks/AuthContext';
 
@@ -66,23 +65,13 @@ export default function Sidebar({ collapsed, onToggle, onHoverChange }: SidebarP
           collapsed ? 'justify-center px-2' : 'px-4'
         }`}
       >
-        {isCeoDashboardsHost() ? (
-          <p
-            className={`font-semibold leading-tight text-[#1E293B] ${
-              collapsed ? 'px-1 text-center text-[10px]' : 'text-[13px]'
-            }`}
-          >
-            {CEO_DASHBOARD_BRAND}
-          </p>
-        ) : (
-          <img
-            src={REFEXONE_LOGO_URL}
-            alt="refexOne"
-            className={`object-contain transition-[width,height] duration-200 ${
-              collapsed ? 'h-7 w-7' : 'h-8 w-auto max-w-[132px]'
-            }`}
-          />
-        )}
+        <img
+          src={REFEXONE_LOGO_URL}
+          alt="refexOne"
+          className={`object-contain transition-[width,height] duration-200 ${
+            collapsed ? 'h-7 w-7' : 'h-8 w-auto max-w-[132px]'
+          }`}
+        />
       </div>
 
       <nav className="flex-1 overflow-y-auto overflow-x-hidden py-3 px-2 space-y-0.5">
