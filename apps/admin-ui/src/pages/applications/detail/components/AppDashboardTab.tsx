@@ -65,7 +65,7 @@ import { countItsmSlaBreached, ITSM_CEO_RECORD_COLUMNS } from '@/lib/itsmRecordD
 import { countEmsSlaBreached, EMS_DASH_COLUMNS, isEmsSlaBreached } from '@/lib/emsRecordDisplay';
 import { countTravelDeadlineSlaBreached, travelColumnsForPack, type TravelPackKind } from '@/lib/travelRecordDisplay';
 import { countTravelAirSlaBreached } from '@/lib/travelAirSla';
-import { countPmSla, PM_DASH_COLUMNS, type PmSlaReport } from '@/lib/pmSla';
+import { countPmSla, isPmSlaBreached, PM_DASH_COLUMNS, type PmSlaReport } from '@/lib/pmSla';
 import {
   countSolarSlaBreached,
   isSolarSlaBreached,
@@ -257,6 +257,25 @@ function p2pUsageTask(row: AppRecordRow, overdue: boolean) {
   const deadline = p2pDeadlineAt(row);
   return {
     ...usageTaskTitle(row, 'Document'),
+    overdueSince: overdue && deadline ? deadline.toISOString() : null,
+  };
+}
+
+function pmUsageDue(row: AppRecordRow): Date | null {
+  const raw = row.expected_at ?? row.end_date ?? row.End_Date ?? row.fetch_End_date ?? row.deadline ?? row.sla_deadline;
+  if (!raw) return null;
+  const due = new Date(String(raw));
+  return Number.isNaN(due.getTime()) ? null : due;
+}
+
+function pmUsageOverdue(row: AppRecordRow, cutoffMs: number): boolean {
+  return isPmSlaBreached(row, cutoffMs);
+}
+
+function pmUsageTask(row: AppRecordRow, overdue: boolean) {
+  const deadline = pmUsageDue(row);
+  return {
+    ...usageTaskTitle(row, 'Task'),
     overdueSince: overdue && deadline ? deadline.toISOString() : null,
   };
 }
@@ -1914,6 +1933,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setSolarPackFocus(null);
     setP2pPackFocus(null);
     setAdoptionOpen(false);
+    setUsageReportOpen(false);
     setTopIssueUsersFocus(null);
     setTicketIssueFocus(null);
     setPmPackFocus((prev) => {
@@ -3202,8 +3222,17 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                   themes={EMBED_KPI_THEMES}
                   styleIndex={1}
                   surface="white"
-                  active={adoptionOpen && adoptionFocus === 'all'}
-                  onClick={() => handleAdoptionClick('all')}
+                  active={usageReportOpen}
+                  onClick={() => {
+                    setKpiFocus(null);
+                    setPmPackFocus(null);
+                    setAdoptionOpen(false);
+                    setRecordsStatus('all');
+                    setUsageReportOpen(true);
+                    window.setTimeout(() => {
+                      document.getElementById(TRAVEL_USAGE_REPORT_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }, 40);
+                  }}
                 />
               ) : null}
               <EmbedKpiCard
@@ -3241,6 +3270,21 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                 isOverdue={p2pUsageOverdue}
                 taskCards
                 describeOpenTask={p2pUsageTask}
+              />
+            ) : null}
+            {isPmLayout && usageReportOpen ? (
+              <TravelUserUsageReport
+                people={userFilterPeople}
+                records={kpiRecords}
+                description="Who used the app on the day and each person's project tasks. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
+                roleFallback="Project user"
+                filePrefix="pm-user-usage"
+                usedLabel="Used the app"
+                unusedLabel="Not used"
+                initialFilter="everyone"
+                isOverdue={pmUsageOverdue}
+                taskCards
+                describeOpenTask={pmUsageTask}
               />
             ) : null}
             </>
