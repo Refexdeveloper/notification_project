@@ -3160,6 +3160,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
             )}
 
             {isPmLayout || isP2pLayout ? (
+            <>
             <div className={neKpiBalancedGridClass(isP2pLayout ? 3 : 4)}>
               {!isP2pLayout ? (
                 <EmbedKpiCard
@@ -3242,6 +3243,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                 describeOpenTask={p2pUsageTask}
               />
             ) : null}
+            </>
             ) : null}
 
             {itsmCompanyMode ? (
