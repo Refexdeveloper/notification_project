@@ -61,7 +61,7 @@ import {
   type PmPackMetric,
   type RecordKpiFocus,
 } from '@/lib/appDashboardClientFilter';
-import { countItsmSlaBreached, ITSM_CEO_RECORD_COLUMNS } from '@/lib/itsmRecordDisplay';
+import { countItsmSlaBreached, isItsmSlaBreached, itsmSlaBreachAt, ITSM_CEO_RECORD_COLUMNS } from '@/lib/itsmRecordDisplay';
 import { countEmsSlaBreached, EMS_DASH_COLUMNS, isEmsSlaBreached } from '@/lib/emsRecordDisplay';
 import { countTravelDeadlineSlaBreached, travelColumnsForPack, type TravelPackKind } from '@/lib/travelRecordDisplay';
 import { countTravelAirSlaBreached } from '@/lib/travelAirSla';
@@ -286,6 +286,18 @@ function solarUsageTask(row: AppRecordRow, overdue: boolean) {
   return {
     ...usageTaskTitle(row, 'Claim'),
     overdueSince: overdue && deadline ? deadline.toISOString() : null,
+  };
+}
+
+function itsmUsageOverdue(row: AppRecordRow, cutoffMs: number): boolean {
+  return isItsmSlaBreached(row, new Date(cutoffMs));
+}
+
+function itsmUsageTask(row: AppRecordRow, overdue: boolean) {
+  const breach = overdue ? itsmSlaBreachAt(row, new Date('2099-01-01T00:00:00Z')) : null;
+  return {
+    ...usageTaskTitle(row, 'Ticket'),
+    overdueSince: breach ? breach.toISOString() : null,
   };
 }
 
@@ -2020,6 +2032,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setPmPackFocus(null);
     setP2pPackFocus(null);
     setAdoptionOpen(false);
+    setUsageReportOpen(false);
     setRecurringIssuesOpen(false);
     setRecordsRequester(null);
     setRecurringDrillKey(null);
@@ -2049,6 +2062,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setPmPackFocus(null);
     setP2pPackFocus(null);
     setAdoptionOpen(false);
+    setUsageReportOpen(false);
     setTopIssueUsersFocus(null);
     setTopIssueDrillKey(null);
     setTopIssueDrillMetric(null);
@@ -2920,8 +2934,18 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                     themes={EMBED_KPI_THEMES}
                     styleIndex={1}
                     surface="white"
-                    active={adoptionOpen && adoptionFocus === 'all'}
-                    onClick={() => handleAdoptionClick('all')}
+                    active={usageReportOpen}
+                    onClick={() => {
+                      setKpiFocus(null);
+                      setTopIssueUsersFocus(null);
+                      setRecurringIssuesOpen(false);
+                      setAdoptionOpen(false);
+                      setRecordsStatus('all');
+                      setUsageReportOpen(true);
+                      window.setTimeout(() => {
+                        document.getElementById(TRAVEL_USAGE_REPORT_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }, 40);
+                    }}
                   />
                   <EmbedKpiCard
                     label="Signed in today"
@@ -2945,6 +2969,21 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                     onClick={() => handleAdoptionClick('today')}
                   />
                 </div>
+                {usageReportOpen ? (
+                  <TravelUserUsageReport
+                    people={userFilterPeople}
+                    records={kpiRecords}
+                    description="Who used the app on the day and each person's help desk tickets. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
+                    roleFallback="Help desk user"
+                    filePrefix="itsm-user-usage"
+                    usedLabel="Used the app"
+                    unusedLabel="Not used"
+                    initialFilter="everyone"
+                    isOverdue={itsmUsageOverdue}
+                    taskCards
+                    describeOpenTask={itsmUsageTask}
+                  />
+                ) : null}
                 {/* Row 3 — top issues by request type + recurring */}
                 <div className={neKpiSingleRowClass(3)}>
                   <EmbedKpiCard

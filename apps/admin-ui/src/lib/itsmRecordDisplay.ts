@@ -483,6 +483,19 @@ export function isItsmSlaBreached(row: AppRecordRow, now = new Date()): boolean 
   return itsmSlaDisplay(row, now).state === 'breached';
 }
 
+/** When the Closure/TAT budget was used up. Flag-only breaches fall back to the clock start. */
+export function itsmSlaBreachAt(row: AppRecordRow, now = new Date()): Date | null {
+  if (!isItsmSlaBreached(row, now)) return null;
+  const status = String(row.status || '').toLowerCase();
+  const isClosed = status === 'closed' || status === 'rejected' || status === 'completed';
+  const elapsedStart = isClosed ? row.created_at : (row.modified_at || row.created_at);
+  const startMs = Date.parse(String(elapsedStart || ''));
+  if (!Number.isFinite(startMs)) return null;
+  const budget = headSlaBudgetMinutes(row);
+  if (budget > 0) return new Date(startMs + budget * 60_000);
+  return new Date(startMs);
+}
+
 export function countItsmSlaBreached(rows: AppRecordRow[], now = new Date()): number {
   return (rows || []).filter((row) => isItsmSlaBreached(row, now)).length;
 }
