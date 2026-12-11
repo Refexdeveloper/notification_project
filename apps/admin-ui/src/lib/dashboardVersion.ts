@@ -2,6 +2,8 @@
 export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'Lead Tracker: Show open tasks lists each lead with its step, name, and overdue time.',
+  'Lead Tracker: the Users card shows the Adoption report All users count and opens the user usage report. Other cards close it.',
   'Travel Management: User filter lists each named role user. The Users card shows adopted users (ever signed in).',
   'Solar Expense: Users card shows adopted users (ever signed in).',
   'IT Help Desk: User filter lists each named role user. The Users card shows adopted users (ever signed in).',

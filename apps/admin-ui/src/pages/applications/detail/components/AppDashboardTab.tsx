@@ -74,7 +74,7 @@ import {
   solarRowMatchesPack,
 } from '@/lib/solarCategory';
 import { countP2pSlaBreached, P2P_DASH_COLUMNS, stampP2pDeadlinesFromMirror } from '@/lib/p2pSla';
-import { countLeadSlaBreached, LEAD_DASH_COLUMNS, stampLeadDeadlinesFromMirror } from '@/lib/leadSla';
+import { countLeadSlaBreached, isLeadSlaBreached, leadDeadlineAt, LEAD_DASH_COLUMNS, stampLeadDeadlinesFromMirror } from '@/lib/leadSla';
 import { DASHBOARD_VERSION } from '@/lib/dashboardVersion';
 import { displayDashCount, displayWhen } from '@/lib/dashboardEmpty';
 import { compactMisName, looksLikeKissflowUserId, normalizeItsmPersonLabel, personDedupeKey } from '@/lib/personName';
@@ -92,6 +92,7 @@ import {
 import ExecutiveDateFilterBar, { CARD_BORDER, MUTED } from '@/components/feature/ExecutiveDateFilterBar';
 import DashboardLoadingOverlay from '@/components/feature/DashboardLoadingOverlay';
 import AdoptionReportCard, { ADOPTION_REPORT_ID } from '@/components/feature/AdoptionReportCard';
+import TravelUserUsageReport, { TRAVEL_USAGE_REPORT_ID } from '@/components/feature/TravelUserUsageReport';
 import ItsmTopIssueUsersCard, {
   ITSM_TOP_INCIDENT_USERS_ID,
   ITSM_TOP_SR_USERS_ID,
@@ -211,6 +212,29 @@ function currentIstMonth(): number {
   } catch {
     return new Date().getMonth() + 1;
   }
+}
+
+function leadUsageOverdue(row: AppRecordRow, cutoffMs: number): boolean {
+  return isLeadSlaBreached(row, new Date(cutoffMs));
+}
+
+const LEAD_STATUS_STEP = /^(inprogress|in progress|open|pending|draft|completed|rejected|withdrawn|closed|done)$/i;
+
+function leadUsageTask(row: AppRecordRow, overdue: boolean) {
+  const id = String(row.request_id || row.id || 'Lead').trim();
+  const step = String(row.current_step || row.status_raw || '').trim();
+  const stepLabel = step && step !== '—' && !LEAD_STATUS_STEP.test(step) ? step : '';
+  const subject = String(row.subject || '').trim();
+  const title = stepLabel ? `${id} · ${stepLabel}` : id;
+  const detail = subject && subject.toLowerCase() !== id.toLowerCase() && subject.toLowerCase() !== stepLabel.toLowerCase()
+    ? subject
+    : '';
+  const deadline = leadDeadlineAt(row);
+  return {
+    title,
+    detail,
+    overdueSince: overdue && deadline ? deadline.toISOString() : null,
+  };
 }
 
 function misPersonKey(u: AppDashboardUser): string {
@@ -558,6 +582,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const [p2pPackFocus, setP2pPackFocus] = useState<{ key: P2pPackKind; metric: P2pPackMetric } | null>(null);
   const [adoptionFocus, setAdoptionFocus] = useState<AdoptionFocus>('all');
   const [adoptionOpen, setAdoptionOpen] = useState(false);
+  const [usageReportOpen, setUsageReportOpen] = useState(false);
   /** Adoption cards (Lead / ITSM / EMS / P2P / …) use APP_ROLE roster; leadAdoptionList kept for legacy MIS drill paths. */
   const [leadAdoptionList, setLeadAdoptionList] = useState<'mis' | 'roster'>('roster');
   const [topIssueUsersFocus, setTopIssueUsersFocus] = useState<'sr' | 'incident' | null>(null);
@@ -1360,6 +1385,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setP2pPackFocus(null);
     setAdoptionFocus('all');
     setAdoptionOpen(false);
+    setUsageReportOpen(false);
   }, [entity, company, department, userFilter, period, dateFrom, dateTo]);
 
   useEffect(() => {
@@ -1722,33 +1748,6 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       : ((isEmsLayout || travelMode || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout || isPmLayout) && !Number(data?.metrics.signed_in_today) && rosterAppTotals)
         ? rosterAppTotals.today
         : Number(data?.metrics.signed_in_today || 0);
-  // Same people as Adoption · overall: ever signed in, not the raw role-list total.
-  const apiAdoptedUsers = (() => {
-    const total = Number(data?.metrics.total_users || 0);
-    const never = Number(data?.metrics.never_logged_in);
-    if (total > 0 && Number.isFinite(never)) return Math.max(0, total - never);
-    const rate = Number(data?.metrics.sign_in_rate_overall ?? data?.metrics.user_adoption_pct);
-    if (total > 0 && Number.isFinite(rate)) return Math.round((total * rate) / 100);
-    return workAdoption.ever;
-  })();
-  const adoptionUserCount = scopedIdle
-    ? 0
-    : companyScopedAdoption
-      ? workAdoption.ever
-      : apiAdoptedUsers;
-  // Expense, Travel, Lead, IT Help Desk, Solar, Procurement to Pay, and Project Management
-  // Users card = adopted users from that application's role roster.
-  const roleAdoptedUsers = roleFilterUsers.filter(
-    (u) => Boolean(u.last_sign_in) || u.ever_logged_in === true,
-  ).length;
-  const rosterAdopted = (!companyScopedAdoption && rosterAppTotals && rosterAppTotals.total > 0)
-    ? rosterAppTotals.adopted
-    : roleAdoptedUsers;
-  const usersCardCount = (travelMode || isEmsLayout || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout || isPmLayout)
-    ? (scopedIdle ? 0 : rosterAdopted)
-    : companyScopedAdoption
-      ? workUsers.length
-      : (workUsers.length || Number(data?.metrics.total_users || 0));
 
   const p2pDocRows = useMemo((): P2pDocRow[] => {
     if (!isP2pLayout) return [];
@@ -1795,6 +1794,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setPmPackFocus(null);
     setP2pPackFocus(null);
     setAdoptionOpen(false);
+    setUsageReportOpen(false);
     setTopIssueUsersFocus(null);
     setTicketIssueFocus(null);
     setRecordsRequester(null);
@@ -1914,6 +1914,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setTopIssueUsersFocus(null);
     setTicketIssueFocus(null);
     setRecordsStatus('all');
+    setUsageReportOpen(false);
     setUsersOpen(false);
     // Lead / ITSM / EMS / P2P / Solar / PM / Travel Users card → APP_ROLE adoption roster list.
     // Adoption · overall / Signed in today → full APP_ROLE roster.
@@ -1955,6 +1956,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   )
     ? ((isEmsLayout || travelMode || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout) ? userFilterPeople : adoptionFilterUsers)
     : workUsers;
+  const usersCardCount = adoptionCounts(adoptionReportUsers).all;
 
   const handleTopIssueUsersClick = useCallback((kind: 'sr' | 'incident') => {
     setKpiFocus(null);
@@ -2996,8 +2998,21 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                   themes={EMBED_KPI_THEMES}
                   styleIndex={1}
                   surface="white"
-                  active={adoptionOpen && adoptionFocus === 'all'}
-                  onClick={() => handleAdoptionClick('all')}
+                  active={leadMode ? usageReportOpen : adoptionOpen && adoptionFocus === 'all'}
+                  onClick={() => {
+                    if (!leadMode) {
+                      handleAdoptionClick('all');
+                      return;
+                    }
+                    setKpiFocus(null);
+                    setSolarPackFocus(null);
+                    setAdoptionOpen(false);
+                    setRecordsStatus('all');
+                    setUsageReportOpen(true);
+                    window.setTimeout(() => {
+                      document.getElementById(TRAVEL_USAGE_REPORT_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }, 40);
+                  }}
                 />
                 <EmbedKpiCard
                   label="Signed in today"
@@ -3021,6 +3036,21 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                   onClick={() => handleAdoptionClick('today')}
                 />
               </div>
+              {leadMode && usageReportOpen ? (
+                <TravelUserUsageReport
+                  people={userFilterPeople}
+                  records={kpiRecords}
+                  description="Who used the app on the day and each person's leads. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
+                  roleFallback="Lead user"
+                  filePrefix="lead-user-usage"
+                  usedLabel="Used the app"
+                  unusedLabel="Not used"
+                  initialFilter="everyone"
+                  isOverdue={leadUsageOverdue}
+                  taskCards
+                  describeOpenTask={leadUsageTask}
+                />
+              ) : null}
               {isSolarLayout ? (
                 <>
                   <NeFinanceProcessCard
