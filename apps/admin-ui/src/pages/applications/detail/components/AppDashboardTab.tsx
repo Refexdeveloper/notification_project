@@ -62,7 +62,7 @@ import {
   type RecordKpiFocus,
 } from '@/lib/appDashboardClientFilter';
 import { countItsmSlaBreached, ITSM_CEO_RECORD_COLUMNS } from '@/lib/itsmRecordDisplay';
-import { countEmsSlaBreached, EMS_DASH_COLUMNS } from '@/lib/emsRecordDisplay';
+import { countEmsSlaBreached, EMS_DASH_COLUMNS, isEmsSlaBreached } from '@/lib/emsRecordDisplay';
 import { countTravelDeadlineSlaBreached, travelColumnsForPack, type TravelPackKind } from '@/lib/travelRecordDisplay';
 import { countTravelAirSlaBreached } from '@/lib/travelAirSla';
 import { countPmSla, PM_DASH_COLUMNS, type PmSlaReport } from '@/lib/pmSla';
@@ -218,22 +218,34 @@ function leadUsageOverdue(row: AppRecordRow, cutoffMs: number): boolean {
   return isLeadSlaBreached(row, new Date(cutoffMs));
 }
 
-const LEAD_STATUS_STEP = /^(inprogress|in progress|open|pending|draft|completed|rejected|withdrawn|closed|done)$/i;
+const USAGE_STATUS_STEP = /^(inprogress|in progress|open|pending|draft|completed|rejected|withdrawn|closed|done)$/i;
 
-function leadUsageTask(row: AppRecordRow, overdue: boolean) {
-  const id = String(row.request_id || row.id || 'Lead').trim();
+function usageTaskTitle(row: AppRecordRow, fallback: string) {
+  const id = String(row.request_id || row.id || fallback).trim();
   const step = String(row.current_step || row.status_raw || '').trim();
-  const stepLabel = step && step !== '—' && !LEAD_STATUS_STEP.test(step) ? step : '';
+  const stepLabel = step && step !== '—' && !USAGE_STATUS_STEP.test(step) ? step : '';
   const subject = String(row.subject || '').trim();
   const title = stepLabel ? `${id} · ${stepLabel}` : id;
   const detail = subject && subject.toLowerCase() !== id.toLowerCase() && subject.toLowerCase() !== stepLabel.toLowerCase()
     ? subject
     : '';
+  return { title, detail };
+}
+
+function leadUsageTask(row: AppRecordRow, overdue: boolean) {
   const deadline = leadDeadlineAt(row);
   return {
-    title,
-    detail,
+    ...usageTaskTitle(row, 'Lead'),
     overdueSince: overdue && deadline ? deadline.toISOString() : null,
+  };
+}
+
+function emsUsageTask(row: AppRecordRow, overdue: boolean) {
+  const raw = row.expected_at ?? row.deadline ?? row.Deadline;
+  const due = raw ? new Date(String(raw)) : null;
+  return {
+    ...usageTaskTitle(row, 'Claim'),
+    overdueSince: overdue && due && !Number.isNaN(due.getTime()) ? due.toISOString() : null,
   };
 }
 
@@ -2716,8 +2728,17 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                     themes={EMBED_KPI_THEMES}
                     styleIndex={1}
                     surface="white"
-                    active={adoptionOpen && adoptionFocus === 'all'}
-                    onClick={() => handleAdoptionClick('all')}
+                    active={usageReportOpen}
+                    onClick={() => {
+                      setKpiFocus(null);
+                      setTravelPackFocus(null);
+                      setAdoptionOpen(false);
+                      setRecordsStatus('all');
+                      setUsageReportOpen(true);
+                      window.setTimeout(() => {
+                        document.getElementById(TRAVEL_USAGE_REPORT_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }, 40);
+                    }}
                   />
                   <EmbedKpiCard
                     label="Signed in today"
@@ -2741,6 +2762,21 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                     onClick={() => handleAdoptionClick('today')}
                   />
                 </div>
+                {usageReportOpen ? (
+                  <TravelUserUsageReport
+                    people={userFilterPeople}
+                    records={kpiRecords}
+                    description="Who used the app on the day and each person's expense claims. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
+                    roleFallback="Expense user"
+                    filePrefix="expense-user-usage"
+                    usedLabel="Used the app"
+                    unusedLabel="Not used"
+                    initialFilter="everyone"
+                    isOverdue={isEmsSlaBreached}
+                    taskCards
+                    describeOpenTask={emsUsageTask}
+                  />
+                ) : null}
                 <NeFinanceProcessCard
                   title="Claims"
                   hint="Amount and claim count from filtered records — click a cell to filter the table"
