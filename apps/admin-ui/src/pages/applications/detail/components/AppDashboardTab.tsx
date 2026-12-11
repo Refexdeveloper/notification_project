@@ -586,6 +586,8 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const inventoryReadyRef = useRef(false);
   const inventoryGenRef = useRef(0);
   const [fallbackAppUsers, setFallbackAppUsers] = useState<AppDashboardUser[]>([]);
+  /** Travel user filter: current APP_ROLE members from user management (one row per user id). */
+  const [travelRoleUsers, setTravelRoleUsers] = useState<AppDashboardUser[]>([]);
   /** Expense, Travel, Lead, IT Help Desk, Solar, and Procurement to Pay APP_ROLE totals from the workspace overview (filter = total, card = adopted). */
   const [rosterAppTotals, setRosterAppTotals] = useState<{ total: number; adopted: number; rate: number; today: number } | null>(null);
 
@@ -803,6 +805,21 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     const environment = (app.environment as 'production' | 'development') || 'production';
     void loadApplicationRoleUsers({ applicationId: appId, environment }).then((roster) => {
       if (!cancelled) setFallbackAppUsers(roster);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [app.environment, appId, appKind]);
+
+  useEffect(() => {
+    if (appKind !== 'travel' || !isBackendApiMode() || !appId) {
+      setTravelRoleUsers([]);
+      return;
+    }
+    let cancelled = false;
+    const environment = (app.environment as 'production' | 'development') || 'production';
+    void loadApplicationAppUsers({ applicationId: appId, environment }).then((roster) => {
+      if (!cancelled) setTravelRoleUsers(roster);
     });
     return () => {
       cancelled = true;
@@ -1535,9 +1552,23 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     travelMode,
   ]);
 
+  const travelRoleFilterUsers = useMemo(() => {
+    if (!travelMode) return [] as AppDashboardUser[];
+    const roster = emsRoleUsers(travelRoleUsers);
+    if (!roster.length) return [] as AppDashboardUser[];
+    if (company === 'all' && entity === 'all') return roster;
+    const stamped = stampAppUsersWithCompanyFromRecords(
+      roster,
+      stampedInventory.length ? stampedInventory : recordInventory,
+    );
+    if (company !== 'all') return stamped.filter((u) => userMatchesCompanyFilter(u, company));
+    return stamped;
+  }, [company, entity, recordInventory, stampedInventory, travelMode, travelRoleUsers]);
+
   const userFilterOptions = useMemo(() => {
     if (isEmsLayout || leadMode || isPmLayout || itsmCompanyMode || travelMode || isSolarLayout || isP2pLayout) {
-      const unique = emsRoleUsers(userFilterPeople)
+      const filterPeople = travelMode && travelRoleFilterUsers.length ? travelRoleFilterUsers : userFilterPeople;
+      const unique = emsRoleUsers(filterPeople)
         .map((u) => ({ id: String(u.user_id), label: String(u.user_name) }))
         .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
       const appTotal = Number(data?.metrics.total_users || 0);
@@ -1586,7 +1617,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     return selectedStillValid
       ? ensureFilterOption(base, userFilter, assignedFilterName)
       : base;
-  }, [assignedFilterName, company, data?.metrics.total_users, entity, rosterAppTotals?.total, isEmsLayout, isPmLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, travelMode, userFilter, userFilterPeople]);
+  }, [assignedFilterName, company, data?.metrics.total_users, entity, rosterAppTotals?.total, isEmsLayout, isPmLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, travelMode, travelRoleFilterUsers, userFilter, userFilterPeople]);
 
   useEffect(() => {
     if (userFilter === 'all') return;
