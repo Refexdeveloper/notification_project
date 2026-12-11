@@ -63,8 +63,8 @@ import {
 } from '@/lib/appDashboardClientFilter';
 import { countItsmSlaBreached, isItsmSlaBreached, itsmSlaBreachAt, ITSM_CEO_RECORD_COLUMNS } from '@/lib/itsmRecordDisplay';
 import { countEmsSlaBreached, EMS_DASH_COLUMNS, isEmsSlaBreached } from '@/lib/emsRecordDisplay';
-import { countTravelDeadlineSlaBreached, travelColumnsForPack, type TravelPackKind } from '@/lib/travelRecordDisplay';
-import { countTravelAirSlaBreached } from '@/lib/travelAirSla';
+import { countTravelDeadlineSlaBreached, isTravelDeadlineSlaBreached, isTravelDeadlineSlaProcess, travelDeadlineDueMs, travelColumnsForPack, type TravelPackKind } from '@/lib/travelRecordDisplay';
+import { countTravelAirSlaBreached, isTravelAirSlaBreached } from '@/lib/travelAirSla';
 import { countPmSla, isPmSlaBreached, PM_DASH_COLUMNS, type PmSlaReport } from '@/lib/pmSla';
 import {
   countSolarSlaBreached,
@@ -277,6 +277,28 @@ function pmUsageTask(row: AppRecordRow, overdue: boolean) {
   const deadline = pmUsageDue(row);
   return {
     ...usageTaskTitle(row, 'Task'),
+    overdueSince: overdue && deadline ? deadline.toISOString() : null,
+  };
+}
+
+function travelUsageOverdue(row: AppRecordRow, cutoffMs: number): boolean {
+  if (isTravelDeadlineSlaProcess(row.process_id)) return isTravelDeadlineSlaBreached(row, cutoffMs);
+  return isTravelAirSlaBreached(row);
+}
+
+function travelUsageDue(row: AppRecordRow): Date | null {
+  if (isTravelDeadlineSlaProcess(row.process_id)) {
+    const due = travelDeadlineDueMs(row);
+    return Number.isFinite(due) ? new Date(due) : null;
+  }
+  const depart = row.departure_date ? new Date(String(row.departure_date)) : null;
+  return depart && !Number.isNaN(depart.getTime()) ? depart : null;
+}
+
+function travelUsageTask(row: AppRecordRow, overdue: boolean) {
+  const deadline = travelUsageDue(row);
+  return {
+    ...usageTaskTitle(row, 'Request'),
     overdueSince: overdue && deadline ? deadline.toISOString() : null,
   };
 }
@@ -2535,8 +2557,17 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                     themes={EMBED_KPI_THEMES}
                     styleIndex={1}
                     surface="white"
-                    active={adoptionOpen && adoptionFocus === 'all'}
-                    onClick={() => handleAdoptionClick('all')}
+                    active={usageReportOpen}
+                    onClick={() => {
+                      setKpiFocus(null);
+                      setTravelPackFocus(null);
+                      setAdoptionOpen(false);
+                      setRecordsStatus('all');
+                      setUsageReportOpen(true);
+                      window.setTimeout(() => {
+                        document.getElementById(TRAVEL_USAGE_REPORT_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }, 40);
+                    }}
                   />
                   <EmbedKpiCard
                     label="Signed in today"
@@ -2560,6 +2591,21 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                     onClick={() => handleAdoptionClick('today')}
                   />
                 </div>
+                {usageReportOpen ? (
+                  <TravelUserUsageReport
+                    people={userFilterPeople}
+                    records={kpiRecords}
+                    description="Who used the app on the day and each person's travel requests. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
+                    roleFallback="Travel user"
+                    filePrefix="travel-user-usage"
+                    usedLabel="Used the app"
+                    unusedLabel="Not used"
+                    initialFilter="everyone"
+                    isOverdue={travelUsageOverdue}
+                    taskCards
+                    describeOpenTask={travelUsageTask}
+                  />
+                ) : null}
                 {TRAVEL_PROCESS_SECTIONS.map((section) => {
                   const rows = kpiRecords.filter((r) => section.match.test(String(r.process_id || r.subject || '')));
                   const total = rows.length;
