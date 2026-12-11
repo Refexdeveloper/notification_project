@@ -522,27 +522,25 @@ async function loadAppRoster(pool, environment, applicationId) {
     )];
     if (!ids.length) {
       const probe = await pool.query(
-        `SELECT application_id, principal_type,
+        `SELECT environment, application_id, principal_type,
                 (valid_to IS NULL) AS is_current,
                 count(DISTINCT user_id)::int AS users
          FROM engagement_reporting.principal_user
-         WHERE environment = $1
-           AND (
-             application_id = $2
-             OR application_id ILIKE '%travel%'
-             OR application_id ILIKE '%expense_and_travel%'
-           )
-         GROUP BY 1, 2, 3
+         WHERE application_id = $1
+            OR application_id ILIKE '%travel%'
+            OR application_id ILIKE '%expense%'
+         GROUP BY 1, 2, 3, 4
          ORDER BY users DESC
-         LIMIT 12`,
-        [environment, applicationId],
+         LIMIT 20`,
+        [applicationId],
       );
       console.warn('[appDashboard] app roster probe', environment, applicationId, JSON.stringify(probe.rows || []));
       const hit = (probe.rows || []).find((row) => row.is_current
         && String(row.principal_type || '').toUpperCase() === 'APP_ROLE'
-        && Number(row.users) > 0);
+        && Number(row.users) > 0
+        && String(row.environment || '').toLowerCase() === String(environment || '').toLowerCase());
       if (!hit) return [];
-      const again = await pool.query(APP_ROLE_IDS_SQL, [environment, hit.application_id]);
+      const again = await pool.query(APP_ROLE_IDS_SQL, [hit.environment, hit.application_id]);
       ids = [...new Set(
         (again.rows || []).map((row) => String(row.user_id || '').trim()).filter(Boolean),
       )];
