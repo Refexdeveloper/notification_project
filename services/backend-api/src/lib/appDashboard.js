@@ -438,7 +438,15 @@ JOIN LATERAL (
   FROM engagement_reporting."user" uu
   WHERE uu.environment = $1
     AND uu.user_id = m.user_id
-    AND COALESCE(NULLIF(trim(uu.user_name), ''), NULLIF(trim(uu.email), '')) IS NOT NULL
+    AND (
+      (
+        NULLIF(trim(uu.user_name), '') IS NOT NULL
+        AND trim(uu.user_name) !~ '^[A-Za-z]{2}-[A-Za-z0-9_-]{6,}$'
+        AND trim(uu.user_name) !~* '^(sa-|kf[_-])'
+        AND trim(uu.user_name) ~ '[A-Za-z]{2,}'
+      )
+      OR NULLIF(trim(uu.email), '') LIKE '%@%'
+    )
   ORDER BY uu.snapshot_at DESC
   LIMIT 1
 ) u ON true
@@ -512,7 +520,10 @@ async function loadAppRoster(pool, environment, applicationId) {
     const ids = [...new Set(
       (members.rows || []).map((row) => String(row.user_id || '').trim()).filter(Boolean),
     )];
-    if (!ids.length) return [];
+    if (!ids.length) {
+      console.warn('[appDashboard] app roster has no role ids', applicationId);
+      return [];
+    }
     const latest = await pool.query(APP_ROSTER_LATEST_SQL, [environment, ids]);
     const byId = new Map((latest.rows || []).map((row) => [String(row.user_id), row]));
     const missing = ids.filter((id) => {
@@ -523,7 +534,11 @@ async function loadAppRoster(pool, environment, applicationId) {
       const named = await pool.query(APP_ROSTER_NAMED_SQL, [environment, missing]);
       for (const row of named.rows || []) byId.set(String(row.user_id), row);
     }
-    return cleanMisUsers(ids.map((id) => rosterUserRow(byId.get(id) || { user_id: id, user_name: id })));
+    const cleaned = cleanMisUsers(ids.map((id) => rosterUserRow(byId.get(id) || { user_id: id, user_name: id })));
+    if (!cleaned.length) {
+      console.warn('[appDashboard] app roster names dropped', applicationId, ids.length, missing.length);
+    }
+    return cleaned;
   } catch (err) {
     console.warn('[appDashboard] app roster failed:', err && err.message);
     return [];
