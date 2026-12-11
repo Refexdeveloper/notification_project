@@ -69,6 +69,7 @@ import { countPmSla, isPmSlaBreached, PM_DASH_COLUMNS, type PmSlaReport } from '
 import {
   countSolarSlaBreached,
   isSolarSlaBreached,
+  solarDeadlineAt,
   SOLAR_DASH_COLUMNS,
   solarPackCountsFromRecords,
   solarRowMatchesPack,
@@ -276,6 +277,14 @@ function pmUsageTask(row: AppRecordRow, overdue: boolean) {
   const deadline = pmUsageDue(row);
   return {
     ...usageTaskTitle(row, 'Task'),
+    overdueSince: overdue && deadline ? deadline.toISOString() : null,
+  };
+}
+
+function solarUsageTask(row: AppRecordRow, overdue: boolean) {
+  const deadline = solarDeadlineAt(row);
+  return {
+    ...usageTaskTitle(row, 'Claim'),
     overdueSince: overdue && deadline ? deadline.toISOString() : null,
   };
 }
@@ -1912,6 +1921,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setPmPackFocus(null);
     setP2pPackFocus(null);
     setAdoptionOpen(false);
+    setUsageReportOpen(false);
     setTopIssueUsersFocus(null);
     setTicketIssueFocus(null);
     setSolarPackFocus((prev) => {
@@ -3067,9 +3077,9 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                   themes={EMBED_KPI_THEMES}
                   styleIndex={1}
                   surface="white"
-                  active={leadMode ? usageReportOpen : adoptionOpen && adoptionFocus === 'all'}
+                  active={(leadMode || isSolarLayout) ? usageReportOpen : adoptionOpen && adoptionFocus === 'all'}
                   onClick={() => {
-                    if (!leadMode) {
+                    if (!leadMode && !isSolarLayout) {
                       handleAdoptionClick('all');
                       return;
                     }
@@ -3118,6 +3128,21 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                   isOverdue={leadUsageOverdue}
                   taskCards
                   describeOpenTask={leadUsageTask}
+                />
+              ) : null}
+              {isSolarLayout && usageReportOpen ? (
+                <TravelUserUsageReport
+                  people={userFilterPeople}
+                  records={kpiRecords}
+                  description="Who used the app on the day and each person's solar claims. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
+                  roleFallback="Solar user"
+                  filePrefix="solar-user-usage"
+                  usedLabel="Used the app"
+                  unusedLabel="Not used"
+                  initialFilter="everyone"
+                  isOverdue={isSolarSlaBreached}
+                  taskCards
+                  describeOpenTask={solarUsageTask}
                 />
               ) : null}
               {isSolarLayout ? (

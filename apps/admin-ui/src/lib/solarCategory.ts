@@ -289,6 +289,17 @@ function solarDeadlineMs(row: {
   return created + SOLAR_DEFAULT_SLA_DAYS * SOLAR_DAY_MS;
 }
 
+export function solarDeadlineAt(row: {
+  expected_at?: string | null;
+  deadline?: string | null;
+  Deadline?: string | null;
+  created_at?: string | null;
+  source_payload?: Record<string, unknown> | null;
+}): Date | null {
+  const due = solarDeadlineMs(row);
+  return Number.isFinite(due) ? new Date(due) : null;
+}
+
 function solarIsOpen(row: { status?: string | null; status_raw?: string | null }): boolean {
   const status = String(row.status || row.status_raw || '').toLowerCase();
   if (!status) return true;
