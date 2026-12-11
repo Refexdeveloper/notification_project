@@ -2,6 +2,7 @@
 export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'Procurement to Pay: the Users card opens the user usage report. Other cards close it. Show open tasks lists each document with its step, name, and overdue time.',
   'Expense Management: the Users card opens the user usage report. Other cards close it. Show open tasks lists each claim with its step, name, and overdue time.',
   'Lead Tracker: Show open tasks lists each lead with its step, name, and overdue time.',
   'Lead Tracker: the Users card shows the Adoption report All users count and opens the user usage report. Other cards close it.',

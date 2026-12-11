@@ -73,7 +73,7 @@ import {
   solarPackCountsFromRecords,
   solarRowMatchesPack,
 } from '@/lib/solarCategory';
-import { countP2pSlaBreached, P2P_DASH_COLUMNS, stampP2pDeadlinesFromMirror } from '@/lib/p2pSla';
+import { countP2pSlaBreached, isP2pSlaBreached, p2pDeadlineAt, P2P_DASH_COLUMNS, stampP2pDeadlinesFromMirror } from '@/lib/p2pSla';
 import { countLeadSlaBreached, isLeadSlaBreached, leadDeadlineAt, LEAD_DASH_COLUMNS, stampLeadDeadlinesFromMirror } from '@/lib/leadSla';
 import { DASHBOARD_VERSION } from '@/lib/dashboardVersion';
 import { displayDashCount, displayWhen } from '@/lib/dashboardEmpty';
@@ -246,6 +246,18 @@ function emsUsageTask(row: AppRecordRow, overdue: boolean) {
   return {
     ...usageTaskTitle(row, 'Claim'),
     overdueSince: overdue && due && !Number.isNaN(due.getTime()) ? due.toISOString() : null,
+  };
+}
+
+function p2pUsageOverdue(row: AppRecordRow, cutoffMs: number): boolean {
+  return isP2pSlaBreached(row, new Date(cutoffMs));
+}
+
+function p2pUsageTask(row: AppRecordRow, overdue: boolean) {
+  const deadline = p2pDeadlineAt(row);
+  return {
+    ...usageTaskTitle(row, 'Document'),
+    overdueSince: overdue && deadline ? deadline.toISOString() : null,
   };
 }
 
@@ -1839,6 +1851,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     setSolarPackFocus(null);
     setPmPackFocus(null);
     setAdoptionOpen(false);
+    setUsageReportOpen(false);
     setTopIssueUsersFocus(null);
     setTicketIssueFocus(null);
     setP2pPackFocus((prev) => {
@@ -3160,15 +3173,24 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                   onClick={() => handleAdoptionClick('ever')}
                 />
               ) : (
-                <EmbedKpiCard
+                  <EmbedKpiCard
                   label="Users · P2P app"
                   value={usersCardCount}
                   icon={Users}
                   themes={[EMBED_ADOPTION_THEME]}
                   styleIndex={0}
                   surface="white"
-                  active={adoptionOpen && adoptionFocus === 'all'}
-                  onClick={() => handleAdoptionClick('all')}
+                  active={usageReportOpen}
+                  onClick={() => {
+                    setKpiFocus(null);
+                    setP2pPackFocus(null);
+                    setAdoptionOpen(false);
+                    setRecordsStatus('all');
+                    setUsageReportOpen(true);
+                    window.setTimeout(() => {
+                      document.getElementById(TRAVEL_USAGE_REPORT_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }, 40);
+                  }}
                 />
               )}
               {!isP2pLayout ? (
@@ -3205,6 +3227,21 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                 onClick={() => handleAdoptionClick('today')}
               />
             </div>
+            {isP2pLayout && usageReportOpen ? (
+              <TravelUserUsageReport
+                people={userFilterPeople}
+                records={kpiRecords}
+                description="Who used the app on the day and each person's purchase orders. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
+                roleFallback="P2P user"
+                filePrefix="p2p-user-usage"
+                usedLabel="Used the app"
+                unusedLabel="Not used"
+                initialFilter="everyone"
+                isOverdue={p2pUsageOverdue}
+                taskCards
+                describeOpenTask={p2pUsageTask}
+              />
+            ) : null}
             ) : null}
 
             {itsmCompanyMode ? (
