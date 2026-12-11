@@ -13,6 +13,7 @@ const {
   solarPackCountsFromRecords,
   cleanMisUsers,
   friendlyApplicationName,
+  resolvePersonDisplayName,
 } = require('./dashboardDisplay');
 const { latestRunsCte, latestApplicationSnapshotAt } = require('./snapshotRuns');
 const {
@@ -393,28 +394,54 @@ FROM ranked
 WHERE rn = 1
 `;
 
-const APP_ROSTER_SQL = `
-SELECT DISTINCT ON (pu.user_id)
-  pu.user_id,
-  COALESCE(NULLIF(trim(u.user_name), ''), NULLIF(trim(u.email), ''), pu.user_id) AS user_name,
-  NULLIF(lower(trim(u.email)), '') AS email,
-  u.last_sign_in,
-  COALESCE(u.ever_logged_in, false) OR (u.last_sign_in IS NOT NULL) AS ever_logged_in,
-  u.active_status
+const APP_ROLE_IDS_SQL = `
+SELECT DISTINCT pu.user_id
 FROM engagement_reporting.principal_user pu
-LEFT JOIN LATERAL (
-  SELECT uu.user_name, uu.email, uu.last_sign_in, uu.ever_logged_in, uu.active_status
-  FROM engagement_reporting."user" uu
-  WHERE uu.environment = pu.environment
-    AND uu.user_id = pu.user_id
-  ORDER BY uu.last_sign_in DESC NULLS LAST, uu.snapshot_at DESC
-  LIMIT 1
-) u ON true
 WHERE pu.environment = $1
   AND pu.application_id = $2
   AND pu.valid_to IS NULL
   AND pu.principal_type = 'APP_ROLE'
-ORDER BY pu.user_id
+`;
+
+// One index lookup per user on (environment, user_id, snapshot_at). Sorting by
+// last_sign_in scans the user table and is cancelled inside the dashboard timeout.
+const APP_ROSTER_LATEST_SQL = `
+SELECT
+  m.user_id,
+  COALESCE(NULLIF(trim(u.user_name), ''), NULLIF(trim(u.email), ''), m.user_id) AS user_name,
+  NULLIF(lower(trim(u.email)), '') AS email,
+  u.last_sign_in,
+  COALESCE(u.ever_logged_in, false) OR (u.last_sign_in IS NOT NULL) AS ever_logged_in,
+  u.active_status
+FROM unnest($2::text[]) AS m(user_id)
+LEFT JOIN LATERAL (
+  SELECT uu.user_name, uu.email, uu.last_sign_in, uu.ever_logged_in, uu.active_status
+  FROM engagement_reporting."user" uu
+  WHERE uu.environment = $1
+    AND uu.user_id = m.user_id
+  ORDER BY uu.snapshot_at DESC
+  LIMIT 1
+) u ON true
+`;
+
+const APP_ROSTER_NAMED_SQL = `
+SELECT
+  m.user_id,
+  COALESCE(NULLIF(trim(u.user_name), ''), NULLIF(trim(u.email), '')) AS user_name,
+  NULLIF(lower(trim(u.email)), '') AS email,
+  u.last_sign_in,
+  COALESCE(u.ever_logged_in, false) OR (u.last_sign_in IS NOT NULL) AS ever_logged_in,
+  u.active_status
+FROM unnest($2::text[]) AS m(user_id)
+JOIN LATERAL (
+  SELECT uu.user_name, uu.email, uu.last_sign_in, uu.ever_logged_in, uu.active_status
+  FROM engagement_reporting."user" uu
+  WHERE uu.environment = $1
+    AND uu.user_id = m.user_id
+    AND COALESCE(NULLIF(trim(uu.user_name), ''), NULLIF(trim(uu.email), '')) IS NOT NULL
+  ORDER BY uu.snapshot_at DESC
+  LIMIT 1
+) u ON true
 `;
 
 function istYmd(value) {
@@ -464,22 +491,41 @@ function rosterSignInEngagement(roster, fallback = {}) {
   };
 }
 
+function rosterUserRow(row) {
+  return {
+    user_id: row.user_id,
+    user_name: row.user_name,
+    email: row.email,
+    last_sign_in: row.last_sign_in,
+    ever_logged_in: row.ever_logged_in,
+    active_status: row.active_status,
+    open: 0,
+    closed: 0,
+    rejected: 0,
+    total: 0,
+  };
+}
+
 async function loadAppRoster(pool, environment, applicationId) {
   try {
-    const { rows } = await pool.query(APP_ROSTER_SQL, [environment, applicationId]);
-    return cleanMisUsers((rows || []).map((r) => ({
-      user_id: r.user_id,
-      user_name: r.user_name,
-      email: r.email,
-      last_sign_in: r.last_sign_in,
-      ever_logged_in: r.ever_logged_in,
-      active_status: r.active_status,
-      open: 0,
-      closed: 0,
-      rejected: 0,
-      total: 0,
-    })));
-  } catch {
+    const members = await pool.query(APP_ROLE_IDS_SQL, [environment, applicationId]);
+    const ids = [...new Set(
+      (members.rows || []).map((row) => String(row.user_id || '').trim()).filter(Boolean),
+    )];
+    if (!ids.length) return [];
+    const latest = await pool.query(APP_ROSTER_LATEST_SQL, [environment, ids]);
+    const byId = new Map((latest.rows || []).map((row) => [String(row.user_id), row]));
+    const missing = ids.filter((id) => {
+      const row = byId.get(id);
+      return !row || !resolvePersonDisplayName(row.user_name, row.email, id);
+    });
+    if (missing.length) {
+      const named = await pool.query(APP_ROSTER_NAMED_SQL, [environment, missing]);
+      for (const row of named.rows || []) byId.set(String(row.user_id), row);
+    }
+    return cleanMisUsers(ids.map((id) => rosterUserRow(byId.get(id) || { user_id: id, user_name: id })));
+  } catch (err) {
+    console.warn('[appDashboard] app roster failed:', err && err.message);
     return [];
   }
 }
