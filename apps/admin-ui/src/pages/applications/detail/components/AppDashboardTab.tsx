@@ -586,8 +586,6 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const inventoryReadyRef = useRef(false);
   const inventoryGenRef = useRef(0);
   const [fallbackAppUsers, setFallbackAppUsers] = useState<AppDashboardUser[]>([]);
-  /** Travel user filter: current APP_ROLE members from user management (one row per user id). */
-  const [travelRoleUsers, setTravelRoleUsers] = useState<AppDashboardUser[]>([]);
   /** Expense, Travel, Lead, IT Help Desk, Solar, and Procurement to Pay APP_ROLE totals from the workspace overview (filter = total, card = adopted). */
   const [rosterAppTotals, setRosterAppTotals] = useState<{ total: number; adopted: number; rate: number; today: number } | null>(null);
 
@@ -805,21 +803,6 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     const environment = (app.environment as 'production' | 'development') || 'production';
     void loadApplicationRoleUsers({ applicationId: appId, environment }).then((roster) => {
       if (!cancelled) setFallbackAppUsers(roster);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [app.environment, appId, appKind]);
-
-  useEffect(() => {
-    if (appKind !== 'travel' || !isBackendApiMode() || !appId) {
-      setTravelRoleUsers([]);
-      return;
-    }
-    let cancelled = false;
-    const environment = (app.environment as 'production' | 'development') || 'production';
-    void loadApplicationAppUsers({ applicationId: appId, environment }).then((roster) => {
-      if (!cancelled) setTravelRoleUsers(roster);
     });
     return () => {
       cancelled = true;
@@ -1553,32 +1536,27 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   ]);
 
   const travelRoleFilterUsers = useMemo(() => {
-    if (!travelMode) return [] as AppDashboardUser[];
-    const roster = emsRoleUsers(travelRoleUsers);
-    if (!roster.length) return [] as AppDashboardUser[];
-    if (company === 'all' && entity === 'all') return roster;
-    const stamped = stampAppUsersWithCompanyFromRecords(
-      roster,
-      stampedInventory.length ? stampedInventory : recordInventory,
-    );
-    if (company !== 'all') return stamped.filter((u) => userMatchesCompanyFilter(u, company));
-    return stamped;
-  }, [company, entity, recordInventory, stampedInventory, travelMode, travelRoleUsers]);
+    if (!travelMode || company !== 'all' || entity !== 'all') return [] as AppDashboardUser[];
+    return emsRoleUsers(data?.app_users || []);
+  }, [company, data?.app_users, entity, travelMode]);
 
   const userFilterOptions = useMemo(() => {
     if (isEmsLayout || leadMode || isPmLayout || itsmCompanyMode || travelMode || isSolarLayout || isP2pLayout) {
-      const filterPeople = travelMode && travelRoleFilterUsers.length ? travelRoleFilterUsers : userFilterPeople;
+      const travelUnscopedRole = travelMode && company === 'all' && entity === 'all' && travelRoleFilterUsers.length > 0;
+      const filterPeople = travelUnscopedRole ? travelRoleFilterUsers : userFilterPeople;
       const unique = emsRoleUsers(filterPeople)
         .map((u) => ({ id: String(u.user_id), label: String(u.user_name) }))
         .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
       const appTotal = Number(data?.metrics.total_users || 0);
       const rosterTotal = Number(rosterAppTotals?.total || 0);
       const unscopedRoster = (isEmsLayout || travelMode || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout || isPmLayout) && company === 'all' && entity === 'all';
-      const shown = unscopedRoster && rosterTotal > 0
-        ? rosterTotal
-        : unscopedRoster
-          ? Math.max(unique.length, appTotal)
-          : unique.length;
+      const shown = travelUnscopedRole
+        ? unique.length
+        : unscopedRoster && rosterTotal > 0
+          ? rosterTotal
+          : unscopedRoster
+            ? Math.max(unique.length, appTotal)
+            : unique.length;
       const base = [
         { id: 'all', label: shown ? `All Users (${shown})` : 'All Users' },
         ...unique,

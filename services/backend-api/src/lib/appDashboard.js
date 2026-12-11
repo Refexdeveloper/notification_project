@@ -394,30 +394,27 @@ WHERE rn = 1
 `;
 
 const APP_ROSTER_SQL = `
-WITH ranked AS (
-  SELECT
-    pu.user_id,
-    COALESCE(NULLIF(trim(u.user_name), ''), NULLIF(trim(u.email), ''), pu.user_id) AS user_name,
-    NULLIF(lower(trim(u.email)), '') AS email,
-    u.last_sign_in,
-    COALESCE(u.ever_logged_in, false) OR (u.last_sign_in IS NOT NULL) AS ever_logged_in,
-    u.active_status,
-    ROW_NUMBER() OVER (
-      PARTITION BY pu.user_id
-      ORDER BY u.last_sign_in DESC NULLS LAST, u.snapshot_at DESC
-    ) AS rn
-  FROM engagement_reporting.principal_user pu
-  LEFT JOIN engagement_reporting."user" u
-    ON u.environment = $1 AND u.user_id = pu.user_id
-  WHERE pu.environment = $1
-    AND pu.application_id = $2
-    AND pu.valid_to IS NULL
-    AND pu.principal_type = 'APP_ROLE'
-)
-SELECT user_id, user_name, email, last_sign_in, ever_logged_in, active_status
-FROM ranked
-WHERE rn = 1
-ORDER BY user_name
+SELECT DISTINCT ON (pu.user_id)
+  pu.user_id,
+  COALESCE(NULLIF(trim(u.user_name), ''), NULLIF(trim(u.email), ''), pu.user_id) AS user_name,
+  NULLIF(lower(trim(u.email)), '') AS email,
+  u.last_sign_in,
+  COALESCE(u.ever_logged_in, false) OR (u.last_sign_in IS NOT NULL) AS ever_logged_in,
+  u.active_status
+FROM engagement_reporting.principal_user pu
+LEFT JOIN LATERAL (
+  SELECT uu.user_name, uu.email, uu.last_sign_in, uu.ever_logged_in, uu.active_status
+  FROM engagement_reporting."user" uu
+  WHERE uu.environment = pu.environment
+    AND uu.user_id = pu.user_id
+  ORDER BY uu.last_sign_in DESC NULLS LAST, uu.snapshot_at DESC
+  LIMIT 1
+) u ON true
+WHERE pu.environment = $1
+  AND pu.application_id = $2
+  AND pu.valid_to IS NULL
+  AND pu.principal_type = 'APP_ROLE'
+ORDER BY pu.user_id
 `;
 
 function istYmd(value) {
