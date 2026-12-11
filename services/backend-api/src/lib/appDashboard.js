@@ -521,30 +521,16 @@ async function loadAppRoster(pool, environment, applicationId) {
       (members.rows || []).map((row) => String(row.user_id || '').trim()).filter(Boolean),
     )];
     if (!ids.length) {
-      const probe = await pool.query(
-        `SELECT environment, application_id, principal_type,
-                (valid_to IS NULL) AS is_current,
-                count(DISTINCT user_id)::int AS users
-         FROM engagement_reporting.principal_user
-         WHERE application_id = $1
-            OR application_id ILIKE '%travel%'
-            OR application_id ILIKE '%expense%'
-         GROUP BY 1, 2, 3, 4
-         ORDER BY users DESC
-         LIMIT 20`,
-        [applicationId],
-      );
-      console.warn('[appDashboard] app roster probe', environment, applicationId, JSON.stringify(probe.rows || []));
-      const hit = (probe.rows || []).find((row) => row.is_current
-        && String(row.principal_type || '').toUpperCase() === 'APP_ROLE'
-        && Number(row.users) > 0
-        && String(row.environment || '').toLowerCase() === String(environment || '').toLowerCase());
-      if (!hit) return [];
-      const again = await pool.query(APP_ROLE_IDS_SQL, [hit.environment, hit.application_id]);
-      ids = [...new Set(
-        (again.rows || []).map((row) => String(row.user_id || '').trim()).filter(Boolean),
-      )];
-      if (!ids.length) return [];
+      const cached = await loadApplicationEngagementCache(pool, environment, applicationId);
+      const items = Array.isArray(cached?.items) ? cached.items : [];
+      return cleanMisUsers(items.map((item) => rosterUserRow({
+        user_id: item.user_id,
+        user_name: item.user_name || item.name,
+        email: item.email,
+        last_sign_in: item.last_sign_in,
+        ever_logged_in: item.ever_logged_in,
+        active_status: item.active_status,
+      })));
     }
     const latest = await pool.query(APP_ROSTER_LATEST_SQL, [environment, ids]);
     const byId = new Map((latest.rows || []).map((row) => [String(row.user_id), row]));
