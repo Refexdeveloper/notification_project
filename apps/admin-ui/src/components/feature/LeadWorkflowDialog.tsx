@@ -11,11 +11,13 @@ import {
   leadWorkflowHeadline,
   type LeadWorkflowStep,
 } from '@/lib/leadWorkflow';
-import { stampWorkflowTimeline, workflowRequestClock } from '@/lib/workflowTimeline';
-import { WorkflowStatusHeading, WorkflowStepClock } from '@/components/feature/WorkflowStepClock';
+import { presentWorkflowTrail, stampWorkflowTimeline, workflowRequestClock, type WorkflowTrailEvent } from '@/lib/workflowTimeline';
+import { WorkflowStatusHeading } from '@/components/feature/WorkflowStepClock';
+import { WorkflowTrail } from '@/components/feature/WorkflowTrail';
 
 type ApiWorkflow = {
   workflow?: Array<{ name?: string; assignee?: string; status?: string; state?: string }>;
+  events?: WorkflowTrailEvent[];
 };
 
 type Props = {
@@ -67,6 +69,7 @@ function stepTone(step: LeadWorkflowStep): { dot: string; text: string } {
 
 export default function LeadWorkflowDialog({ row, onClose }: Props) {
   const [apiSteps, setApiSteps] = useState<ApiWorkflow['workflow'] | null>(null);
+  const [events, setEvents] = useState<WorkflowTrailEvent[] | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -76,6 +79,7 @@ export default function LeadWorkflowDialog({ row, onClose }: Props) {
     let cancelled = false;
     setLoading(true);
     setApiSteps(null);
+    setEvents(null);
     const params = new URLSearchParams({ environment: 'production' });
     const processId = String(row.process_id || 'Lead_tracker_1_A00').trim();
     if (/^[A-Za-z0-9_]+$/.test(processId)) params.set('process_id', processId);
@@ -86,6 +90,7 @@ export default function LeadWorkflowDialog({ row, onClose }: Props) {
     ).then((res) => {
       if (cancelled) return;
       setApiSteps(res.ok && res.data?.workflow?.length ? res.data.workflow : null);
+      setEvents(res.ok && res.data?.events?.length ? res.data.events : null);
       setLoading(false);
     });
     return () => {
@@ -106,16 +111,14 @@ export default function LeadWorkflowDialog({ row, onClose }: Props) {
     () => (row ? stampWorkflowTimeline(buildLeadWorkflow(row, apiSteps), row, apiSteps) : []),
     [row, apiSteps],
   );
+  const trail = useMemo(() => presentWorkflowTrail(apiSteps, events, steps), [apiSteps, events, steps]);
   const clock = row ? workflowRequestClock(row) : { opened: '', closed: '', aging: '' };
   const headline = row ? leadWorkflowHeadline(row, steps) : '';
 
   if (!row) return null;
 
   const title = fieldValue(row.request_id || row.subject || 'Lead');
-  const website = fieldValue(row.website || row.website_name);
   const fields = detailFields(row);
-  const startStep = steps[0];
-  const branchSteps = steps.slice(1);
 
   const dialog = (
     <div className="fixed inset-0 z-[9999] flex items-start justify-center overflow-y-auto bg-slate-900/35 p-4 sm:p-8" role="dialog" aria-modal="true" aria-label={`Workflow status for ${title}`}>
@@ -150,37 +153,7 @@ export default function LeadWorkflowDialog({ row, onClose }: Props) {
               Loading workflow…
             </div>
           ) : (
-            <div className="overflow-x-auto pb-2">
-              <div className="flex min-w-max items-start gap-4 px-2">
-                {startStep ? (
-                  <div className="flex w-[7.5rem] shrink-0 flex-col items-center text-center">
-                    <span className={`h-3.5 w-3.5 rounded-full border-2 ${stepTone(startStep).dot}`} />
-                    <p className="mt-3 text-xs font-semibold leading-snug text-slate-800">{startStep.name}</p>
-                    {startStep.assignee ? <p className="mt-1 text-[11px] leading-snug text-slate-500">{startStep.assignee}</p> : null}
-                    <p className={`mt-1 text-[11px] font-medium ${stepTone(startStep).text}`}>{startStep.status}</p>
-                    <WorkflowStepClock at={startStep.at} aging={startStep.aging} />
-                  </div>
-                ) : null}
-                <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-                  <p className="mb-3 text-xs font-semibold uppercase tracking-[0.08em] text-slate-500">{website}</p>
-                  <div className="relative flex gap-1">
-                    <div className="absolute left-8 right-8 top-[7px] h-px bg-slate-200" />
-                    {branchSteps.map((step) => {
-                      const tone = stepTone(step);
-                      return (
-                        <div key={step.name} className="relative z-10 flex w-[7.5rem] shrink-0 flex-col items-center text-center">
-                          <span className={`h-3.5 w-3.5 rounded-full border-2 ${tone.dot}`} />
-                          <p className="mt-3 text-xs font-semibold leading-snug text-slate-800">{step.name}</p>
-                          {step.assignee ? <p className="mt-1 text-[11px] leading-snug text-slate-500">{step.assignee}</p> : null}
-                          <p className={`mt-1 text-[11px] font-medium ${tone.text}`}>{step.status}</p>
-                          <WorkflowStepClock at={step.at} aging={step.aging} />
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            </div>
+            <WorkflowTrail steps={trail} />
           )}
 
           <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">

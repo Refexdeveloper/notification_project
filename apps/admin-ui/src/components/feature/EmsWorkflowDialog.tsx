@@ -11,11 +11,13 @@ import {
   emsWorkflowHeadline,
   type EmsWorkflowStep,
 } from '@/lib/emsWorkflow';
-import { stampWorkflowTimeline, workflowRequestClock } from '@/lib/workflowTimeline';
-import { WorkflowStatusHeading, WorkflowStepClock } from '@/components/feature/WorkflowStepClock';
+import { presentWorkflowTrail, stampWorkflowTimeline, workflowRequestClock, type WorkflowTrailEvent } from '@/lib/workflowTimeline';
+import { WorkflowStatusHeading } from '@/components/feature/WorkflowStepClock';
+import { WorkflowTrail } from '@/components/feature/WorkflowTrail';
 
 type ApiWorkflow = {
   workflow?: Array<{ name?: string; assignee?: string; status?: string; state?: string }>;
+  events?: WorkflowTrailEvent[];
 };
 
 type Props = {
@@ -70,6 +72,7 @@ function stepTone(step: EmsWorkflowStep): { dot: string; text: string } {
 
 export default function EmsWorkflowDialog({ row, onClose }: Props) {
   const [apiSteps, setApiSteps] = useState<ApiWorkflow['workflow'] | null>(null);
+  const [events, setEvents] = useState<WorkflowTrailEvent[] | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -79,6 +82,7 @@ export default function EmsWorkflowDialog({ row, onClose }: Props) {
     let cancelled = false;
     setLoading(true);
     setApiSteps(null);
+    setEvents(null);
     const params = new URLSearchParams({ environment: 'production' });
     const processId = String(row.process_id || 'Travel_Expense_A00').trim();
     if (/^[A-Za-z0-9_]+$/.test(processId)) params.set('process_id', processId);
@@ -89,6 +93,7 @@ export default function EmsWorkflowDialog({ row, onClose }: Props) {
     ).then((res) => {
       if (cancelled) return;
       setApiSteps(res.ok && res.data?.workflow?.length ? res.data.workflow : null);
+      setEvents(res.ok && res.data?.events?.length ? res.data.events : null);
       setLoading(false);
     });
     return () => {
@@ -109,6 +114,7 @@ export default function EmsWorkflowDialog({ row, onClose }: Props) {
     () => (row ? stampWorkflowTimeline(buildEmsWorkflow(row, apiSteps), row, apiSteps) : []),
     [row, apiSteps],
   );
+  const trail = useMemo(() => presentWorkflowTrail(apiSteps, events, steps), [apiSteps, events, steps]);
   const headline = row ? emsWorkflowHeadline(row, steps) : '';
   const clock = row ? workflowRequestClock(row) : { opened: '', closed: '', aging: '' };
 
@@ -150,23 +156,7 @@ export default function EmsWorkflowDialog({ row, onClose }: Props) {
               Loading workflow…
             </div>
           ) : (
-            <div className="overflow-x-auto pb-2">
-              <div className="relative flex min-w-max gap-1 px-2">
-                <div className="absolute left-8 right-8 top-[7px] h-px bg-slate-200" />
-                {steps.map((step) => {
-                  const tone = stepTone(step);
-                  return (
-                    <div key={step.name} className="relative z-10 flex w-[7.5rem] shrink-0 flex-col items-center text-center">
-                      <span className={`h-3.5 w-3.5 rounded-full border-2 ${tone.dot}`} />
-                      <p className="mt-3 text-xs font-semibold leading-snug text-slate-800">{step.name}</p>
-                      {step.assignee ? <p className="mt-1 text-[11px] leading-snug text-slate-500">{step.assignee}</p> : null}
-                      <p className={`mt-1 text-[11px] font-medium ${tone.text}`}>{step.status}</p>
-                      <WorkflowStepClock at={step.at} aging={step.aging} />
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+            <WorkflowTrail steps={trail} />
           )}
 
           <div className="mt-6 grid grid-cols-2 gap-3 md:grid-cols-4">

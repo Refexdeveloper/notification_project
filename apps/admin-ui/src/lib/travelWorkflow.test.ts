@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AppRecordRow } from '@/services/appRecordsApi';
 import { buildTravelWorkflow, travelAgingLabel } from './travelWorkflow';
+import { presentWorkflowTrail } from './workflowTimeline';
 
 const NOW = new Date('2026-12-14T04:42:00Z');
 
@@ -46,5 +47,26 @@ describe('travel workflow timeline', () => {
     expect(desk?.aging).toBe('1 day');
     expect(booked?.at).toBe('2026-12-13T10:00:00Z');
     expect(booked?.aging).toBe('0 days');
+  });
+});
+
+describe('workflow trail', () => {
+  it('keeps skipped steps blank and shows the person and time on completed steps', () => {
+    const trail = presentWorkflowTrail(
+      [
+        { name: 'Start', assignee: 'Vishesh H Mehta', status: 'Completed', state: 'done' },
+        { name: 'Travel Desk - Shares Booking Options', assignee: 'Desk', status: 'Skipped', state: 'done' },
+        { name: 'Manager - Cost Approval', assignee: 'Queue', status: 'Completed', state: 'done' },
+      ],
+      [
+        { step: 'Request raised', actor: 'Vishesh H Mehta', at: '2026-12-12T16:36:00Z' },
+        { step: 'Manager - Cost Approval', actor: 'Dinesh Agarwal', at: '2026-12-12T16:55:00Z' },
+      ],
+      [],
+    );
+    expect(trail[0]).toMatchObject({ status: 'Completed', assignee: 'Vishesh H Mehta', at: '2026-12-12T16:36:00Z' });
+    expect(trail[1]).toMatchObject({ status: 'Skipped', state: 'skipped', assignee: '' });
+    expect(trail[1].at).toBeUndefined();
+    expect(trail[2]).toMatchObject({ assignee: 'Dinesh Agarwal', at: '2026-12-12T16:55:00Z' });
   });
 });
