@@ -13,6 +13,8 @@ import {
   type P2pInsight,
   type P2pWorkflowStep,
 } from '@/lib/p2pWorkflow';
+import { stampWorkflowTimeline, workflowRequestClock } from '@/lib/workflowTimeline';
+import { WorkflowStatusHeading, WorkflowStepClock } from '@/components/feature/WorkflowStepClock';
 
 type Props = {
   row: AppRecordRow | null;
@@ -102,7 +104,11 @@ export default function P2pWorkflowDialog({ row, onClose }: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, [row, onClose]);
 
-  const steps = useMemo(() => (row ? buildP2pWorkflow(row, insight) : []), [row, insight]);
+  const steps = useMemo(
+    () => (row ? stampWorkflowTimeline(buildP2pWorkflow(row, insight), row, null) : []),
+    [row, insight],
+  );
+  const clock = row ? workflowRequestClock(row) : { opened: '', closed: '', aging: '' };
   const headline = row ? p2pWorkflowHeadline(row, steps) : '';
 
   if (!row) return null;
@@ -130,10 +136,13 @@ export default function P2pWorkflowDialog({ row, onClose }: Props) {
         </div>
 
         <div className="px-5 py-5">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <h3 className="text-sm font-semibold text-slate-800">Workflow status</h3>
-            <span className={`text-sm font-semibold ${/rejected|cancelled|returned/i.test(headline) ? 'text-rose-600' : 'text-[#0F766E]'}`}>{headline}</span>
-          </div>
+          <WorkflowStatusHeading
+            opened={clock.opened}
+            closed={clock.closed}
+            aging={clock.aging}
+            headline={headline}
+            headlineClassName={/rejected|cancelled|returned/i.test(headline) ? 'text-rose-600' : 'text-[#0F766E]'}
+          />
           {loading ? (
             <div className="flex items-center gap-2 py-6 text-sm text-slate-500">
               <Loader2 className="h-4 w-4 animate-spin text-[#0F766E]" />
@@ -151,6 +160,7 @@ export default function P2pWorkflowDialog({ row, onClose }: Props) {
                       <p className="mt-3 text-xs font-semibold leading-snug text-slate-800">{step.name}</p>
                       {step.assignee ? <p className="mt-1 text-[11px] leading-snug text-slate-500">{step.assignee}</p> : null}
                       <p className={`mt-1 text-[11px] font-medium ${tone.text}`}>{step.status}</p>
+                      <WorkflowStepClock at={step.at} aging={step.aging} />
                     </div>
                   );
                 })}

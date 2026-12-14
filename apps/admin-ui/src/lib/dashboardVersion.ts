@@ -2,6 +2,7 @@
 export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'Every dashboard: workflow status shows the request timeline and aging in IST calendar days.',
   'Travel Management: the Users card opens the user usage report. Other cards close it. Show open tasks lists each request with its step, name, and overdue time.',
   'IT Help Desk: the Users card opens the user usage report. Other cards close it. Show open tasks lists each ticket with its step, name, and overdue time.',
   'Solar Expense: the Users card opens the user usage report. Other cards close it. Show open tasks lists each claim with its step, name, and overdue time.',

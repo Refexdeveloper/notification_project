@@ -11,6 +11,8 @@ import {
   leadWorkflowHeadline,
   type LeadWorkflowStep,
 } from '@/lib/leadWorkflow';
+import { stampWorkflowTimeline, workflowRequestClock } from '@/lib/workflowTimeline';
+import { WorkflowStatusHeading, WorkflowStepClock } from '@/components/feature/WorkflowStepClock';
 
 type ApiWorkflow = {
   workflow?: Array<{ name?: string; assignee?: string; status?: string; state?: string }>;
@@ -100,7 +102,11 @@ export default function LeadWorkflowDialog({ row, onClose }: Props) {
     return () => window.removeEventListener('keydown', onKey);
   }, [row, onClose]);
 
-  const steps = useMemo(() => (row ? buildLeadWorkflow(row, apiSteps) : []), [row, apiSteps]);
+  const steps = useMemo(
+    () => (row ? stampWorkflowTimeline(buildLeadWorkflow(row, apiSteps), row, apiSteps) : []),
+    [row, apiSteps],
+  );
+  const clock = row ? workflowRequestClock(row) : { opened: '', closed: '', aging: '' };
   const headline = row ? leadWorkflowHeadline(row, steps) : '';
 
   if (!row) return null;
@@ -131,10 +137,13 @@ export default function LeadWorkflowDialog({ row, onClose }: Props) {
         </div>
 
         <div className="px-5 py-5">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <h3 className="text-sm font-semibold text-slate-800">Workflow status</h3>
-            <span className={`text-sm font-semibold ${/rejected|withdrawn/i.test(headline) ? 'text-rose-600' : 'text-[#0F766E]'}`}>{headline}</span>
-          </div>
+          <WorkflowStatusHeading
+            opened={clock.opened}
+            closed={clock.closed}
+            aging={clock.aging}
+            headline={headline}
+            headlineClassName={/rejected|withdrawn/i.test(headline) ? 'text-rose-600' : 'text-[#0F766E]'}
+          />
           {loading ? (
             <div className="flex items-center gap-2 py-6 text-sm text-slate-500">
               <Loader2 className="h-4 w-4 animate-spin text-[#0F766E]" />
@@ -149,6 +158,7 @@ export default function LeadWorkflowDialog({ row, onClose }: Props) {
                     <p className="mt-3 text-xs font-semibold leading-snug text-slate-800">{startStep.name}</p>
                     {startStep.assignee ? <p className="mt-1 text-[11px] leading-snug text-slate-500">{startStep.assignee}</p> : null}
                     <p className={`mt-1 text-[11px] font-medium ${stepTone(startStep).text}`}>{startStep.status}</p>
+                    <WorkflowStepClock at={startStep.at} aging={startStep.aging} />
                   </div>
                 ) : null}
                 <div className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
@@ -163,6 +173,7 @@ export default function LeadWorkflowDialog({ row, onClose }: Props) {
                           <p className="mt-3 text-xs font-semibold leading-snug text-slate-800">{step.name}</p>
                           {step.assignee ? <p className="mt-1 text-[11px] leading-snug text-slate-500">{step.assignee}</p> : null}
                           <p className={`mt-1 text-[11px] font-medium ${tone.text}`}>{step.status}</p>
+                          <WorkflowStepClock at={step.at} aging={step.aging} />
                         </div>
                       );
                     })}

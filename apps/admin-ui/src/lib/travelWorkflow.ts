@@ -1,13 +1,26 @@
 import type { AppRecordRow } from '@/services/appRecordsApi';
 import { isTravelAdvanceProcess, isTravelExpenseProcess } from '@/lib/travelRecordDisplay';
+import { stampWorkflowTimeline, workflowAgingLabel, type WorkflowTimelineApiStep } from '@/lib/workflowTimeline';
+
+export const travelAgingLabel = workflowAgingLabel;
 
 export type TravelWorkflowState = 'done' | 'current' | 'upcoming';
+
+export type TravelWorkflowApiStep = WorkflowTimelineApiStep & {
+  assignee?: string;
+  status?: string;
+  state?: string;
+};
 
 export type TravelWorkflowStep = {
   name: string;
   assignee: string;
   status: string;
   state: TravelWorkflowState;
+  /** When this step was reached, when the request was raised, or when it closed. */
+  at?: string;
+  /** IST calendar days from the previous known time, or from the request date for the current step. */
+  aging?: string;
 };
 
 /** Kissflow Travel Booking path, in form order. Assignees stay on the request, not this list. */
@@ -94,7 +107,8 @@ export function travelWorkflowHeadline(row: AppRecordRow, steps: TravelWorkflowS
  */
 export function buildTravelWorkflow(
   row: AppRecordRow,
-  apiSteps?: Array<{ name?: string; assignee?: string; status?: string; state?: string }> | null,
+  apiSteps?: TravelWorkflowApiStep[] | null,
+  now: Date = new Date(),
 ): TravelWorkflowStep[] {
   const fromApi = (apiSteps || [])
     .map((step) => ({
@@ -143,7 +157,7 @@ export function buildTravelWorkflow(
   const requestor = String(row.requested_by || '').trim();
   const assignee = String(row.assigned_to || '').trim();
 
-  return names.map((name, index) => {
+  const plain = names.map((name, index) => {
     let state: TravelWorkflowState = 'upcoming';
     let stepStatus = 'Not started';
     if (draft && index === 0) {
@@ -173,6 +187,12 @@ export function buildTravelWorkflow(
       || (index === 0 ? requestor : '')
       || (state === 'current' ? assignee : '')
       || (name.toLowerCase() === 'completed' && finished ? requestor : '');
-    return { name, assignee: who, status: stepStatus, state };
+    return {
+      name,
+      assignee: who,
+      status: stepStatus,
+      state,
+    };
   });
+  return stampWorkflowTimeline(plain, row, apiSteps, now);
 }
