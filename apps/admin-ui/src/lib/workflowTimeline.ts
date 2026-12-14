@@ -123,25 +123,63 @@ function trailState(status: string, state: string): WorkflowTrailStep['state'] {
   return 'upcoming';
 }
 
-function eventForStep(name: string, events: WorkflowTrailEvent[]): { at: string; actor: string } {
-  const lower = name.toLowerCase();
-  const names = lower === 'start'
-    ? ['start', 'request raised', 'submitted']
-    : lower === 'completed'
-      ? ['completed', 'request completed']
-      : [lower];
-  const matches = events.filter((event) => names.includes(String(event.step || '').trim().toLowerCase()));
+function foldStepName(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '');
+}
+
+const START_KEYS = new Set(['start', 'requestraised', 'submitted']);
+const END_KEYS = new Set(['completed', 'requestcompleted', 'requestrejected', 'requestwithdrawn']);
+const HIDDEN_KEYS = new Set(['activityinstance', 'workflowstep']);
+
+function sameStep(left: string, right: string): boolean {
+  const a = foldStepName(left);
+  const b = foldStepName(right);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (START_KEYS.has(a) && START_KEYS.has(b)) return true;
+  if (END_KEYS.has(a) && END_KEYS.has(b)) return true;
+  return false;
+}
+
+function eventForStep(name: string, events: WorkflowTrailEvent[]): { at: string; actor: string; status: string } {
+  const matches = events.filter((event) => sameStep(name, String(event.step || '')));
   const timed = matches.filter((event) => String(event.at || '').trim());
   const pick = timed[timed.length - 1] || matches[matches.length - 1];
   return {
     at: String(pick?.at || '').trim(),
     actor: String(pick?.actor || pick?.assigned_to || '').trim(),
+    status: String(pick?.status || '').trim(),
+  };
+}
+
+function toTrailStep(
+  name: string,
+  status: string,
+  stateHint: string,
+  assigneeHint: string,
+  stampedAt: string,
+  fromEvent: { at: string; actor: string; status: string },
+): WorkflowTrailStep | null {
+  const cleanName = name.trim();
+  if (!cleanName || HIDDEN_KEYS.has(foldStepName(cleanName))) return null;
+  const statusText = /skip/i.test(fromEvent.status) ? 'Skipped' : (status.trim() || fromEvent.status || 'Not started');
+  const state = trailState(statusText, stateHint);
+  const at = state === 'skipped' ? '' : (fromEvent.at || stampedAt);
+  const assignee = state === 'skipped' || state === 'upcoming'
+    ? ''
+    : (fromEvent.actor || assigneeHint.trim());
+  return {
+    name: cleanName,
+    assignee,
+    status: state === 'skipped' ? 'Skipped' : statusText,
+    state,
+    ...(at ? { at } : {}),
   };
 }
 
 /**
- * Vertical workflow trail. Kissflow's own step status wins, including Skipped.
- * The person and time come from the timeline event for that step.
+ * Horizontal workflow stepper. Kissflow's own step status wins, including Skipped.
+ * Each step keeps the person and the time from the timeline event.
  */
 export function presentWorkflowTrail(
   apiSteps: Array<{ name?: string; assignee?: string; status?: string; state?: string; at?: string; acted_at?: string }> | null | undefined,
@@ -149,24 +187,27 @@ export function presentWorkflowTrail(
   fallback: Array<{ name: string; assignee?: string; status: string; state: string; at?: string }>,
 ): WorkflowTrailStep[] {
   const source = apiSteps && apiSteps.length ? apiSteps : fallback;
-  return source
-    .map((step) => {
-      const name = String(step.name || '').trim();
-      const status = String(step.status || '').trim() || 'Not started';
-      const state = trailState(status, String(step.state || ''));
-      const fromEvent = eventForStep(name, events || []);
-      const stamped = String(step.at || step.acted_at || '').trim();
-      const at = state === 'skipped' ? '' : (fromEvent.at || stamped);
-      const assignee = state === 'skipped' || state === 'upcoming'
-        ? ''
-        : (fromEvent.actor || String(step.assignee || '').trim());
-      return {
-        name,
-        assignee,
-        status: state === 'skipped' ? 'Skipped' : status,
-        state,
-        ...(at ? { at } : {}),
-      };
-    })
-    .filter((step) => step.name && !/^workflow step$/i.test(step.name));
+  const timeline = events || [];
+  const steps = source
+    .map((step) => toTrailStep(
+      String(step.name || ''),
+      String(step.status || ''),
+      String(step.state || ''),
+      String(step.assignee || ''),
+      String(step.at || step.acted_at || ''),
+      eventForStep(String(step.name || ''), timeline),
+    ))
+    .filter((step): step is WorkflowTrailStep => Boolean(step));
+
+  for (const event of timeline) {
+    const name = String(event.step || '').trim();
+    if (!name || steps.some((step) => sameStep(step.name, name))) continue;
+    const added = toTrailStep(name, String(event.status || ''), '', String(event.actor || event.assigned_to || ''), String(event.at || ''), {
+      at: String(event.at || '').trim(),
+      actor: String(event.actor || event.assigned_to || '').trim(),
+      status: String(event.status || '').trim(),
+    });
+    if (added) steps.push(added);
+  }
+  return steps;
 }

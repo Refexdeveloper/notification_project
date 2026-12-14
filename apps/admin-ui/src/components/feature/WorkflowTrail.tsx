@@ -76,16 +76,16 @@ export function WorkflowTrail({ steps }: { steps: WorkflowTrailStep[] }) {
           const when = step.at ? trailWhen(step.at) : '';
           const tone = step.assignee ? avatarTone(step.assignee) : null;
           return (
-            <li key={`${step.name}-${index}`} className="relative z-10 flex w-[11.5rem] shrink-0 flex-col items-center px-1 text-center">
+            <li key={`${step.name}-${index}`} className="relative z-10 flex w-[14rem] shrink-0 flex-col items-center px-2 text-center">
               <StepMark step={step} />
               <p className="mt-3 text-xs font-semibold leading-snug text-slate-800">{step.name}</p>
               <span className={`mt-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${pillClass(step)}`}>{step.status}</span>
               {step.assignee ? (
-                <span className="mt-2 inline-flex max-w-full items-center justify-center gap-1.5 text-[11px] leading-snug text-slate-600">
-                  <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold ${tone?.bg} ${tone?.text}`}>
+                <span className="mt-2 inline-flex max-w-full items-start justify-center gap-1.5 text-[11px] leading-snug text-slate-600">
+                  <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold ${tone?.bg} ${tone?.text}`}>
                     {initials(step.assignee)}
                   </span>
-                  <span className="truncate">{step.assignee}</span>
+                  <span className="text-left">{step.assignee}</span>
                 </span>
               ) : null}
               {when ? <p className="mt-0.5 text-[11px] leading-snug text-slate-400">{when}</p> : null}

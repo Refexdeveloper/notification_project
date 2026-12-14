@@ -69,4 +69,20 @@ describe('workflow trail', () => {
     expect(trail[1].at).toBeUndefined();
     expect(trail[2]).toMatchObject({ assignee: 'Dinesh Agarwal', at: '2026-12-12T16:55:00Z' });
   });
+
+  it('keeps a skipped activity and a later step that the summary missed', () => {
+    const trail = presentWorkflowTrail(
+      [
+        { name: 'Manager - Cost Approval', status: 'Completed', state: 'done' },
+      ],
+      [
+        { step: 'Manager Cost Approval', status: 'Skipped' },
+        { step: 'Boarding Pass', actor: 'Praveen V', at: '2026-12-12T17:08:00Z', status: 'Completed' },
+      ],
+      [],
+    );
+    expect(trail[0]).toMatchObject({ name: 'Manager - Cost Approval', status: 'Skipped', assignee: '' });
+    expect(trail[0].at).toBeUndefined();
+    expect(trail[1]).toMatchObject({ name: 'Boarding Pass', assignee: 'Praveen V', status: 'Completed', at: '2026-12-12T17:08:00Z' });
+  });
 });
