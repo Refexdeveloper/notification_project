@@ -113,7 +113,7 @@ export default function PmWorkflowDialog({ row, onClose }: Props) {
     () => (row ? stampWorkflowTimeline(buildPmWorkflow(row, apiSteps), row, apiSteps) : []),
     [row, apiSteps],
   );
-  const trail = useMemo(() => presentWorkflowTrail(apiSteps, events, steps), [apiSteps, events, steps]);
+  const trail = useMemo(() => presentWorkflowTrail(apiSteps, events, steps, row), [apiSteps, events, steps, row]);
   const percent = pmWorkflowPercent(steps);
   const clock = row ? workflowRequestClock(row) : { opened: '', closed: '', aging: '' };
 

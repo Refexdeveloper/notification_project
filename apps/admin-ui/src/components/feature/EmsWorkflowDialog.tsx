@@ -114,7 +114,7 @@ export default function EmsWorkflowDialog({ row, onClose }: Props) {
     () => (row ? stampWorkflowTimeline(buildEmsWorkflow(row, apiSteps), row, apiSteps) : []),
     [row, apiSteps],
   );
-  const trail = useMemo(() => presentWorkflowTrail(apiSteps, events, steps), [apiSteps, events, steps]);
+  const trail = useMemo(() => presentWorkflowTrail(apiSteps, events, steps, row), [apiSteps, events, steps, row]);
   const headline = row ? emsWorkflowHeadline(row, steps) : '';
   const clock = row ? workflowRequestClock(row) : { opened: '', closed: '', aging: '' };
 

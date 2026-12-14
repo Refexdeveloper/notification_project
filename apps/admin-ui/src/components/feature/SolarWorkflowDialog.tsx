@@ -112,7 +112,7 @@ export default function SolarWorkflowDialog({ row, onClose }: Props) {
     () => (row ? stampWorkflowTimeline(buildSolarWorkflow(row, apiSteps), row, apiSteps) : []),
     [row, apiSteps],
   );
-  const trail = useMemo(() => presentWorkflowTrail(apiSteps, events, steps), [apiSteps, events, steps]);
+  const trail = useMemo(() => presentWorkflowTrail(apiSteps, events, steps, row), [apiSteps, events, steps, row]);
   const clock = row ? workflowRequestClock(row) : { opened: '', closed: '', aging: '' };
   const headline = row ? solarWorkflowHeadline(row, steps) : '';
 

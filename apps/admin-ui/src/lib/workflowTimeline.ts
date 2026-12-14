@@ -114,6 +114,8 @@ export type WorkflowTrailStep = {
   status: string;
   state: 'done' | 'current' | 'upcoming' | 'skipped';
   at?: string;
+  /** IST calendar days from the previous step time, or from the request date. */
+  aging?: string;
 };
 
 function trailState(status: string, state: string): WorkflowTrailStep['state'] {
@@ -177,14 +179,32 @@ function toTrailStep(
   };
 }
 
+function applyStepAging(
+  steps: WorkflowTrailStep[],
+  opened: string,
+  closed: string,
+  now: Date,
+): WorkflowTrailStep[] {
+  let previous = opened;
+  return steps.map((step) => {
+    if (step.state === 'skipped' || step.state === 'upcoming') return step;
+    const end = step.at || (step.state === 'current' ? (closed || now) : '');
+    if (!end) return step;
+    const aging = workflowAgingLabel(previous || opened, end);
+    if (step.at) previous = step.at;
+    return aging ? { ...step, aging } : step;
+  });
+}
+
 /**
  * Horizontal workflow stepper. Kissflow's own step status wins, including Skipped.
- * Each step keeps the person and the time from the timeline event.
+ * Each step keeps the person, the time, and the IST aging from the previous step.
  */
 export function presentWorkflowTrail(
   apiSteps: Array<{ name?: string; assignee?: string; status?: string; state?: string; at?: string; acted_at?: string }> | null | undefined,
   events: WorkflowTrailEvent[] | null | undefined,
   fallback: Array<{ name: string; assignee?: string; status: string; state: string; at?: string }>,
+  row?: { created_at?: unknown; expense_date?: unknown; closed_at?: unknown } | null,
 ): WorkflowTrailStep[] {
   const source = apiSteps && apiSteps.length ? apiSteps : fallback;
   const timeline = events || [];
@@ -209,5 +229,7 @@ export function presentWorkflowTrail(
     });
     if (added) steps.push(added);
   }
-  return steps;
+  const opened = String(row?.created_at || row?.expense_date || '').trim();
+  const closed = String(row?.closed_at || '').trim();
+  return applyStepAging(steps, opened, closed, new Date());
 }

@@ -85,4 +85,23 @@ describe('workflow trail', () => {
     expect(trail[0].at).toBeUndefined();
     expect(trail[1]).toMatchObject({ name: 'Boarding Pass', assignee: 'Praveen V', status: 'Completed', at: '2026-12-12T17:08:00Z' });
   });
+
+  it('counts aging in IST calendar days from the previous step', () => {
+    const trail = presentWorkflowTrail(
+      [
+        { name: 'Start', status: 'Completed', state: 'done' },
+        { name: 'Manager - Cost Approval', status: 'Completed', state: 'done' },
+        { name: 'Travel Desk - Shares Booking Options', status: 'Skipped', state: 'done' },
+      ],
+      [
+        { step: 'Request raised', actor: 'Vishesh H Mehta', at: '2026-12-12T16:36:00Z' },
+        { step: 'Manager - Cost Approval', actor: 'Dinesh Agarwal', at: '2026-12-13T16:55:00Z' },
+      ],
+      [],
+      { created_at: '2026-12-12T16:36:00Z' },
+    );
+    expect(trail[0].aging).toBe('0 days');
+    expect(trail[1].aging).toBe('1 day');
+    expect(trail[2].aging).toBeUndefined();
+  });
 });

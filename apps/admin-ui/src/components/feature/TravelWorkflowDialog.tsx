@@ -106,7 +106,7 @@ export default function TravelWorkflowDialog({ row, onClose }: Props) {
   }, [row, onClose]);
 
   const steps = useMemo(() => (row ? buildTravelWorkflow(row, apiSteps) : []), [row, apiSteps]);
-  const trail = useMemo(() => presentWorkflowTrail(apiSteps, events, steps), [apiSteps, events, steps]);
+  const trail = useMemo(() => presentWorkflowTrail(apiSteps, events, steps, row), [apiSteps, events, steps, row]);
   const headline = row ? travelWorkflowHeadline(row, steps) : '';
   const clock = row ? workflowRequestClock(row) : { opened: '', closed: '', aging: '' };
 

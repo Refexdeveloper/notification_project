@@ -141,7 +141,7 @@ export default function P2pWorkflowDialog({ row, onClose }: Props) {
     () => (row ? stampWorkflowTimeline(buildP2pWorkflow(row, insight), row, apiSteps) : []),
     [row, insight, apiSteps],
   );
-  const trail = useMemo(() => presentWorkflowTrail(apiSteps, events, steps), [apiSteps, events, steps]);
+  const trail = useMemo(() => presentWorkflowTrail(apiSteps, events, steps, row), [apiSteps, events, steps, row]);
   const clock = row ? workflowRequestClock(row) : { opened: '', closed: '', aging: '' };
   const headline = row ? p2pWorkflowHeadline(row, steps) : '';
 

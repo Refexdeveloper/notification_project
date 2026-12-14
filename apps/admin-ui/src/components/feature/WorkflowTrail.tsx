@@ -89,6 +89,7 @@ export function WorkflowTrail({ steps }: { steps: WorkflowTrailStep[] }) {
                 </span>
               ) : null}
               {when ? <p className="mt-0.5 text-[11px] leading-snug text-slate-400">{when}</p> : null}
+              {step.aging ? <p className="mt-0.5 text-[11px] font-medium text-slate-600">Aging {step.aging}</p> : null}
             </li>
           );
         })}
