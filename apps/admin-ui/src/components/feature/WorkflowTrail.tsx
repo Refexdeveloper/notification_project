@@ -69,38 +69,30 @@ function StepMark({ step }: { step: WorkflowTrailStep }) {
 export function WorkflowTrail({ steps }: { steps: WorkflowTrailStep[] }) {
   if (!steps.length) return null;
   return (
-    <ol className="max-w-xl">
-      {steps.map((step, index) => {
-        const when = step.at ? trailWhen(step.at) : '';
-        const tone = step.assignee ? avatarTone(step.assignee) : null;
-        return (
-          <li key={`${step.name}-${index}`} className="flex gap-3">
-            <div className="flex w-6 flex-col items-center">
+    <div className="overflow-x-auto pb-2">
+      <ol className="relative flex min-w-max items-start px-2">
+        <div className="absolute left-8 right-8 top-[11px] h-px bg-slate-200" />
+        {steps.map((step, index) => {
+          const when = step.at ? trailWhen(step.at) : '';
+          const tone = step.assignee ? avatarTone(step.assignee) : null;
+          return (
+            <li key={`${step.name}-${index}`} className="relative z-10 flex w-[11.5rem] shrink-0 flex-col items-center px-1 text-center">
               <StepMark step={step} />
-              {index < steps.length - 1 ? <span className="w-px flex-1 bg-slate-200" /> : null}
-            </div>
-            <div className={`min-w-0 flex-1 ${index < steps.length - 1 ? 'pb-4' : ''}`}>
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="text-sm font-medium text-slate-800">{step.name}</p>
-                <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${pillClass(step)}`}>{step.status}</span>
-              </div>
-              {step.assignee || when ? (
-                <div className="mt-1.5 flex items-start gap-2">
-                  {step.assignee ? (
-                    <span className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-semibold ${tone?.bg} ${tone?.text}`}>
-                      {initials(step.assignee)}
-                    </span>
-                  ) : null}
-                  <span className="min-w-0">
-                    {step.assignee ? <span className="block text-sm text-slate-600">{step.assignee}</span> : null}
-                    {when ? <span className="block text-xs text-slate-400">{when}</span> : null}
+              <p className="mt-3 text-xs font-semibold leading-snug text-slate-800">{step.name}</p>
+              <span className={`mt-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${pillClass(step)}`}>{step.status}</span>
+              {step.assignee ? (
+                <span className="mt-2 inline-flex max-w-full items-center justify-center gap-1.5 text-[11px] leading-snug text-slate-600">
+                  <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold ${tone?.bg} ${tone?.text}`}>
+                    {initials(step.assignee)}
                   </span>
-                </div>
+                  <span className="truncate">{step.assignee}</span>
+                </span>
               ) : null}
-            </div>
-          </li>
-        );
-      })}
-    </ol>
+              {when ? <p className="mt-0.5 text-[11px] leading-snug text-slate-400">{when}</p> : null}
+            </li>
+          );
+        })}
+      </ol>
+    </div>
   );
 }
