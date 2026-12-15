@@ -3751,10 +3751,20 @@ async function loadP2pRecords({
   const entityFilter = String(entity || 'all').trim();
   const requesterFilter = String(requester || '').trim().toLowerCase();
 
-  const userCols = await p2pQuery(
-    `SELECT column_name FROM information_schema.columns
-     WHERE table_schema = DATABASE() AND table_name = 'users'`,
-  );
+  const [userCols, prCols, poCols] = await Promise.all([
+    p2pQuery(
+      `SELECT column_name FROM information_schema.columns
+       WHERE table_schema = DATABASE() AND table_name = 'users'`,
+    ),
+    p2pQuery(
+      `SELECT column_name FROM information_schema.columns
+       WHERE table_schema = DATABASE() AND table_name = 'purchase_requests'`,
+    ),
+    p2pQuery(
+      `SELECT column_name FROM information_schema.columns
+       WHERE table_schema = DATABASE() AND table_name = 'purchase_orders'`,
+    ),
+  ]);
   const uc = new Set((userCols || []).map((c) => String(c.column_name || c.COLUMN_NAME || '').toLowerCase()).filter(Boolean));
   const nameCol = ['full_name', 'display_name', 'user_name', 'username', 'name', 'employee_name']
     .find((c) => uc.has(c));
@@ -3775,9 +3785,19 @@ async function loadP2pRecords({
     ? `AND po.entity_id = ${Number(entityFilter) || 0}`
     : '';
 
+  const prColumnNames = new Set((prCols || []).map((c) => String(c.column_name || c.COLUMN_NAME || '').toLowerCase()));
+  const poColumnNames = new Set((poCols || []).map((c) => String(c.column_name || c.COLUMN_NAME || '').toLowerCase()));
+  const prNumberCol = ['pr_number', 'request_number', 'pr_no', 'document_number', 'doc_number', 'reference_no']
+    .find((name) => prColumnNames.has(name));
+  const poNumberCol = ['po_number', 'order_number', 'po_no', 'document_number', 'doc_number']
+    .find((name) => poColumnNames.has(name));
+  const prNumberSql = prNumberCol ? `NULLIF(TRIM(CAST(pr.\`${prNumberCol}\` AS CHAR)), '')` : 'NULL';
+  const poNumberSql = poNumberCol ? `NULLIF(TRIM(CAST(po.\`${poNumberCol}\` AS CHAR)), '')` : 'NULL';
+
   const prRows = await p2pQuery(
     `SELECT
        pr.id,
+       ${prNumberSql} AS doc_number,
        pr.status,
        pr.entity_id,
        pr.total_amount AS amount,
@@ -3790,6 +3810,7 @@ async function loadP2pRecords({
   const poRows = await p2pQuery(
     `SELECT
        po.id,
+       ${poNumberSql} AS doc_number,
        po.status,
        po.entity_id,
        po.grand_total AS amount,
@@ -3822,7 +3843,7 @@ async function loadP2pRecords({
   let merged = [
     ...(prRows || []).map((r) => ({
       id: `PR-${r.id}`,
-      request_id: String(r.id),
+      request_id: String(r.doc_number || r.id),
       subject: 'Purchase Requisition',
       assigned_to: '—',
       requested_by: String(r.requester_name || `User ${r.id}`),
@@ -3837,7 +3858,7 @@ async function loadP2pRecords({
     })),
     ...(poRows || []).map((r) => ({
       id: `PO-${r.id}`,
-      request_id: String(r.id),
+      request_id: String(r.doc_number || r.id),
       subject: 'Purchase Order',
       assigned_to: '—',
       requested_by: String(r.requester_name || `User ${r.id}`),

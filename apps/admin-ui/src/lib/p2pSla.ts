@@ -1,5 +1,6 @@
 import type { AppRecordColumn, AppRecordRow } from '@/services/appRecordsApi';
 import { loadDatabaseItems } from '@/services/databaseApi';
+import { p2pNumericId } from '@/lib/p2pWorkflow';
 
 /** Procurement to Pay — SLA from PO expected delivery / PR required date → expected_at. */
 export const P2P_DASH_COLUMNS: AppRecordColumn[] = [
@@ -140,7 +141,7 @@ export async function enrichP2pExpectedAtFromPublicApi(
   const poIds = [...new Set(
     list
       .filter((r) => String(r.process_id || '') === 'purchase_orders')
-      .map((r) => String(r.request_id || '').replace(/^PO-/i, ''))
+      .map((r) => p2pNumericId(r))
       .filter((id) => /^\d+$/.test(id)),
   )];
 
@@ -174,7 +175,7 @@ export async function enrichP2pExpectedAtFromPublicApi(
   return list.map((row) => {
     if (row.expected_at) return row;
     const proc = String(row.process_id || '');
-    const rid = String(row.request_id || '').replace(/^(PO|PR)-/i, '');
+    const rid = p2pNumericId(row);
     if (proc === 'purchase_orders') {
       const due = poDue.get(rid);
       return due ? { ...row, expected_at: due } : row;
@@ -243,7 +244,7 @@ export async function stampP2pDeadlinesFromMirror(
   return list.map((row) => {
     if (p2pDeadlineAt(row)) return row;
     const proc = String(row.process_id || '');
-    const rid = String(row.request_id || row.id || '').replace(/^(PO|PR)-/i, '');
+    const rid = p2pNumericId(row) || String(row.id || '').replace(/^(PO|PR)-/i, '');
     const due = dueByKey.get(`${proc}:${rid}`);
     if (!due) return row;
     const next: AppRecordRow = { ...row, expected_at: due };

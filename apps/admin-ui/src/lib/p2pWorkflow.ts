@@ -60,10 +60,16 @@ const STAGE_ALIASES: Array<[string, string]> = [
   ['hod manager approval', 'l1 manager approval'],
 ];
 
+/** Numeric purchase-request or purchase-order id used by the insights API. */
+export function p2pNumericId(row: AppRecordRow): string {
+  const fromRow = String(row.id || '').replace(/^(PO|PR)-/i, '');
+  if (/^\d+$/.test(fromRow)) return fromRow;
+  const fromRequest = String(row.request_id || '').replace(/^(PO|PR)-/i, '');
+  return /^\d+$/.test(fromRequest) ? fromRequest : '';
+}
+
 export function p2pDocumentId(row: AppRecordRow): string {
-  const requestId = String(row.request_id || '').trim();
-  if (requestId && requestId !== '—') return requestId.replace(/^(PO|PR)-/i, '');
-  return String(row.id || '').replace(/^(PO|PR)-/i, '');
+  return p2pNumericId(row);
 }
 
 export function isP2pPurchaseOrder(row: AppRecordRow): boolean {
