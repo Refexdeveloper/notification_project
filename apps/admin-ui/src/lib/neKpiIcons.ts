@@ -89,7 +89,7 @@ const APP_STATUS_ICONS: Record<Exclude<NeAppKind, 'consolidated'>, [LucideIcon, 
   travel: [Plane, Luggage, CircleCheckBig, Ban],
   solar: [Sun, Zap, CircleCheckBig, Ban],
   lead: [Target, UserPlus, Handshake, Ban],
-  expense: [Receipt, Wallet, CircleCheckBig, XCircle],
+  expense: [Receipt, Wallet, CircleCheckBig, Ban],
   default: [Layers, FolderKanban, CheckCircle2, XCircle],
 };
 
@@ -146,6 +146,7 @@ export function iconForNeKpi(kind: NeAppKind, label: string, styleIndex = 0): Lu
     return isPr ? FileInput : ShoppingCart;
   }
 
+  if (kind === 'expense' && l.includes('rejected')) return XCircle;
   if (l.includes('rejected') || l.includes('cancelled') || l.includes('withdrawn')) {
     return APP_STATUS_ICONS[kind === 'consolidated' ? 'default' : kind]?.[3] || XCircle;
   }
