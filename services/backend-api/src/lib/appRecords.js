@@ -899,16 +899,23 @@ function travelDocumentNumber(raw) {
     'Subject',
   ];
   for (const key of preferred) {
-    const match = pickString(raw, [key]).match(TRAVEL_DOC_ID);
+    const match = String(pickString(raw, [key]) || '').match(TRAVEL_DOC_ID);
     if (match) return match[0];
   }
-  for (const [key, value] of Object.entries(raw)) {
-    if (key === 'Travel_Request_ID' || key === 'Travel_Request_ID_1' || preferred.includes(key)) continue;
-    if (typeof value !== 'string') continue;
-    const match = value.match(TRAVEL_DOC_ID);
-    if (match) return match[0];
-  }
-  return '';
+  const found = [];
+  const walk = (value, key) => {
+    if (key === 'Travel_Request_ID' || key === 'Travel_Request_ID_1') return;
+    if (typeof value === 'string') {
+      const match = value.match(TRAVEL_DOC_ID);
+      if (match) found.push(match[0]);
+      return;
+    }
+    if (!value || typeof value !== 'object') return;
+    const entries = Array.isArray(value) ? value.map((item) => [key, item]) : Object.entries(value);
+    for (const [childKey, child] of entries) walk(child, childKey);
+  };
+  walk(raw, '');
+  return found[0] || '';
 }
 
 function pickLinkedTravelRequestId(raw, requestId) {
@@ -1372,7 +1379,8 @@ async function overlayTravelDocumentIds(pool, environment, applicationId, record
            ${travelDocSql(`COALESCE(i.source_payload->>'Name', i.source_payload->'Name'->>'Name', '')`)},
            ${travelDocSql(`COALESCE(i.source_payload->>'Request_Number', i.source_payload->>'Request_No', i.source_payload->>'_request_number', '')`)},
            ${travelDocSql(`COALESCE(i.source_payload->>'Request_ID', i.source_payload->>'Request_Id', '')`)},
-           ${travelDocSql(`COALESCE(i.source_payload->>'Title', i.source_payload->>'Subject', '')`)}
+           ${travelDocSql(`COALESCE(i.source_payload->>'Title', i.source_payload->>'Subject', '')`)},
+           ${travelDocSql('i.source_payload::text')}
          ) AS doc_id
        FROM engagement_reporting.item i
        JOIN latest l
@@ -3515,7 +3523,7 @@ classified AS (
     (${itsmLookupDepartmentSql()}) AS department_raw,
     NULLIF(trim(i.source_payload->>'Website_and_form'), '') AS website_raw,
     COALESCE(
-      ${isTravelApp(applicationId) ? `${travelDocSql(`COALESCE(i.source_payload->>'Name', i.source_payload->'Name'->>'Name', '')`)},` : ''}
+      ${isTravelApp(applicationId) ? `${travelDocSql(`COALESCE(i.source_payload->>'Name', i.source_payload->'Name'->>'Name', '')`)}, ${travelDocSql('i.source_payload::text')},` : ''}
       NULLIF(trim(i.source_payload->>'Task_ID_Formulated'), ''),
       NULLIF(trim(i.source_payload->>'Project_ID_Formulated'), ''),
       NULLIF(trim(i.source_payload->>'Task_ID'), ''),

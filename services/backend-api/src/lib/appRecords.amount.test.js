@@ -64,6 +64,17 @@ test('travel request id prefers TRE-VRPL_Wind-FY26-014 over a numeric Request_ID
   assert.equal(rows[0].request_id, 'TRE-VRPL_Wind-FY26-014');
 });
 
+test('travel request id reads a nested formulated number', () => {
+  const rows = buildLiveRecordRows([{
+    _id: 'abc',
+    _process_id: 'Travel_Management_A02',
+    Request_ID: '324',
+    Column_Request: { Name: 'TRE-VRPL_Wind-FY26-013' },
+    _status: 'InProgress',
+  }], 'Expense_and_Travel_Management_A00');
+  assert.equal(rows[0].request_id, 'TRE-VRPL_Wind-FY26-013');
+});
+
 test('normalizeTravelExpenseAmounts requires raised and clamps claim', () => {
   assert.deepEqual(normalizeTravelExpenseAmounts(undefined, 500), {
     raised_amount: undefined, claimed_amount: undefined, amount: undefined,
