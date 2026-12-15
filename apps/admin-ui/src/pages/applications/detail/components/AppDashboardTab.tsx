@@ -7,8 +7,8 @@ import { resolveNeAppKind, type NeAppKind } from '@/lib/neKpiIcons';
 import { NE_DASH_CLASS, NE_TYPE } from '@/lib/neDashType';
 import EmbedAppRecordsTable from '@/components/feature/EmbedAppRecordsTable';
 import { MisMobileRecordCard } from '@/components/feature/MisMobileCards';
-import { buildEmbedDashboardPath, readEmbedReturnUrl } from '@/lib/embedMode';
-import { Landmark, LayoutDashboard, Plane, Receipt, RefreshCw, Repeat, Sun, Wallet } from 'lucide-react';
+import { buildEmbedDashboardPath, readEmbedReturnUrl, withEmbedParams } from '@/lib/embedMode';
+import { ArrowLeft, Landmark, LayoutDashboard, Plane, Receipt, RefreshCw, Repeat, Sun, Wallet } from 'lucide-react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -641,12 +641,80 @@ function PmSection({
   );
 }
 
+const PM_PAGE_PACKS = ['projects', 'tasks', 'individual', 'subtasks'] as const;
+const PM_PAGE_METRICS = ['total', 'open', 'closed', 'sla_breached', 'at_risk', 'projects_overdue'] as const;
+
+function pmDashPageTitle(pack: string, metric: string): string {
+  const titles: Record<string, string> = {
+    'today:opened': 'Opened today',
+    'today:closed': 'Closed today',
+    'projects:total': 'Total projects',
+    'projects:open': 'Projects in progress',
+    'projects:closed': 'Completed projects',
+    'projects:projects_overdue': 'Overdue projects',
+    'tasks:total': 'Total tasks',
+    'tasks:open': 'Tasks in progress',
+    'tasks:closed': 'Completed tasks',
+    'tasks:sla_breached': 'SLA breached tasks',
+    'tasks:at_risk': 'Tasks at risk',
+    'individual:total': 'Total individual tasks',
+    'individual:open': 'Individual tasks in progress',
+    'individual:closed': 'Completed individual tasks',
+    'subtasks:total': 'Total sub-tasks',
+    'subtasks:open': 'Sub-tasks in progress',
+    'subtasks:closed': 'Completed sub-tasks',
+    'subtasks:sla_breached': 'SLA breached sub-tasks',
+    'users:': 'Users',
+    'adoption:ever': 'Adoption overall',
+    'adoption:today': 'Adoption today',
+    'signed:today': 'Signed in today',
+  };
+  return titles[`${pack}:${metric}`] || 'Project Management';
+}
+
+type PmDashPage =
+  | { kind: 'pack'; key: PmPackKind; metric: PmPackMetric; title: string }
+  | { kind: 'today'; metric: 'opened' | 'closed'; title: string }
+  | { kind: 'users'; title: string }
+  | { kind: 'adoption'; focus: 'ever' | 'today'; title: string }
+  | { kind: 'signed'; title: string };
+
+function readPmDashPage(params: URLSearchParams): PmDashPage | null {
+  const pack = params.get('pm') || '';
+  const metric = params.get('metric') || '';
+  if (!pack) return null;
+  if (pack === 'users') return { kind: 'users', title: pmDashPageTitle('users', '') };
+  if (pack === 'signed') return { kind: 'signed', title: pmDashPageTitle('signed', 'today') };
+  if (pack === 'adoption' && (metric === 'ever' || metric === 'today')) {
+    return { kind: 'adoption', focus: metric, title: pmDashPageTitle('adoption', metric) };
+  }
+  if (pack === 'today' && (metric === 'opened' || metric === 'closed')) {
+    return { kind: 'today', metric, title: pmDashPageTitle('today', metric) };
+  }
+  if (
+    (PM_PAGE_PACKS as readonly string[]).includes(pack)
+    && (PM_PAGE_METRICS as readonly string[]).includes(metric)
+  ) {
+    if (pack === 'projects' && (metric === 'sla_breached' || metric === 'at_risk')) return null;
+    if (pack !== 'projects' && metric === 'projects_overdue') return null;
+    if ((pack === 'individual' || pack === 'subtasks') && metric === 'at_risk') return null;
+    if (pack === 'individual' && metric === 'sla_breached') return null;
+    return {
+      kind: 'pack',
+      key: pack as PmPackKind,
+      metric: metric as PmPackMetric,
+      title: pmDashPageTitle(pack, metric),
+    };
+  }
+  return null;
+}
+
 export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, onRefreshingChange }: Props) {
   const appId = resolveBackendApplicationId(app);
   const appKind = resolveNeAppKind(appId, app?.displayName || app?.name);
   const navigate = useNavigate();
   const { id: routeAppId } = useParams<{ id: string }>();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const embedReturnTo = readEmbedReturnUrl(searchParams);
   const { isAdmin } = useAuth();
   const [entity, setEntity] = useState('all');
@@ -1971,28 +2039,80 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     });
   }, []);
 
-  const handlePmPackClick = useCallback((key: PmPackKind, metric: PmPackMetric) => {
-    setKpiFocus(null);
+  const pmDashPage = useMemo(
+    () => (isPmLayout ? readPmDashPage(searchParams) : null),
+    [isPmLayout, searchParams],
+  );
+
+  const openPmDashPage = useCallback((pm: string, metric?: string) => {
+    setSearchParams(withEmbedParams(searchParams, {
+      tab: 'dashboard',
+      pm,
+      metric: metric ?? null,
+    }));
+  }, [searchParams, setSearchParams]);
+
+  const closePmDashPage = useCallback(() => {
+    setSearchParams(withEmbedParams(searchParams, { tab: 'dashboard', pm: null, metric: null }));
+  }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
+    if (!isPmLayout) return undefined;
+    const page = readPmDashPage(searchParams);
+    if (!page) {
+      setPmPackFocus(null);
+      setUsageReportOpen(false);
+      setAdoptionOpen(false);
+      setKpiFocus((prev) => (prev === 'opened_today' || prev === 'closed_today' ? null : prev));
+      return undefined;
+    }
     setTravelPackFocus(null);
     setSolarPackFocus(null);
     setP2pPackFocus(null);
-    setAdoptionOpen(false);
-    setUsageReportOpen(false);
     setTopIssueUsersFocus(null);
     setTicketIssueFocus(null);
-    setPmPackFocus((prev) => {
-      if (prev?.key === key && prev?.metric === metric) {
-        setRecordsStatus('all');
-        return null;
-      }
-      // The pack filter already selects open, completed, overdue, and SLA rows.
-      // An exact status value would drop "Completed" / "In Progress" tasks.
+    if (page.kind === 'pack') {
+      setKpiFocus(null);
+      setUsageReportOpen(false);
+      setAdoptionOpen(false);
       setRecordsStatus('all');
-      return { key, metric };
-    });
-    // Always jump to the Records table (SLA Breached and other pack cards).
-    scrollToAppRecords();
-  }, []);
+      setPmPackFocus((prev) => (
+        prev?.key === page.key && prev.metric === page.metric ? prev : { key: page.key, metric: page.metric }
+      ));
+    } else if (page.kind === 'today') {
+      setPmPackFocus(null);
+      setUsageReportOpen(false);
+      setAdoptionOpen(false);
+      setRecordsStatus('all');
+      setKpiFocus(page.metric === 'opened' ? 'opened_today' : 'closed_today');
+    } else if (page.kind === 'users') {
+      setPmPackFocus(null);
+      setKpiFocus(null);
+      setAdoptionOpen(false);
+      setRecordsStatus('all');
+      setUsageReportOpen(true);
+    } else {
+      setPmPackFocus(null);
+      setKpiFocus(null);
+      setUsageReportOpen(false);
+      setAdoptionFocus(page.kind === 'adoption' ? page.focus : 'today');
+      setAdoptionOpen(true);
+      setLeadAdoptionList('roster');
+    }
+    const target = page.kind === 'users'
+      ? TRAVEL_USAGE_REPORT_ID
+      : page.kind === 'adoption' || page.kind === 'signed'
+        ? ADOPTION_REPORT_ID
+        : APP_RECORDS_SECTION_ID;
+    const timer = window.setTimeout(() => {
+      document.getElementById(target)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [isPmLayout, searchParams]);
+
+  const handlePmPackClick = useCallback((key: PmPackKind, metric: PmPackMetric) => {
+    openPmDashPage(key, metric);
+  }, [openPmDashPage]);
 
   const handleAdoptionClick = useCallback((focus: AdoptionFocus) => {
     setKpiFocus(null);
@@ -2303,7 +2423,21 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
 
         {data && (
           <>
-            {isPmLayout ? (
+            {isPmLayout && pmDashPage ? (
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <button
+                    type="button"
+                    onClick={closePmDashPage}
+                    className="inline-flex items-center gap-1 text-sm font-semibold text-[#3977BE] hover:underline"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Dashboard
+                  </button>
+                  <h2 className={`mt-1 ${NE_TYPE.sectionTitle}`}>{pmDashPage.title}</h2>
+                </div>
+              </div>
+            ) : isPmLayout ? (
               <div className="space-y-5">
                 <PmSection
                   appKind={appKind}
@@ -2314,14 +2448,14 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                       value: todayActivity.opened,
                       styleIndex: 0,
                       active: kpiFocus === 'opened_today',
-                      onClick: () => handleKpiClick('opened_today'),
+                      onClick: () => openPmDashPage('today', 'opened'),
                     },
                     {
                       label: 'Closed today',
                       value: todayActivity.closed,
                       styleIndex: 2,
                       active: kpiFocus === 'closed_today',
-                      onClick: () => handleKpiClick('closed_today'),
+                      onClick: () => openPmDashPage('today', 'closed'),
                     },
                   ]}
                 />
@@ -3291,6 +3425,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
 
             {isPmLayout || isP2pLayout ? (
             <>
+            {!(isPmLayout && pmDashPage) ? (
             <div className={neKpiBalancedGridClass(isP2pLayout ? 3 : 4)}>
               {!isP2pLayout ? (
                 <EmbedKpiCard
@@ -3301,7 +3436,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                   styleIndex={0}
                   surface="white"
                   active={adoptionOpen && adoptionFocus === 'ever'}
-                  onClick={() => handleAdoptionClick('ever')}
+                  onClick={() => openPmDashPage('adoption', 'ever')}
                 />
               ) : (
                   <EmbedKpiCard
@@ -3333,16 +3468,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                   styleIndex={1}
                   surface="white"
                   active={usageReportOpen}
-                  onClick={() => {
-                    setKpiFocus(null);
-                    setPmPackFocus(null);
-                    setAdoptionOpen(false);
-                    setRecordsStatus('all');
-                    setUsageReportOpen(true);
-                    window.setTimeout(() => {
-                      document.getElementById(TRAVEL_USAGE_REPORT_ID)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }, 40);
-                  }}
+                  onClick={() => openPmDashPage('users')}
                 />
               ) : null}
               <EmbedKpiCard
@@ -3353,7 +3479,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                 styleIndex={2}
                 surface="white"
                 active={adoptionOpen && adoptionFocus === 'today'}
-                onClick={() => handleAdoptionClick('today')}
+                onClick={() => (isPmLayout ? openPmDashPage('signed', 'today') : handleAdoptionClick('today'))}
               />
               <EmbedKpiCard
                 label="Adoption today"
@@ -3364,9 +3490,10 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                 styleIndex={0}
                 surface="white"
                 active={adoptionOpen && adoptionFocus === 'today'}
-                onClick={() => handleAdoptionClick('today')}
+                onClick={() => (isPmLayout ? openPmDashPage('adoption', 'today') : handleAdoptionClick('today'))}
               />
             </div>
+            ) : null}
             {isP2pLayout && usageReportOpen ? (
               <TravelUserUsageReport
                 people={userFilterPeople}
