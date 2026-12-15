@@ -53,6 +53,17 @@ test('travel records keep from/to/departure/trip on the API row', () => {
   assert.match(String(api.departure_date), /^2026-10-23/);
 });
 
+test('travel request id prefers TRE-VRPL_Wind-FY26-014 over a numeric Request_ID', () => {
+  const rows = buildLiveRecordRows([{
+    _id: 'abc',
+    _process_id: 'Travel_Management_A02',
+    Request_ID: 325,
+    Name: 'TRE-VRPL_Wind-FY26-014',
+    _status: 'InProgress',
+  }], 'Expense_and_Travel_Management_A00');
+  assert.equal(rows[0].request_id, 'TRE-VRPL_Wind-FY26-014');
+});
+
 test('normalizeTravelExpenseAmounts requires raised and clamps claim', () => {
   assert.deepEqual(normalizeTravelExpenseAmounts(undefined, 500), {
     raised_amount: undefined, claimed_amount: undefined, amount: undefined,

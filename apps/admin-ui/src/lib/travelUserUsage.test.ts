@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildUsagePeople, dayWasUsed, filterUsagePeople, summarizeUsage, usageWeek } from './travelUserUsage';
+import { buildUsagePeople, dayWasUsed, filterUsagePeople, summarizeUsage, uniqueUsagePeople, usageWeek } from './travelUserUsage';
 
 const DAY = '2026-12-10';
 
@@ -85,5 +85,17 @@ describe('travel user usage', () => {
       detail: 'Transportation of Ash from NTPC Sipat',
       overdueSince: '2026-11-12T15:53:00+05:30',
     }]);
+  });
+
+  it('counts one active user when the same person has two ids', () => {
+    const people = uniqueUsagePeople([
+      { user_id: 'Us-1', user_name: 'Ada Lovelace', email: 'ada@refex.co.in', last_sign_in: '2026-12-01T05:00:00Z' },
+      { user_id: 'Us-2', user_name: 'Ada Lovelace', last_sign_in: '2026-12-10T05:18:00Z' },
+      { user_id: 'Us-3', user_name: 'Grace Hopper' },
+    ]);
+    expect(people.map((person) => person.user_name)).toEqual(['Ada Lovelace', 'Grace Hopper']);
+    expect(people[0]?.last_sign_in).toBe('2026-12-10T05:18:00Z');
+    const rows = buildUsagePeople(people, [], DAY);
+    expect(summarizeUsage(rows).activeUsers).toBe(2);
   });
 });

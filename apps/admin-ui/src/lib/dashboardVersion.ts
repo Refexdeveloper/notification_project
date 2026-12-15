@@ -2,6 +2,8 @@
 export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'Travel Management: the Request ID column shows TRE-VRPL_Wind-FY26-014 instead of a numeric id.',
+  'Expense Management: Active users in the user usage report counts each person once.',
   'Every application: the User filter shows the adoption user count from the overview dashboard.',
   'Procurement to Pay: the Doc ID column shows the PR or PO number, such as PR-RIL-2026-27-0069, instead of the numeric row id.',
   'Lead Tracker: the ID column shows LEAD-RMC-0024, and a number such as 1209 is shown with its website as Refex Mobility-1209. The Rejected card uses the same circle-X icon as Expense.',

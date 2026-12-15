@@ -105,6 +105,54 @@ function rowStamp(row: AppRecordRow, key: string): string {
   return typeof value === 'string' || value instanceof Date ? istYmd(value) : '';
 }
 
+function laterSignIn(left: string | null | undefined, right: string | null | undefined): string | null | undefined {
+  const leftMs = Date.parse(String(left || '')) || 0;
+  const rightMs = Date.parse(String(right || '')) || 0;
+  return rightMs > leftMs ? right : left;
+}
+
+/** One row per person. Same name or email with two ids counts once. */
+export function uniqueUsagePeople(people: UsagePersonInput[]): UsagePersonInput[] {
+  const byEmailOrId = new Map<string, UsagePersonInput>();
+  for (const person of people || []) {
+    const name = String(person.user_name || '').trim();
+    if (!name) continue;
+    const email = String(person.email || '').trim().toLowerCase();
+    const id = String(person.user_id || '').trim().toLowerCase();
+    const key = email.includes('@') ? `email:${email}` : (id ? `id:${id}` : `name:${personDedupeKey(name)}`);
+    if (!key || key === 'name:') continue;
+    const hit = byEmailOrId.get(key);
+    if (!hit) {
+      byEmailOrId.set(key, { ...person, user_name: name });
+      continue;
+    }
+    hit.last_sign_in = laterSignIn(hit.last_sign_in, person.last_sign_in);
+    if (!hit.email && person.email) hit.email = person.email;
+    if (name.length > String(hit.user_name || '').length) hit.user_name = name;
+    if (!hit.company && person.company) hit.company = person.company;
+  }
+
+  const byPerson = new Map<string, UsagePersonInput>();
+  for (const person of byEmailOrId.values()) {
+    const name = String(person.user_name || '').trim();
+    const key = personDedupeKey(name)
+      || String(person.email || '').trim().toLowerCase()
+      || String(person.user_id || '').trim().toLowerCase();
+    if (!key) continue;
+    const hit = byPerson.get(key);
+    if (!hit) {
+      byPerson.set(key, { ...person, user_name: name });
+      continue;
+    }
+    hit.last_sign_in = laterSignIn(hit.last_sign_in, person.last_sign_in);
+    if (!hit.email && person.email) hit.email = person.email;
+    if (name.length > String(hit.user_name || '').length) hit.user_name = name;
+    if (!hit.company && person.company) hit.company = person.company;
+    if (!hit.user_id && person.user_id) hit.user_id = person.user_id;
+  }
+  return [...byPerson.values()];
+}
+
 function personKeys(person: UsagePersonInput): Set<string> {
   const keys = new Set<string>();
   const name = personDedupeKey(person.user_name);

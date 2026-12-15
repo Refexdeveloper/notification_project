@@ -20,8 +20,21 @@ import {
   travelExpandTiles,
   travelFareRoute,
   travelPurposeText,
+  travelPublicId,
   travelRouteSummary,
 } from './travelRecordDisplay';
+
+describe('travel request ids', () => {
+  it('shows TRE-VRPL_Wind-FY26-014 instead of a numeric id', () => {
+    expect(travelPublicId({ id: '325', request_id: '325', subject: 'Purpose' })).toBe('325');
+    expect(travelPublicId({
+      id: '325',
+      request_id: '325',
+      subject: 'TRE-VRPL_Wind-FY26-014 from site',
+    })).toBe('TRE-VRPL_Wind-FY26-014');
+    expect(travelPublicId({ id: '1', request_id: 'TRB-RIL_Ash Handling-FY26-015' })).toBe('TRB-RIL_Ash Handling-FY26-015');
+  });
+});
 
 describe('travel column packs', () => {
   it('keeps the top KPI table generic without request-only place columns', () => {

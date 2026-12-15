@@ -884,6 +884,33 @@ function pickTravelDays(raw) {
   return undefined;
 }
 
+const TRAVEL_DOC_ID = /\b[A-Z][A-Za-z0-9]*-[A-Za-z0-9_ ]+-FY\d{2}-\d+\b/;
+
+function travelDocumentNumber(raw) {
+  if (!raw || typeof raw !== 'object') return '';
+  const preferred = [
+    'Name',
+    'Request_Number',
+    'Request_No',
+    'Request_ID',
+    'Request_Id',
+    '_request_number',
+    'Title',
+    'Subject',
+  ];
+  for (const key of preferred) {
+    const match = pickString(raw, [key]).match(TRAVEL_DOC_ID);
+    if (match) return match[0];
+  }
+  for (const [key, value] of Object.entries(raw)) {
+    if (key === 'Travel_Request_ID' || key === 'Travel_Request_ID_1' || preferred.includes(key)) continue;
+    if (typeof value !== 'string') continue;
+    const match = value.match(TRAVEL_DOC_ID);
+    if (match) return match[0];
+  }
+  return '';
+}
+
 function pickLinkedTravelRequestId(raw, requestId) {
   const linked = pickString(raw, ['Travel_Request_ID']);
   if (!linked) return undefined;
@@ -1218,6 +1245,10 @@ function overlayTravelPlacesFromItems(records, items, applicationId) {
     if (ems && (!next.expense_type || next.expense_type === '—')) {
       next.expense_type = pickTravelExpenseType(raw) || next.expense_type;
     }
+    if (travel && /^\d+$/.test(String(next.request_id || '').trim())) {
+      const docId = travelDocumentNumber(raw);
+      if (docId) next.request_id = docId;
+    }
     return next;
   });
 }
@@ -1311,6 +1342,56 @@ async function overlayTravelDetailsFromDb(pool, environment, applicationId, reco
       ...(row.source_payload && typeof row.source_payload === 'object' ? row.source_payload : {}),
     }));
     return overlayTravelPlacesFromItems(records, items, applicationId);
+  } catch {
+    return records;
+  }
+}
+
+const TRAVEL_DOC_SQL = `NULLIF(substring(%s from '([A-Z][A-Za-z0-9]*-[A-Za-z0-9_ ]+-FY[0-9]{2}-[0-9]+)'), '')`;
+
+function travelDocSql(expr) {
+  return TRAVEL_DOC_SQL.replace('%s', expr);
+}
+
+/** Replace a numeric travel request id with the formulated number, such as TRE-VRPL_Wind-FY26-014. */
+async function overlayTravelDocumentIds(pool, environment, applicationId, records) {
+  if (!isTravelApp(applicationId) || !records?.length) return records || [];
+  const ids = [...new Set(
+    records
+      .filter((row) => /^\d+$/.test(String(row.request_id || '').trim()))
+      .map((row) => String(row.id || row.instance_id || '').trim())
+      .filter(Boolean),
+  )];
+  if (!ids.length) return records;
+  try {
+    const latest = latestRunsCte({ environmentParam: '$1', applicationIdParam: '$2', alias: 'latest' });
+    const { rows } = await pool.query(
+      `WITH ${latest}
+       SELECT i.instance_id,
+         COALESCE(
+           ${travelDocSql(`COALESCE(i.source_payload->>'Name', i.source_payload->'Name'->>'Name', '')`)},
+           ${travelDocSql(`COALESCE(i.source_payload->>'Request_Number', i.source_payload->>'Request_No', i.source_payload->>'_request_number', '')`)},
+           ${travelDocSql(`COALESCE(i.source_payload->>'Request_ID', i.source_payload->>'Request_Id', '')`)},
+           ${travelDocSql(`COALESCE(i.source_payload->>'Title', i.source_payload->>'Subject', '')`)}
+         ) AS doc_id
+       FROM engagement_reporting.item i
+       JOIN latest l
+         ON i.snapshot_run_id = l.snapshot_run_id
+        AND i.process_id = l.process_id
+       WHERE i.instance_id = ANY($3::text[])`,
+      [environment, applicationId, ids],
+    );
+    const byId = new Map();
+    for (const row of rows || []) {
+      const id = String(row.instance_id || '').trim();
+      const docId = String(row.doc_id || '').trim();
+      if (id && docId) byId.set(id, docId);
+    }
+    if (!byId.size) return records;
+    return records.map((rec) => {
+      const docId = byId.get(String(rec.id || rec.instance_id || ''));
+      return docId ? { ...rec, request_id: docId } : rec;
+    });
   } catch {
     return records;
   }
@@ -2748,7 +2829,7 @@ function buildLiveRecordRows(allItems, applicationId) {
           ? pickString(raw, ['Task_ID_Formulated', 'Task_ID', 'Sub_Task_ID', 'Task_Id', '_request_number', 'Request_ID', '_id'])
           : pickString(raw, ['Project_ID_Formulated', 'Project_ID', 'Project_Id', '_request_number', 'Request_ID', '_id']))
         : travel
-          ? pickString(raw, ['Request_ID', 'Request_Id', 'Request_Number', 'Travel_Request_ID', 'Travel_Request_ID_1', 'Advance_Request_ID', 'Request_No', '_request_number'])
+          ? (travelDocumentNumber(raw) || pickString(raw, ['Request_ID', 'Request_Id', 'Request_Number', 'Travel_Request_ID', 'Travel_Request_ID_1', 'Advance_Request_ID', 'Request_No', '_request_number']))
           : lead
             ? pickString(raw, ['Lead_ID', 'Lead_Id', 'Lead_Number', '_request_number', '_id'])
             : solar
@@ -3134,6 +3215,7 @@ async function loadKissflowRecords(pool, {
         { skipAssigneeStamp: itsm },
       );
       all = await overlayTravelDetailsFromDb(pool, environment, applicationId, all);
+      all = await overlayTravelDocumentIds(pool, environment, applicationId, all);
       all = await overlayPmExpectedAtFromDb(pool, environment, applicationId, all);
       all = await overlaySolarWorkflowStepsFromDb(pool, environment, applicationId, all);
       if (isTravelApp(applicationId)) {
@@ -3433,6 +3515,7 @@ classified AS (
     (${itsmLookupDepartmentSql()}) AS department_raw,
     NULLIF(trim(i.source_payload->>'Website_and_form'), '') AS website_raw,
     COALESCE(
+      ${isTravelApp(applicationId) ? `${travelDocSql(`COALESCE(i.source_payload->>'Name', i.source_payload->'Name'->>'Name', '')`)},` : ''}
       NULLIF(trim(i.source_payload->>'Task_ID_Formulated'), ''),
       NULLIF(trim(i.source_payload->>'Project_ID_Formulated'), ''),
       NULLIF(trim(i.source_payload->>'Task_ID'), ''),

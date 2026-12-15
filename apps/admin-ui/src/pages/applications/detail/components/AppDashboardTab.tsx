@@ -61,7 +61,7 @@ import {
 } from '@/lib/appDashboardClientFilter';
 import { countItsmSlaBreached, isItsmSlaBreached, itsmSlaBreachAt, ITSM_CEO_RECORD_COLUMNS } from '@/lib/itsmRecordDisplay';
 import { countEmsSlaBreached, EMS_DASH_COLUMNS, isEmsSlaBreached } from '@/lib/emsRecordDisplay';
-import { countTravelDeadlineSlaBreached, isTravelDeadlineSlaBreached, isTravelDeadlineSlaProcess, travelDeadlineDueMs, travelColumnsForPack, type TravelPackKind } from '@/lib/travelRecordDisplay';
+import { countTravelDeadlineSlaBreached, isTravelDeadlineSlaBreached, isTravelDeadlineSlaProcess, travelDeadlineDueMs, travelColumnsForPack, travelPublicId, type TravelPackKind } from '@/lib/travelRecordDisplay';
 import { countTravelAirSlaBreached, isTravelAirSlaBreached } from '@/lib/travelAirSla';
 import { countPmSla, isPmSlaBreached, PM_DASH_COLUMNS, type PmSlaReport } from '@/lib/pmSla';
 import {
@@ -103,6 +103,7 @@ import ItsmRecurringIssuesCard, {
   itsmRecurringMonthDrillKey,
 } from '@/components/feature/ItsmRecurringIssuesCard';
 import { adoptionCounts, type AdoptionFocus } from '@/lib/adoptionReport';
+import { uniqueUsagePeople } from '@/lib/travelUserUsage';
 import {
   buildItsmRecurringUserTable,
   buildItsmTopIssueUsers,
@@ -296,7 +297,7 @@ function travelUsageDue(row: AppRecordRow): Date | null {
 function travelUsageTask(row: AppRecordRow, overdue: boolean) {
   const deadline = travelUsageDue(row);
   return {
-    ...usageTaskTitle(row, 'Request'),
+    ...usageTaskTitle({ ...row, request_id: travelPublicId(row) }, 'Request'),
     overdueSince: overdue && deadline ? deadline.toISOString() : null,
   };
 }
@@ -2977,7 +2978,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                 </div>
                 {usageReportOpen ? (
                   <TravelUserUsageReport
-                    people={listedFilterUsers}
+                    people={uniqueUsagePeople(listedFilterUsers)}
                     records={kpiRecords}
                     description="Who used the app on the day and each person's expense claims. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
                     roleFallback="Expense user"

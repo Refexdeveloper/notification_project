@@ -41,6 +41,7 @@ import {
   annotateTravelExpenseAmountRows,
   travelExpandTiles,
   travelPurposeText,
+  travelPublicId,
   travelRouteSummary,
   type TravelPackKind,
 } from '@/lib/travelRecordDisplay';
@@ -312,7 +313,7 @@ export default function EmbedAppRecordsTable({
       return displayDashText(itsmRecordCellText(row, col.id), '—');
     }
     const raw = (row as Record<string, unknown>)[col.id];
-    if (col.id === 'request_id') return leadMode ? leadPublicId(row) : displayDashText(raw, '—');
+    if (col.id === 'request_id') return leadMode ? leadPublicId(row) : travelMode ? travelPublicId(row) : displayDashText(raw, '—');
     if (col.id === 'status') return displayDashText(raw || row.status_raw, '—');
     if (isDateRecordColumn(col.id)) return formatWhen(String(raw || ''));
     if (col.id === 'assigned_to') return assignedRecordLabel(row, { itsmCompanyMode });
@@ -787,7 +788,7 @@ export default function EmbedAppRecordsTable({
                         );
                       }
                       if (col.id === 'request_id') {
-                        const requestLabel = leadMode ? leadPublicId(row) : displayDashText(raw, '—');
+                        const requestLabel = leadMode ? leadPublicId(row) : travelMode ? travelPublicId(row) : displayDashText(raw, '—');
                         const openWorkflow = () => setWorkflowRow(workflowRow?.id === row.id ? null : row);
                         return (
                           <td key={col.id} className="whitespace-nowrap px-5 py-2.5">

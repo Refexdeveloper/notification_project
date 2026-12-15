@@ -4,6 +4,19 @@ import { displayWhen, formatInr, isBlankDash } from '@/lib/dashboardEmpty';
 
 export type TravelPackKind = 'booking' | 'advance' | 'expense';
 
+const TRAVEL_DOC_ID = /\b[A-Z][A-Za-z0-9]*-[A-Za-z0-9_ ]+-FY\d{2}-\d+\b/;
+
+/** Request ID column — TRE-VRPL_Wind-FY26-014 instead of a numeric id. */
+export function travelPublicId(row: AppRecordRow): string {
+  const fields = [row.request_id, row.subject, row.linked_request_id, row.Name, row.name, row.Title, row.title];
+  for (const value of fields) {
+    const match = String(value ?? '').match(TRAVEL_DOC_ID);
+    if (match) return match[0];
+  }
+  const raw = String(row.request_id ?? '').trim();
+  return raw || '—';
+}
+
 const TRAVEL_SHARED_COLUMNS: AppRecordColumn[] = [
   { id: 'request_id', label: 'Request ID' },
   { id: 'requested_by', label: 'Requestor' },
