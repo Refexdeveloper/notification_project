@@ -8,7 +8,7 @@ import { NE_DASH_CLASS, NE_TYPE } from '@/lib/neDashType';
 import EmbedAppRecordsTable from '@/components/feature/EmbedAppRecordsTable';
 import { MisMobileRecordCard } from '@/components/feature/MisMobileCards';
 import { buildEmbedDashboardPath, readEmbedReturnUrl, withEmbedParams } from '@/lib/embedMode';
-import { ArrowLeft, Landmark, LayoutDashboard, Plane, Receipt, RefreshCw, Repeat, Sun, Wallet } from 'lucide-react';
+import { ArrowLeft, Landmark, LayoutDashboard, Plane, Receipt, RefreshCw, Repeat, Sun, Wallet, XCircle } from 'lucide-react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -3023,7 +3023,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                     { label: 'Total submitted', value: amountTotals.all, format: 'inr', hint: claimsSub(kpiTotal), active: kpiFocus === 'total', onClick: () => handleKpiClick('total') },
                     { label: 'Pending review', value: amountTotals.open, format: 'inr', hint: claimsSub(kpiOpen), active: kpiFocus === 'open', onClick: () => handleKpiClick('open') },
                     { label: 'Approved', value: amountTotals.closed, format: 'inr', hint: claimsSub(kpiClosed), active: kpiFocus === 'closed', onClick: () => handleKpiClick('closed') },
-                    { label: 'Rejected', value: amountTotals.rejected, format: 'inr', hint: claimsSub(kpiRejected), active: kpiFocus === 'rejected', onClick: () => handleKpiClick('rejected') },
+                    { label: 'Rejected', value: amountTotals.rejected, format: 'inr', hint: claimsSub(kpiRejected), icon: XCircle, active: kpiFocus === 'rejected', onClick: () => handleKpiClick('rejected') },
                   ]}
                 />
               </div>

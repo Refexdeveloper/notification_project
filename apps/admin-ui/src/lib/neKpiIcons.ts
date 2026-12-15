@@ -89,7 +89,7 @@ const APP_STATUS_ICONS: Record<Exclude<NeAppKind, 'consolidated'>, [LucideIcon, 
   travel: [Plane, Luggage, CircleCheckBig, Ban],
   solar: [Sun, Zap, CircleCheckBig, Ban],
   lead: [Target, UserPlus, Handshake, Ban],
-  expense: [Receipt, Wallet, CircleCheckBig, Ban],
+  expense: [Receipt, Wallet, CircleCheckBig, XCircle],
   default: [Layers, FolderKanban, CheckCircle2, XCircle],
 };
 

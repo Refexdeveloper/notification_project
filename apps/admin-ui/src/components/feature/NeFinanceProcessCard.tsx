@@ -8,6 +8,7 @@ export type FinancePackMetric = {
   value: number;
   format?: 'count' | 'inr';
   hint?: string;
+  icon?: LucideIcon;
   active?: boolean;
   onClick?: () => void;
 };
@@ -66,6 +67,7 @@ export default function NeFinanceProcessCard({
             sub={metric.hint}
             valueFormat={metric.format === 'inr' ? 'inr' : 'count'}
             styleIndex={index}
+            icon={metric.icon}
             active={metric.active}
             onClick={metric.onClick}
             shareOf={shareOf}
