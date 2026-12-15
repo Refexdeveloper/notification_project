@@ -2,6 +2,7 @@
 export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'Every application: choosing a user in the User filter updates Adoption overall, Users, Signed in today, Adoption today, and Active users.',
   'Travel Management: the Request ID column shows TRE-VRPL_Wind-FY26-014 instead of a numeric id.',
   'Expense Management: Active users in the user usage report counts each person once.',
   'Every application: the User filter shows the adoption user count from the overview dashboard.',
