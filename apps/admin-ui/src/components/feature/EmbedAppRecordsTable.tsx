@@ -28,7 +28,7 @@ import {
 } from '@/lib/emsRecordDisplay';
 import { isSolarSlaBreached, SOLAR_SLA_FILTER_OPTIONS, solarSlaDisplay, solarSlaFilterMatches } from '@/lib/solarCategory';
 import { isP2pSlaBreached, P2P_SLA_FILTER_OPTIONS, p2pSlaDisplay, p2pSlaFilterMatches } from '@/lib/p2pSla';
-import { isLeadSlaBreached, LEAD_SLA_FILTER_OPTIONS, leadSlaDisplay, leadSlaFilterMatches } from '@/lib/leadSla';
+import { isLeadSlaBreached, LEAD_SLA_FILTER_OPTIONS, leadPublicId, leadSlaDisplay, leadSlaFilterMatches } from '@/lib/leadSla';
 import { PM_SLA_FILTER_OPTIONS, pmSlaDisplay, pmSlaFilterMatches } from '@/lib/pmSla';
 import {
   isTravelCoreColumn,
@@ -312,7 +312,7 @@ export default function EmbedAppRecordsTable({
       return displayDashText(itsmRecordCellText(row, col.id), '—');
     }
     const raw = (row as Record<string, unknown>)[col.id];
-    if (col.id === 'request_id') return displayDashText(raw, '—');
+    if (col.id === 'request_id') return leadMode ? leadPublicId(row) : displayDashText(raw, '—');
     if (col.id === 'status') return displayDashText(raw || row.status_raw, '—');
     if (isDateRecordColumn(col.id)) return formatWhen(String(raw || ''));
     if (col.id === 'assigned_to') return assignedRecordLabel(row, { itsmCompanyMode });
@@ -787,7 +787,7 @@ export default function EmbedAppRecordsTable({
                         );
                       }
                       if (col.id === 'request_id') {
-                        const requestLabel = displayDashText(raw, '—');
+                        const requestLabel = leadMode ? leadPublicId(row) : displayDashText(raw, '—');
                         const openWorkflow = () => setWorkflowRow(workflowRow?.id === row.id ? null : row);
                         return (
                           <td key={col.id} className="whitespace-nowrap px-5 py-2.5">

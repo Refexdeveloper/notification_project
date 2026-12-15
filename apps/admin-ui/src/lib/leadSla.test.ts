@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countLeadSlaBreached, isLeadSlaBreached, leadSlaDisplay } from './leadSla';
+import { countLeadSlaBreached, isLeadSlaBreached, leadPublicId, leadSlaDisplay } from './leadSla';
 
 describe('lead SLA — Kissflow Deadline', () => {
   const now = new Date('2026-12-08T12:00:00+05:30');
@@ -44,5 +44,18 @@ describe('lead SLA — Kissflow Deadline', () => {
       expected_at: '2026-12-10T10:00:00Z',
       closed_at: '2026-12-05T10:00:00Z',
     }, now)).toBe(false);
+  });
+});
+
+describe('leadPublicId', () => {
+  it('keeps a lead number such as LEAD-RMC-0024 in the ID column', () => {
+    expect(leadPublicId({ id: 'Pk1', request_id: 'LEAD-RMC-0024' })).toBe('LEAD-RMC-0024');
+    expect(leadPublicId({
+      id: 'Pk1',
+      request_id: 'Pk1',
+      subject: 'Acme',
+      Lead_ID: '{"Name":"LEAD-RMC-0024"}',
+    })).toBe('LEAD-RMC-0024');
+    expect(leadPublicId({ id: 'Pk1', request_id: 'Pk1', subject: 'Acme' })).toBe('Pk1');
   });
 });

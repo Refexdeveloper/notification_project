@@ -2,6 +2,7 @@
 export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'Lead Tracker: the ID column shows lead numbers such as LEAD-RMC-0024, and the Rejected card uses the same circle-X icon as Expense.',
   'Expense Management: the Rejected card uses a red circle-X icon. The SLA card keeps its previous icon.',
   'Overview dashboard: each summary card opens its own page, with that count split by application.',
   'Project Management: each dashboard card opens its own page of matching projects, tasks, users, or adoption.',

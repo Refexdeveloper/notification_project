@@ -17,6 +17,28 @@ export const LEAD_DASH_COLUMNS: AppRecordColumn[] = [
   { id: 'sla', label: 'SLA' },
 ];
 
+const LEAD_PUBLIC_ID = /\bLEAD-[A-Z0-9]+-\d+\b/i;
+
+/** Lead ID column — show LEAD-RMC-0024, not a Kissflow instance id or wrapped payload. */
+export function leadPublicId(row: AppRecordRow): string {
+  const fields = [
+    row.request_id,
+    row.subject,
+    row.Name,
+    row.name,
+    row.Lead_ID,
+    row.Lead_Id,
+    row.Lead_Number,
+    row.lead_number,
+  ];
+  for (const value of fields) {
+    const match = String(value ?? '').match(LEAD_PUBLIC_ID);
+    if (match) return match[0];
+  }
+  const fallback = String(row.request_id ?? '').trim();
+  return fallback || '—';
+}
+
 const IST = 'Asia/Kolkata';
 const istYmdFmt = new Intl.DateTimeFormat('en-CA', {
   timeZone: IST,
