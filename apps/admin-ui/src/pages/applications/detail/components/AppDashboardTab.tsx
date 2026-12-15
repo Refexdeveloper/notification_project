@@ -45,8 +45,6 @@ import {
   filterAppRecords,
   ensureFilterOption,
   filterOptionMatches,
-  mergeUserFilterOptions,
-  isUsableUserFilterLabel,
   uniqueUsersForFilter,
   mergeRosterWithTicketCounts,
   misEligibleUsers,
@@ -1720,62 +1718,40 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     return emsRoleUsers(data?.app_users || []);
   }, [company, data?.app_users, entity, travelMode]);
 
-  const userFilterOptions = useMemo(() => {
-    if (isEmsLayout || leadMode || isPmLayout || itsmCompanyMode || travelMode || isSolarLayout || isP2pLayout) {
-      const travelUnscopedRole = travelMode && company === 'all' && entity === 'all' && travelRoleFilterUsers.length > 0;
-      const filterPeople = travelUnscopedRole ? travelRoleFilterUsers : userFilterPeople;
-      const unique = emsRoleUsers(filterPeople)
-        .map((u) => ({ id: String(u.user_id), label: String(u.user_name) }))
-        .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
-      const appTotal = Number(data?.metrics.total_users || 0);
-      const rosterTotal = Number(rosterAppTotals?.total || 0);
-      const unscopedRoster = (isEmsLayout || travelMode || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout || isPmLayout) && company === 'all' && entity === 'all';
-      const shown = travelUnscopedRole
-        ? unique.length
-        : unscopedRoster && rosterTotal > 0
-          ? rosterTotal
-          : unscopedRoster
-            ? Math.max(unique.length, appTotal)
-            : unique.length;
-      const base = [
-        { id: 'all', label: shown ? `All Users (${shown})` : 'All Users' },
-        ...unique,
-      ];
-      const selectedStillValid = unique.some((o) => filterOptionMatches(o, userFilter));
-      return selectedStillValid
-        ? ensureFilterOption(base, userFilter, assignedFilterName)
-        : base;
+  const listedFilterUsers = useMemo(() => {
+    const roleDashboard = isEmsLayout || leadMode || isPmLayout || itsmCompanyMode || travelMode || isSolarLayout || isP2pLayout;
+    if (!roleDashboard) return uniqueUsersForFilter(userFilterPeople);
+    const travelUnscopedRole = travelMode && company === 'all' && entity === 'all' && travelRoleFilterUsers.length > 0;
+    return emsRoleUsers(travelUnscopedRole ? travelRoleFilterUsers : userFilterPeople);
+  }, [company, entity, isEmsLayout, isPmLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, travelMode, travelRoleFilterUsers, userFilterPeople]);
+
+  const adoptionUsersCount = useMemo(() => {
+    const unscoped = company === 'all' && entity === 'all';
+    if (unscoped) {
+      const overview = Number(rosterAppTotals?.total || 0);
+      if (overview > 0) return overview;
+      const payload = Number(data?.metrics.total_users || 0);
+      if (payload > 0) return payload;
     }
-    const options = userFilterPeople
-      .filter((u) => {
-        const name = String(u.user_name || '').trim();
-        return isUsableUserFilterLabel(name, u.user_id);
-      })
+    return listedFilterUsers.length;
+  }, [company, data?.metrics.total_users, entity, listedFilterUsers.length, rosterAppTotals?.total]);
+
+  const userFilterOptions = useMemo(() => {
+    const unique = listedFilterUsers
       .map((u) => ({
         id: String(u.user_id || '').trim() || personDedupeKey(u.user_name) || String(u.user_name),
-        label: u.user_name || String(u.user_id),
-        email: String(u.email || '').trim().toLowerCase(),
-      }));
-    const deduped = new Map<string, { id: string; label: string }>();
-    for (const o of options) {
-      const key = o.email.includes('@')
-        ? `email:${o.email}`
-        : (o.id ? `id:${o.id.toLowerCase()}` : `name:${o.label.trim().toLowerCase()}`);
-      if (!deduped.has(key)) deduped.set(key, { id: o.id, label: o.label });
-    }
-    const unique = mergeUserFilterOptions([...deduped.values()]);
+        label: String(u.user_name || u.user_id),
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
     const base = [
-      { id: 'all', label: unique.length ? `All Users (${unique.length})` : 'All Users' },
+      { id: 'all', label: adoptionUsersCount ? `All Users (${adoptionUsersCount})` : 'All Users' },
       ...unique,
     ];
-    // Keep a still-eligible selected id so <select> does not snap.
-    // Lead / ITSM / EMS / P2P / PM / Solar / Travel: filter already includes the full APP_ROLE roster.
-    // Other apps: do not re-add roster-only names absent from MIS.
     const selectedStillValid = unique.some((o) => filterOptionMatches(o, userFilter));
     return selectedStillValid
       ? ensureFilterOption(base, userFilter, assignedFilterName)
       : base;
-  }, [assignedFilterName, company, data?.metrics.total_users, entity, rosterAppTotals?.total, isEmsLayout, isPmLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, travelMode, travelRoleFilterUsers, userFilter, userFilterPeople]);
+  }, [adoptionUsersCount, assignedFilterName, listedFilterUsers, userFilter]);
 
   useEffect(() => {
     if (userFilter === 'all') return;
@@ -2165,7 +2141,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   )
     ? ((isEmsLayout || travelMode || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout) ? userFilterPeople : adoptionFilterUsers)
     : workUsers;
-  const usersCardCount = adoptionCounts(adoptionReportUsers).all;
+  const usersCardCount = adoptionUsersCount;
 
   const handleTopIssueUsersClick = useCallback((kind: 'sr' | 'incident') => {
     setKpiFocus(null);
@@ -2727,7 +2703,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                 </div>
                 {usageReportOpen ? (
                   <TravelUserUsageReport
-                    people={userFilterPeople}
+                    people={listedFilterUsers}
                     records={kpiRecords}
                     description="Who used the app on the day and each person's travel requests. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
                     roleFallback="Travel user"
@@ -3001,7 +2977,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                 </div>
                 {usageReportOpen ? (
                   <TravelUserUsageReport
-                    people={userFilterPeople}
+                    people={listedFilterUsers}
                     records={kpiRecords}
                     description="Who used the app on the day and each person's expense claims. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
                     roleFallback="Expense user"
@@ -3151,7 +3127,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                 </div>
                 {usageReportOpen ? (
                   <TravelUserUsageReport
-                    people={userFilterPeople}
+                    people={listedFilterUsers}
                     records={kpiRecords}
                     description="Who used the app on the day and each person's help desk tickets. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
                     roleFallback="Help desk user"
@@ -3336,7 +3312,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
               </div>
               {leadMode && usageReportOpen ? (
                 <TravelUserUsageReport
-                  people={userFilterPeople}
+                  people={listedFilterUsers}
                   records={kpiRecords}
                   description="Who used the app on the day and each person's leads. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
                   roleFallback="Lead user"
@@ -3351,7 +3327,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
               ) : null}
               {isSolarLayout && usageReportOpen ? (
                 <TravelUserUsageReport
-                  people={userFilterPeople}
+                  people={listedFilterUsers}
                   records={kpiRecords}
                   description="Who used the app on the day and each person's solar claims. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
                   roleFallback="Solar user"
@@ -3496,7 +3472,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
             ) : null}
             {isP2pLayout && usageReportOpen ? (
               <TravelUserUsageReport
-                people={userFilterPeople}
+                people={listedFilterUsers}
                 records={kpiRecords}
                 description="Who used the app on the day and each person's purchase orders. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
                 roleFallback="P2P user"
@@ -3511,7 +3487,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
             ) : null}
             {isPmLayout && usageReportOpen ? (
               <TravelUserUsageReport
-                people={userFilterPeople}
+                people={listedFilterUsers}
                 records={kpiRecords}
                 description="Who used the app on the day and each person's project tasks. A sign-in lasts a week, so used the app means they opened it that day. Usage is recorded from Sat, 21 Nov; days before that show as not used."
                 roleFallback="Project user"
