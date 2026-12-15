@@ -57,5 +57,15 @@ describe('leadPublicId', () => {
       Lead_ID: '{"Name":"LEAD-RMC-0024"}',
     })).toBe('LEAD-RMC-0024');
     expect(leadPublicId({ id: 'Pk1', request_id: 'Pk1', subject: 'Acme' })).toBe('Pk1');
+    expect(leadPublicId({
+      id: 'Pk2',
+      request_id: '1209',
+      website: 'Refex Mobility',
+    })).toBe('Refex Mobility-1209');
+    expect(leadPublicId({
+      id: 'Pk3',
+      request_id: 'Refex Mobility-1209',
+      website: 'Refex Mobility',
+    })).toBe('Refex Mobility-1209');
   });
 });

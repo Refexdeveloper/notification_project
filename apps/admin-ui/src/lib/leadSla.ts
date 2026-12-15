@@ -19,7 +19,11 @@ export const LEAD_DASH_COLUMNS: AppRecordColumn[] = [
 
 const LEAD_PUBLIC_ID = /\bLEAD-[A-Z0-9]+-\d+\b/i;
 
-/** Lead ID column — show LEAD-RMC-0024, not a Kissflow instance id or wrapped payload. */
+function leadWebsiteName(row: AppRecordRow): string {
+  return String(row.website || row.website_name || row.Website_and_form || row.Website || '').trim();
+}
+
+/** Lead ID column — LEAD-RMC-0024, or the website plus the number, such as Refex Mobility-1209. */
 export function leadPublicId(row: AppRecordRow): string {
   const fields = [
     row.request_id,
@@ -35,8 +39,10 @@ export function leadPublicId(row: AppRecordRow): string {
     const match = String(value ?? '').match(LEAD_PUBLIC_ID);
     if (match) return match[0];
   }
-  const fallback = String(row.request_id ?? '').trim();
-  return fallback || '—';
+  const raw = String(row.request_id ?? '').trim();
+  const website = leadWebsiteName(row);
+  if (/^\d+$/.test(raw) && website) return `${website}-${raw}`;
+  return raw || '—';
 }
 
 const IST = 'Asia/Kolkata';
