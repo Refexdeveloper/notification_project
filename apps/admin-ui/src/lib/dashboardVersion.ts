@@ -2,6 +2,7 @@
 export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'Overview dashboard: each summary card opens its own page, with that count split by application.',
   'Project Management: each dashboard card opens its own page of matching projects, tasks, users, or adoption.',
   'Every dashboard: the horizontal workflow stepper shows each step status, the person, the time, and the aging. Skipped steps stay blank.',
   'Travel Management: the Users card opens the user usage report. Other cards close it. Show open tasks lists each request with its step, name, and overdue time.',

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   ArrowRight,
   BarChart3,
   LayoutGrid,
@@ -199,16 +200,58 @@ function KpiCard({
   );
 }
 
+const DASH_CARD_TITLES: Record<ConsolidatedKpiFocus, string> = {
+  total: 'Total items',
+  users: 'Total users',
+  sign_in_today: 'Active / signed in today',
+  adoption_today: 'Adoption today',
+  open: 'Open items',
+  closed: 'Closed items',
+  opened_today: 'Opened today',
+  closed_today: 'Closed today',
+};
+
+function dashCardDisplay(focus: ConsolidatedKpiFocus, totals: ReturnType<typeof aggregateMetrics>): string {
+  if (focus === 'total') return displayDashCount(totals.open_tickets + totals.closed_tickets + totals.rejected);
+  if (focus === 'users') return displayDashCount(totals.total_users);
+  if (focus === 'sign_in_today') return displayDashCount(totals.sign_in_today);
+  if (focus === 'adoption_today') {
+    return `${totals.total_users ? Math.round((totals.sign_in_today / totals.total_users) * 100) : 0}%`;
+  }
+  if (focus === 'open') return displayDashCount(totals.open_tickets);
+  if (focus === 'closed') return displayDashCount(totals.closed_tickets);
+  if (focus === 'opened_today') return displayDashCount(totals.opened_today);
+  return displayDashCount(totals.closed_today);
+}
+
+function appFocusRow(app: DashboardApplication, focus: ConsolidatedKpiFocus): { label: string; value: string } {
+  const m = app.metrics;
+  const labels = app.metric_labels;
+  if (focus === 'total') return { label: 'Total items', value: displayDashCount(appTotalItems(m)) };
+  if (focus === 'users') return { label: 'Total users', value: displayDashCount(m.total_users) };
+  if (focus === 'sign_in_today') return { label: labels.sign_in_today || 'Signed in today', value: displayDashCount(m.sign_in_today) };
+  if (focus === 'adoption_today') {
+    const rate = m.total_users ? Math.round((m.sign_in_today / m.total_users) * 100) : 0;
+    return { label: 'Adoption today', value: `${rate}%` };
+  }
+  if (focus === 'open') return { label: labels.open_tickets || 'Open items', value: displayDashCount(m.open_tickets) };
+  if (focus === 'closed') return { label: labels.closed_tickets || 'Closed items', value: displayDashCount(m.closed_tickets) };
+  if (focus === 'opened_today') return { label: 'Opened today', value: displayDashCount(m.opened_today) };
+  return { label: 'Closed today', value: displayDashCount(m.closed_today) };
+}
+
 function AppDetailCard({
   app,
   accentIndex,
   onOpen,
   embed = false,
+  focus = null,
 }: {
   app: DashboardApplication;
   accentIndex: number;
   onOpen: () => void;
   embed?: boolean;
+  focus?: ConsolidatedKpiFocus | null;
 }) {
   const m = app.metrics;
   const labels = app.metric_labels;
@@ -232,6 +275,8 @@ function AppDetailCard({
         : 'No timestamp'
   }${app.snapshot_stale ? ' · stale' : ''}`;
 
+  const focused = focus ? appFocusRow(app, focus) : null;
+
   return (
     <DashboardCard
       title={app.application_name}
@@ -248,6 +293,12 @@ function AppDetailCard({
       }
     >
       <div className="mb-4 h-1 w-full rounded-full" style={{ background: accent.bg }} />
+      {focused ? (
+        <div className="mb-3 rounded-xl px-3 py-3 ring-1 ring-[#D0E0F5]" style={{ background: accent.bg }}>
+          <p className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: accent.text }}>{focused.label}</p>
+          <p className="text-2xl font-bold tabular-nums text-slate-900">{focused.value}</p>
+        </div>
+      ) : null}
       <div className="space-y-2">
         {rows.map((row, index) => (
           <div
@@ -312,15 +363,19 @@ export default function DashboardPage() {
   const [filterLoading, setFilterLoading] = useState(false);
   const [catalogRecords, setCatalogRecords] = useState<AppRecordRow[]>([]);
   const [catalogReady, setCatalogReady] = useState(false);
-  const [kpiFocus, setKpiFocus] = useState<ConsolidatedKpiFocus | null>(null);
   const appsSectionRef = useRef<HTMLDivElement | null>(null);
+  const dashCard = useMemo(() => {
+    const raw = searchParams.get('card') || '';
+    return raw in DASH_CARD_TITLES ? raw as ConsolidatedKpiFocus : null;
+  }, [searchParams]);
 
-  const handleKpiClick = useCallback((focus: ConsolidatedKpiFocus) => {
-    setKpiFocus((prev) => (prev === focus ? null : focus));
-    window.requestAnimationFrame(() => {
-      appsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    });
-  }, []);
+  const openDashCard = useCallback((focus: ConsolidatedKpiFocus) => {
+    setSearchParams(withEmbedParams(searchParams, { card: focus }));
+  }, [searchParams, setSearchParams]);
+
+  const closeDashCard = useCallback(() => {
+    setSearchParams(withEmbedParams(searchParams, { card: null }));
+  }, [searchParams, setSearchParams]);
 
   useEffect(() => {
     const fromUrl = searchParams.get('app');
@@ -617,20 +672,21 @@ export default function DashboardPage() {
     const list = selectedAppId === 'all'
       ? displayApplications
       : displayApplications.filter((a) => `${a.environment}-${a.application_id}` === selectedAppId);
-    if (!kpiFocus) return list;
+    if (!dashCard) return list;
     const metricOf = (app: DashboardApplication): number => {
       const m = app.metrics;
-      if (kpiFocus === 'total') return appTotalItems(m);
-      if (kpiFocus === 'users') return m.total_users || 0;
-      if (kpiFocus === 'sign_in_today' || kpiFocus === 'adoption_today') return m.sign_in_today || 0;
-      if (kpiFocus === 'open') return m.open_tickets || 0;
-      if (kpiFocus === 'closed') return m.closed_tickets || 0;
-      if (kpiFocus === 'opened_today') return m.opened_today || 0;
-      if (kpiFocus === 'closed_today') return m.closed_today || 0;
+      if (dashCard === 'total') return appTotalItems(m);
+      if (dashCard === 'users') return m.total_users || 0;
+      if (dashCard === 'sign_in_today') return m.sign_in_today || 0;
+      if (dashCard === 'adoption_today') return m.total_users ? m.sign_in_today / m.total_users : 0;
+      if (dashCard === 'open') return m.open_tickets || 0;
+      if (dashCard === 'closed') return m.closed_tickets || 0;
+      if (dashCard === 'opened_today') return m.opened_today || 0;
+      if (dashCard === 'closed_today') return m.closed_today || 0;
       return 0;
     };
     return [...list].sort((a, b) => metricOf(b) - metricOf(a));
-  }, [displayApplications, selectedAppId, kpiFocus]);
+  }, [displayApplications, selectedAppId, dashCard]);
 
   const totals = useMemo(() => aggregateMetrics(filteredApps), [filteredApps]);
 
@@ -714,28 +770,41 @@ export default function DashboardPage() {
                   {filterLoading ? (
                     <p className="text-sm font-medium text-slate-500">Applying filters…</p>
                   ) : null}
+                  {dashCard ? (
+                    <div className="flex items-end justify-between gap-3">
+                      <div>
+                        <button
+                          type="button"
+                          onClick={closeDashCard}
+                          className="inline-flex items-center gap-1 text-sm font-semibold text-[#3977BE] hover:underline"
+                        >
+                          <ArrowLeft className="h-3.5 w-3.5" />
+                          Dashboard
+                        </button>
+                        <h2 className={`mt-1 ${NE_TYPE.sectionTitle}`}>{DASH_CARD_TITLES[dashCard]}</h2>
+                        <p className="mt-1 text-3xl font-bold tabular-nums text-slate-900">{dashCardDisplay(dashCard, totals)}</p>
+                      </div>
+                    </div>
+                  ) : (
                   <div className={`${neKpiBalancedGridClass(8)}${filterLoading ? ' opacity-60' : ''}`}>
                     <KpiCard
                       label="Total items"
                       value={totals.open_tickets + totals.closed_tickets + totals.rejected}
                       shareOf={totals.open_tickets + totals.closed_tickets + totals.rejected}
                       styleIndex={0}
-                      active={kpiFocus === 'total'}
-                      onClick={() => handleKpiClick('total')}
+                      onClick={() => openDashCard('total')}
                     />
                     <KpiCard
                       label="Total users"
                       value={totals.total_users}
                       styleIndex={1}
-                      active={kpiFocus === 'users'}
-                      onClick={() => handleKpiClick('users')}
+                      onClick={() => openDashCard('users')}
                     />
                     <KpiCard
                       label="Active / signed in today"
                       value={totals.sign_in_today}
                       styleIndex={2}
-                      active={kpiFocus === 'sign_in_today'}
-                      onClick={() => handleKpiClick('sign_in_today')}
+                      onClick={() => openDashCard('sign_in_today')}
                     />
                     <EmbedKpiCard
                       label="Adoption today"
@@ -749,43 +818,39 @@ export default function DashboardPage() {
                       themes={[EMBED_ADOPTION_THEME]}
                       styleIndex={0}
                       surface="white"
-                      active={kpiFocus === 'adoption_today'}
-                      onClick={() => handleKpiClick('adoption_today')}
+                      onClick={() => openDashCard('adoption_today')}
                     />
                     <KpiCard
                       label="Open items"
                       value={totals.open_tickets}
                       shareOf={totals.open_tickets + totals.closed_tickets + totals.rejected}
                       styleIndex={2}
-                      active={kpiFocus === 'open'}
-                      onClick={() => handleKpiClick('open')}
+                      onClick={() => openDashCard('open')}
                     />
                     <KpiCard
                       label="Closed items"
                       value={totals.closed_tickets}
                       shareOf={totals.open_tickets + totals.closed_tickets + totals.rejected}
                       styleIndex={3}
-                      active={kpiFocus === 'closed'}
-                      onClick={() => handleKpiClick('closed')}
+                      onClick={() => openDashCard('closed')}
                     />
                     <KpiCard
                       label="Opened today"
                       value={totals.opened_today}
                       styleIndex={0}
-                      active={kpiFocus === 'opened_today'}
-                      onClick={() => handleKpiClick('opened_today')}
+                      onClick={() => openDashCard('opened_today')}
                     />
                     <KpiCard
                       label="Closed today"
                       value={totals.closed_today}
                       styleIndex={2}
-                      active={kpiFocus === 'closed_today'}
-                      onClick={() => handleKpiClick('closed_today')}
+                      onClick={() => openDashCard('closed_today')}
                     />
                   </div>
+                  )}
 
                 <div ref={appsSectionRef} id="ne-consolidated-apps">
-                <SectionHeader icon={LayoutGrid} title="Application detail" accent="from-blue-500 to-indigo-600" />
+                <SectionHeader icon={LayoutGrid} title={dashCard ? 'By application' : 'Application detail'} accent="from-blue-500 to-indigo-600" />
 
                 <div
                   className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
@@ -805,6 +870,7 @@ export default function DashboardPage() {
                         app={app}
                         accentIndex={index}
                         embed={embed}
+                        focus={dashCard}
                         onOpen={() => {
                           const stored = resolveEmbedOpenUrl({
                             embed,
