@@ -82,7 +82,9 @@ import { compactMisName, looksLikeKissflowUserId, normalizeItsmPersonLabel, pers
 import {
   buildEntityBucketOptions,
   buildRefexCompanyOptions,
+  companiesForEntityBucket,
   sortCompanyFilterOptions,
+  travelUserInCompanyScope,
   userMatchesCompanyFilter,
 } from '@/lib/refexCompanies';
 import {
@@ -1680,6 +1682,9 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       roster,
       stampedInventory.length ? stampedInventory : recordInventory,
     );
+    if ((travelMode || isSolarLayout) && (entity !== 'all' || company !== 'all')) {
+      return stamped.filter((user) => travelUserInCompanyScope(user, entity, company));
+    }
     if (company !== 'all') return stamped.filter((u) => userMatchesCompanyFilter(u, company));
     return stamped;
   }, [company, data?.app_users, data?.users, entity, fallbackAppUsers, isEmsLayout, isPmLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, recordInventory, stampedInventory, travelMode]);
@@ -1819,15 +1824,17 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     const rows = companyCountsFromRecords(source, { itsmCompanyMode, entity: companyEntity });
     const counts: Record<string, number> = {};
     for (const r of rows) counts[r.id] = r.count;
-    return sortCompanyFilterOptions(ensureFilterOption(
-      buildRefexCompanyOptions(counts, {
-        includeAll: true,
-        allLabel: 'All companies',
-        entity: companyEntity,
-      }),
-      company,
-    ));
-  }, [company, entity, filterInventory, isEmsLayout, itsmCompanyMode, recordInventory, stampedInventory]);
+    let options = buildRefexCompanyOptions(counts, {
+      includeAll: true,
+      allLabel: 'All companies',
+      entity: companyEntity,
+    });
+    if ((travelMode || isSolarLayout) && (companyEntity === 'refex' || companyEntity === 'venwind')) {
+      const allowed = new Set(companiesForEntityBucket(companyEntity).map((row) => row.id));
+      options = options.filter((row) => row.id === 'all' || allowed.has(row.id));
+    }
+    return sortCompanyFilterOptions(ensureFilterOption(options, company));
+  }, [company, entity, filterInventory, isEmsLayout, isSolarLayout, itsmCompanyMode, recordInventory, stampedInventory, travelMode]);
 
   const departmentOptions = useMemo(() => {
     // IT Help Desk: no Department filter.

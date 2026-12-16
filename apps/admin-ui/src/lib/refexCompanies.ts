@@ -400,6 +400,23 @@ export function companyBelongsToEntity(companyLabelOrId: string, entityFilter: s
   );
 }
 
+/**
+ * Travel and Solar user lists follow the entity's companies.
+ * A selected company keeps only that company. An entity with All companies
+ * keeps users whose company belongs to that entity.
+ */
+export function travelUserInCompanyScope(
+  user: { company?: unknown; company_key?: unknown },
+  entity: string,
+  company: string,
+): boolean {
+  const companyFilter = String(company || 'all').trim().toLowerCase();
+  if (companyFilter && companyFilter !== 'all') return userMatchesCompanyFilter(user, companyFilter);
+  const entityFilter = String(entity || 'all').trim().toLowerCase();
+  if (!entityFilter || entityFilter === 'all') return true;
+  return companyBelongsToEntity(String(user.company || user.company_key || ''), entityFilter);
+}
+
 /** Roster / adoption user match for the Company filter (legal company stamp). */
 export function userMatchesCompanyFilter(
   user: {

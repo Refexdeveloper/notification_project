@@ -21,6 +21,7 @@ import {
   buildRefexCompanyOptions,
   companyIdFromLabel,
   recordMatchesCompany,
+  travelUserInCompanyScope,
   userMatchesCompanyFilter,
 } from './refexCompanies';
 import { isPlaceholderPersonName, normalizeItsmPersonLabel, personLabelMatches, uniquePersonLabels } from './personName';
@@ -895,6 +896,21 @@ describe('stampAppUsersWithCompanyFromRecords', () => {
     );
     expect(stamped[0].company || '').toBe('');
     expect(userMatchesCompanyFilter(stamped[0], companyIdFromLabel(holding))).toBe(false);
+  });
+});
+
+describe('travelUserInCompanyScope', () => {
+  const industries = { company: 'Refex Industries Limited' };
+  const venwind = { company: 'Venwind Refex Power Limited' };
+
+  it('keeps Refex companies when Refex is selected and All companies is selected', () => {
+    expect(travelUserInCompanyScope(industries, 'refex', 'all')).toBe(true);
+    expect(travelUserInCompanyScope(venwind, 'refex', 'all')).toBe(false);
+  });
+
+  it('keeps only the selected company', () => {
+    expect(travelUserInCompanyScope(industries, 'refex', companyIdFromLabel('Refex Industries Limited'))).toBe(true);
+    expect(travelUserInCompanyScope(venwind, 'venwind', companyIdFromLabel('Refex Industries Limited'))).toBe(false);
   });
 });
 
