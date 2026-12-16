@@ -5,7 +5,7 @@ export const DASHBOARD_VERSION_NOTES = [
   'Travel Management: Extrovis lists Extrovis companies, and Venwind lists Venwind companies.',
   'Solar Expense: the User filter lists the application database users, then narrows them by the selected entity and company.',
   'Travel Management: choosing an entity limits the Company filter and the User filter to that entity’s companies.',
-  'Expense Management: the Company filter lists the claim company, including Company SCIM.',
+  'Expense Management: the Entity filter uses the claim entity key, and the Company filter uses the claim company key.',
   'Expense Management: the Company filter lists every company stored on the claims.',
   'Every application: choosing a user in the User filter updates Adoption overall, Users, Signed in today, Adoption today, and Active users.',
   'Travel Management: the Request ID column shows TRE-VRPL_Wind-FY26-014 instead of a numeric id.',

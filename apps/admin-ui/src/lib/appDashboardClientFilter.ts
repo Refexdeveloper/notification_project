@@ -649,6 +649,26 @@ export function countPmPortfolio(items: AppRecordRow[]) {
   return out;
 }
 
+function emsEntityFilterKey(row: {
+  entity?: unknown;
+  entity_key?: unknown;
+  employee_entity?: unknown;
+}): string {
+  const key = String(row.entity_key || '').trim().toLowerCase();
+  if (key && key !== '—' && key !== '-') return key;
+  return String(row.entity || row.employee_entity || '').trim().toLowerCase();
+}
+
+function emsEntityFilterLabel(row: {
+  entity?: unknown;
+  entity_key?: unknown;
+  employee_entity?: unknown;
+}): string {
+  const label = String(row.entity || row.employee_entity || '').trim();
+  if (label && label !== '—' && label !== '-') return label;
+  return emsEntityFilterKey(row);
+}
+
 function emsStoredCompanyLabel(row: {
   company?: unknown;
   company_name?: unknown;
@@ -669,14 +689,31 @@ function emsStoredCompanyLabel(row: {
   return '';
 }
 
+/** Company filter value: the claim company key, or a stable key from the company name. */
+export function emsCompanyFilterKey(row: {
+  company?: unknown;
+  company_name?: unknown;
+  company_key?: unknown;
+  assignee_company?: unknown;
+  entity?: unknown;
+  entity_key?: unknown;
+}): string {
+  const stored = String(row.company_key || '').trim().toLowerCase();
+  if (stored && stored !== 'all' && stored !== '—' && stored !== '-') return stored;
+  const label = emsStoredCompanyLabel(row);
+  if (!label) return '';
+  return (resolveCompanyIdFromText(label) || companyIdFromLabel(label)).toLowerCase();
+}
+
 export function emsCompanyOptionsFromRecords(
   items: AppRecordRow[],
+  { useCompanyKey = false }: { useCompanyKey?: boolean } = {},
 ): Array<{ id: string; label: string; count: number }> {
   const counts = new Map<string, { label: string; count: number }>();
   for (const row of items || []) {
     const label = emsStoredCompanyLabel(row);
-    if (!label) continue;
-    const id = label.toLowerCase();
+    const id = useCompanyKey ? emsCompanyFilterKey(row) : label.toLowerCase();
+    if (!label || !id) continue;
     const hit = counts.get(id);
     if (!hit) {
       counts.set(id, { label, count: 1 });
@@ -691,12 +728,36 @@ export function emsCompanyOptionsFromRecords(
 }
 
 function recordMatchesEmsCompany(
-  row: { company?: unknown; company_name?: unknown; assignee_company?: unknown; entity?: unknown; entity_key?: unknown },
+  row: {
+    company?: unknown;
+    company_name?: unknown;
+    company_key?: unknown;
+    assignee_company?: unknown;
+    entity?: unknown;
+    entity_key?: unknown;
+  },
   filterId: string,
 ): boolean {
   const want = String(filterId || 'all').trim().toLowerCase();
   if (!want || want === 'all') return true;
+  const key = emsCompanyFilterKey(row);
+  if (key && key === want) return true;
   return emsStoredCompanyLabel(row).toLowerCase() === want;
+}
+
+/** Expense user list: match the company key selected in the Company filter. */
+export function userMatchesEmsCompanyKey(
+  user: { company?: unknown; company_name?: unknown; company_key?: unknown },
+  companyFilter: string,
+): boolean {
+  const want = String(companyFilter || 'all').trim().toLowerCase();
+  if (!want || want === 'all') return true;
+  return [user.company_key, user.company, user.company_name].some((value) => {
+    const text = String(value || '').trim();
+    if (!text) return false;
+    if (text.toLowerCase() === want) return true;
+    return (resolveCompanyIdFromText(text) || companyIdFromLabel(text)).toLowerCase() === want;
+  });
 }
 
 export function emsEntityOptionsFromRecords(
@@ -704,9 +765,9 @@ export function emsEntityOptionsFromRecords(
 ): Array<{ id: string; label: string; count: number }> {
   const counts = new Map<string, { label: string; count: number }>();
   for (const row of items || []) {
-    const label = String(row.entity || row.entity_key || '').trim();
-    if (!label || label === '—') continue;
-    const id = label.toLowerCase();
+    const id = emsEntityFilterKey(row);
+    const label = emsEntityFilterLabel(row);
+    if (!id || !label || label === '—') continue;
     const hit = counts.get(id);
     if (!hit) {
       counts.set(id, { label, count: 1 });
@@ -726,6 +787,7 @@ function recordMatchesEmsEntity(
 ): boolean {
   const want = String(filterId || 'all').trim().toLowerCase();
   if (!want || want === 'all') return true;
+  if (emsEntityFilterKey(row) === want) return true;
   return [row.entity, row.entity_key, row.employee_entity]
     .map((value) => String(value || '').trim().toLowerCase())
     .some((value) => value === want);

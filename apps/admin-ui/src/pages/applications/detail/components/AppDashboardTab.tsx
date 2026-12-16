@@ -44,6 +44,7 @@ import {
   entityCountsFromRecords,
   emsEntityOptionsFromRecords,
   emsCompanyOptionsFromRecords,
+  userMatchesEmsCompanyKey,
   filterAppRecords,
   ensureFilterOption,
   filterOptionMatches,
@@ -1700,6 +1701,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     if ((travelMode || isSolarLayout) && (entity !== 'all' || company !== 'all')) {
       return stamped.filter((user) => travelUserInCompanyScope(user, entity, company));
     }
+    if (company !== 'all' && isEmsLayout) return stamped.filter((u) => userMatchesEmsCompanyKey(u, company));
     if (company !== 'all') return stamped.filter((u) => userMatchesCompanyFilter(u, company));
     return stamped;
   }, [company, data?.app_users, data?.users, entity, fallbackAppUsers, filterInventory, isEmsLayout, isPmLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, recordInventory, stampedInventory, travelMode]);
@@ -1839,7 +1841,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         ? (filterInventory.length ? filterInventory : recordInventory)
         : filterInventory;
       return ensureFilterOption(
-        [{ id: 'all', label: 'All companies' }, ...emsCompanyOptionsFromRecords(source)],
+        [{ id: 'all', label: 'All companies' }, ...emsCompanyOptionsFromRecords(source, { useCompanyKey: true })],
         company,
       );
     }

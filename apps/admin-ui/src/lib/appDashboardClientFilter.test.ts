@@ -6,7 +6,10 @@ import {
   countTodayActivity,
   countPmPortfolio,
   ensureFilterOption,
+  emsCompanyOptionsFromRecords,
+  emsEntityOptionsFromRecords,
   filterAppRecords,
+  userMatchesEmsCompanyKey,
   websiteCountsFromRecords,
   mergeRosterWithTicketCounts,
   mergeUserFilterOptions,
@@ -899,6 +902,41 @@ describe('stampAppUsersWithCompanyFromRecords', () => {
     );
     expect(stamped[0].company || '').toBe('');
     expect(userMatchesCompanyFilter(stamped[0], companyIdFromLabel(holding))).toBe(false);
+  });
+});
+
+describe('expense entity and company keys', () => {
+  const rows = [
+    {
+      id: '1',
+      entity: 'RIL_RMC',
+      entity_key: 'ril_rmc',
+      company: 'Refex Industries Limited',
+      company_name: 'Refex Industries Limited',
+      status: 'open',
+    },
+    {
+      id: '2',
+      entity: 'ADMS_MedTech',
+      entity_key: 'adms_medtech',
+      company: 'Adonismedical',
+      company_name: 'Adonismedical',
+      company_key: 'adonismedical',
+      status: 'open',
+    },
+  ] as AppRecordRow[];
+
+  it('uses the entity key and the company key as filter values', () => {
+    expect(emsEntityOptionsFromRecords(rows).map((row) => [row.id, row.label])).toEqual([
+      ['adms_medtech', 'ADMS_MedTech'],
+      ['ril_rmc', 'RIL_RMC'],
+    ]);
+    const companies = emsCompanyOptionsFromRecords(rows, { useCompanyKey: true });
+    expect(companies.find((row) => row.label === 'Refex Industries Limited')?.id).toBe('refex-industries-limited');
+    expect(companies.find((row) => row.label === 'Adonismedical')?.id).toBe('adonismedical');
+    expect(filterAppRecords(rows, { entity: 'ril_rmc', emsEntityMode: true })).toHaveLength(1);
+    expect(filterAppRecords(rows, { company: 'refex-industries-limited', emsCompanyMode: true })).toHaveLength(1);
+    expect(userMatchesEmsCompanyKey({ company: 'Refex Industries Limited' }, 'refex-industries-limited')).toBe(true);
   });
 });
 
