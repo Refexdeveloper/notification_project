@@ -2,7 +2,7 @@
 export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
 
 export const DASHBOARD_VERSION_NOTES = [
-  'Travel Management: Refex lists Refex companies, and Venwind lists Venwind companies.',
+  'Travel Management: Extrovis lists Extrovis companies, and Venwind lists Venwind companies.',
   'Solar Expense: the User filter lists the application database users, then narrows them by the selected entity and company.',
   'Travel Management: choosing an entity limits the Company filter and the User filter to that entity’s companies.',
   'Expense Management: the Company filter lists the claim company, including Company SCIM.',

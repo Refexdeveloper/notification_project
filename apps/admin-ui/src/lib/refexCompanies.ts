@@ -370,15 +370,24 @@ export function recordMatchesCompany(
   return fallback === filter;
 }
 
+/** Known companies for a Travel entity when claims do not already list them. */
+export function travelEntityCompanyCatalog(entity: string): RefexCompany[] {
+  const bucket = String(entity || '').trim().toLowerCase();
+  if (bucket === 'extrovis') return EXTRA_COMPANY_OPTIONS;
+  if (bucket === 'venwind') return REFEX_COMPANIES.filter((row) => row.id.includes('venwind'));
+  return [];
+}
+
 /**
  * Travel: a company belongs to the clicked entity by its name.
- * Refex keeps Refex companies and leaves out Venwind. Venwind keeps Venwind.
+ * Refex keeps Refex companies, Extrovis keeps Extrovis companies, Venwind keeps Venwind.
  */
 export function travelCompanyMatchesEntity(companyLabel: string, entity: string): boolean {
   const entityFilter = String(entity || 'all').trim().toLowerCase();
   const label = String(companyLabel || '').trim();
-  if (!label || label === '—' || label === '-' || isEntityBucketLabel(label)) return false;
-  if (/^(yes|no|n\/a|none)$/i.test(label)) return false;
+  if (!label || label === '—' || label === '-') return false;
+  if (/^(yes|no|n\/a|none|refex|venwind|refex group)$/i.test(label)) return false;
+  if (entityFilter !== 'extrovis' && /^extrovis$/i.test(label)) return false;
   if (!entityFilter || entityFilter === 'all') return true;
   return companyBelongsToEntity(label, entityFilter);
 }

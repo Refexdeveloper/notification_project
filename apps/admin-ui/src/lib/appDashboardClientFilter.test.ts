@@ -23,6 +23,7 @@ import {
   recordMatchesCompany,
   travelUserInCompanyScope,
   travelCompanyMatchesEntity,
+  travelEntityCompanyCatalog,
   userMatchesClaimCompanies,
   userMatchesCompanyFilter,
 } from './refexCompanies';
@@ -909,6 +910,21 @@ describe('travelCompanyMatchesEntity', () => {
     expect(travelCompanyMatchesEntity('Yes', 'refex')).toBe(false);
     expect(travelCompanyMatchesEntity('Venwind Refex Power Limited', 'venwind')).toBe(true);
     expect(travelCompanyMatchesEntity('Refex Industries Limited', 'venwind')).toBe(false);
+    expect(travelCompanyMatchesEntity('Pharmacare', 'extrovis')).toBe(true);
+    expect(travelCompanyMatchesEntity('Refex Industries Limited', 'extrovis')).toBe(false);
+  });
+
+  it('lists Extrovis and Venwind companies for those entities', () => {
+    expect(travelEntityCompanyCatalog('extrovis').map((row) => row.label)).toEqual([
+      'Extrovis',
+      'Pharmacare',
+      'Modepro',
+      'Kavispharma',
+    ]);
+    expect(travelEntityCompanyCatalog('venwind').map((row) => row.label)).toEqual([
+      'Venwind Refex Power Limited',
+    ]);
+    expect(travelEntityCompanyCatalog('refex')).toEqual([]);
   });
 });
 

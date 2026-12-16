@@ -83,7 +83,10 @@ import {
   buildEntityBucketOptions,
   buildRefexCompanyOptions,
   companiesForEntityBucket,
+  normalizeCompanyText,
   sortCompanyFilterOptions,
+  travelCompanyMatchesEntity,
+  travelEntityCompanyCatalog,
   travelUserInCompanyScope,
   userMatchesClaimCompanies,
   userMatchesCompanyFilter,
@@ -1684,8 +1687,15 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       stampedInventory.length ? stampedInventory : recordInventory,
     );
     if (travelMode && entity !== 'all') {
-      const claimCompanies = emsCompanyOptionsFromRecords(filterInventory).map((row) => row.id);
-      return stamped.filter((user) => userMatchesClaimCompanies(user, claimCompanies, company));
+      const claimCompanies = emsCompanyOptionsFromRecords(filterInventory)
+        .filter((row) => travelCompanyMatchesEntity(row.label, entity))
+        .map((row) => row.id);
+      const catalogIds = travelEntityCompanyCatalog(entity).map((row) => row.label.toLowerCase());
+      const companyIds = [...new Set([...claimCompanies, ...catalogIds])];
+      return stamped.filter((user) => (
+        userMatchesClaimCompanies(user, companyIds, company)
+        || ((entity === 'extrovis' || entity === 'venwind') && String(company || 'all') === 'all' && travelUserInCompanyScope(user, entity, company))
+      ));
     }
     if ((travelMode || isSolarLayout) && (entity !== 'all' || company !== 'all')) {
       return stamped.filter((user) => travelUserInCompanyScope(user, entity, company));
@@ -1813,10 +1823,16 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
 
   const companyOptions = useMemo(() => {
     if (travelMode && entity !== 'all') {
-      return ensureFilterOption(
-        [{ id: 'all', label: 'All companies' }, ...emsCompanyOptionsFromRecords(filterInventory)],
+      const fromClaims = emsCompanyOptionsFromRecords(filterInventory)
+        .filter((row) => travelCompanyMatchesEntity(row.label, entity));
+      const seen = new Set(fromClaims.map((row) => normalizeCompanyText(row.label)));
+      const catalog = travelEntityCompanyCatalog(entity)
+        .filter((row) => !seen.has(normalizeCompanyText(row.label)))
+        .map((row) => ({ id: row.label.toLowerCase(), label: row.label }));
+      return sortCompanyFilterOptions(ensureFilterOption(
+        [{ id: 'all', label: 'All companies' }, ...fromClaims, ...catalog],
         company,
-      );
+      ));
     }
     if (isEmsLayout) {
       const source = entity === 'all'
