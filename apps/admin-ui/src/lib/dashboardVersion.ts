@@ -2,6 +2,7 @@
 export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'Travel Management: choosing an entity lists that entity’s companies, the users of those companies, and updates the cards.',
   'Solar Expense: the User filter lists the application database users, then narrows them by the selected entity and company.',
   'Travel Management: choosing an entity limits the Company filter and the User filter to that entity’s companies.',
   'Expense Management: the Company filter lists the claim company, including Company SCIM.',

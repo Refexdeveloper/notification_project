@@ -85,6 +85,7 @@ import {
   companiesForEntityBucket,
   sortCompanyFilterOptions,
   travelUserInCompanyScope,
+  userMatchesClaimCompanies,
   userMatchesCompanyFilter,
 } from '@/lib/refexCompanies';
 import {
@@ -1248,11 +1249,11 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     if (!useClientInventory) return [] as AppRecordRow[];
     return filterAppRecords(filterInventory, {
       company,
-      emsCompanyMode: isEmsLayout,
+      emsCompanyMode: isEmsLayout || (travelMode && entity !== 'all'),
       itsmCompanyMode,
       travelMode,
     });
-  }, [company, filterInventory, isEmsLayout, itsmCompanyMode, travelMode, useClientInventory]);
+  }, [company, entity, filterInventory, isEmsLayout, itsmCompanyMode, travelMode, useClientInventory]);
 
   const scopeRecords = useMemo(() => {
     // IT Help Desk: Department filter removed — always all departments.
@@ -1682,12 +1683,16 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       roster,
       stampedInventory.length ? stampedInventory : recordInventory,
     );
+    if (travelMode && entity !== 'all') {
+      const claimCompanies = emsCompanyOptionsFromRecords(filterInventory).map((row) => row.id);
+      return stamped.filter((user) => userMatchesClaimCompanies(user, claimCompanies, company));
+    }
     if ((travelMode || isSolarLayout) && (entity !== 'all' || company !== 'all')) {
       return stamped.filter((user) => travelUserInCompanyScope(user, entity, company));
     }
     if (company !== 'all') return stamped.filter((u) => userMatchesCompanyFilter(u, company));
     return stamped;
-  }, [company, data?.app_users, data?.users, entity, fallbackAppUsers, isEmsLayout, isPmLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, recordInventory, stampedInventory, travelMode]);
+  }, [company, data?.app_users, data?.users, entity, fallbackAppUsers, filterInventory, isEmsLayout, isPmLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, recordInventory, stampedInventory, travelMode]);
 
   const userFilterPeople = useMemo(() => {
     if ((isEmsLayout || leadMode || isPmLayout || itsmCompanyMode || travelMode || isSolarLayout || isP2pLayout) && roleFilterUsers.length) return roleFilterUsers;
@@ -1807,6 +1812,12 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   }, [entity, isEmsLayout, itsmCompanyMode, periodScopedInventory, recordInventory]);
 
   const companyOptions = useMemo(() => {
+    if (travelMode && entity !== 'all') {
+      return ensureFilterOption(
+        [{ id: 'all', label: 'All companies' }, ...emsCompanyOptionsFromRecords(filterInventory)],
+        company,
+      );
+    }
     if (isEmsLayout) {
       const source = entity === 'all'
         ? (filterInventory.length ? filterInventory : recordInventory)
@@ -1843,7 +1854,9 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     }
     // Travel: distinct Department values from ticket records.
     if (travelMode) {
-      const allSource = stampedInventory.length ? stampedInventory : recordInventory;
+      const allSource = entity === 'all'
+        ? (stampedInventory.length ? stampedInventory : recordInventory)
+        : filterInventory;
       const rows = departmentCountsFromRecords(allSource);
       return ensureFilterOption(
         [{ id: 'all', label: 'All departments' }, ...rows.map((r) => ({ id: r.id, label: r.label, count: r.count }))],
@@ -1862,6 +1875,8 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     isEmsLayout,
     isPmLayout,
     itsmCompanyMode,
+    entity,
+    filterInventory,
     recordInventory,
     stampedInventory,
     travelMode,
@@ -1905,6 +1920,11 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     return adoptionCounts([...merged.values()]);
   }, [listedFilterUsers, userFilter, workUsers]);
 
+  const travelEntityAdoption = useMemo(() => {
+    if (!travelMode || (entity === 'all' && company === 'all') || userFilter !== 'all') return null;
+    return adoptionCounts(listedFilterUsers);
+  }, [company, entity, listedFilterUsers, travelMode, userFilter]);
+
   const scopedIdle = dropdownFiltersActive && useClientKpis && kpiTotal === 0;
   const companyScopedAdoption = company !== 'all'
     || (!itsmCompanyMode && department !== 'all')
@@ -1914,6 +1934,8 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const adoptionPct = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : 0);
   const adoptionOverall = selectedUserAdoption
     ? adoptionPct(selectedUserAdoption.ever, selectedUserAdoption.all)
+    : travelEntityAdoption
+    ? adoptionPct(travelEntityAdoption.ever, travelEntityAdoption.all)
     : scopedIdle
     ? 0
     : companyScopedAdoption
@@ -1923,6 +1945,8 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         : payloadAdoption;
   const adoptionToday = selectedUserAdoption
     ? adoptionPct(selectedUserAdoption.today, selectedUserAdoption.all)
+    : travelEntityAdoption
+    ? adoptionPct(travelEntityAdoption.today, travelEntityAdoption.all)
     : scopedIdle
     ? 0
     : companyScopedAdoption
@@ -1930,6 +1954,8 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       : Number(data?.metrics.sign_in_rate_today || 0);
   const signedInToday = selectedUserAdoption
     ? selectedUserAdoption.today
+    : travelEntityAdoption
+    ? travelEntityAdoption.today
     : scopedIdle
     ? 0
     : companyScopedAdoption
@@ -2200,7 +2226,11 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   )
     ? ((isEmsLayout || travelMode || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout) ? userFilterPeople : adoptionFilterUsers)
     : workUsers;
-  const usersCardCount = selectedUserAdoption ? selectedUserAdoption.all : adoptionUsersCount;
+  const usersCardCount = selectedUserAdoption
+    ? selectedUserAdoption.all
+    : travelEntityAdoption
+      ? travelEntityAdoption.all
+      : adoptionUsersCount;
 
   const handleTopIssueUsersClick = useCallback((kind: 'sr' | 'incident') => {
     setKpiFocus(null);

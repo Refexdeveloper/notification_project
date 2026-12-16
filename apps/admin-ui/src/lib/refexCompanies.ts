@@ -405,6 +405,19 @@ export function companyBelongsToEntity(companyLabelOrId: string, entityFilter: s
  * A selected company keeps only that company. An entity with All companies
  * keeps users whose company belongs to that entity.
  */
+/** Travel entity: user company name matches a company stored on that entity's claims. */
+export function userMatchesClaimCompanies(
+  user: { company?: unknown },
+  companyIds: string[],
+  company: string,
+): boolean {
+  const label = String(user.company || '').trim().toLowerCase();
+  if (!label) return false;
+  const selected = String(company || 'all').trim().toLowerCase();
+  if (selected && selected !== 'all') return label === selected;
+  return companyIds.some((id) => String(id || '').trim().toLowerCase() === label);
+}
+
 export function travelUserInCompanyScope(
   user: { company?: unknown; company_key?: unknown },
   entity: string,

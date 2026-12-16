@@ -22,6 +22,7 @@ import {
   companyIdFromLabel,
   recordMatchesCompany,
   travelUserInCompanyScope,
+  userMatchesClaimCompanies,
   userMatchesCompanyFilter,
 } from './refexCompanies';
 import { isPlaceholderPersonName, normalizeItsmPersonLabel, personLabelMatches, uniquePersonLabels } from './personName';
@@ -906,6 +907,17 @@ describe('travelUserInCompanyScope', () => {
   it('keeps Refex companies when Refex is selected and All companies is selected', () => {
     expect(travelUserInCompanyScope(industries, 'refex', 'all')).toBe(true);
     expect(travelUserInCompanyScope(venwind, 'refex', 'all')).toBe(false);
+  });
+
+  it('keeps users of the companies stored on the selected entity', () => {
+    const companies = ['refex industries limited', 'refex holding private limited'];
+    expect(userMatchesClaimCompanies({ company: 'Refex Industries Limited' }, companies, 'all')).toBe(true);
+    expect(userMatchesClaimCompanies({ company: 'Venwind Refex Power Limited' }, companies, 'all')).toBe(false);
+    expect(userMatchesClaimCompanies(
+      { company: 'Refex Holding Private Limited' },
+      companies,
+      'refex holding private limited',
+    )).toBe(true);
   });
 
   it('keeps only the selected company', () => {
