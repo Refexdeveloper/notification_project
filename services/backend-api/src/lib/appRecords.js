@@ -2808,6 +2808,7 @@ function kissflowFieldName(value) {
 function emsCompanyTextFromRaw(raw) {
   if (!raw || typeof raw !== 'object') return '';
   const keys = [
+    'Company__SCIM',
     'Company',
     'Legal_Entity',
     'Legal_Entity_Name',
@@ -2828,6 +2829,7 @@ function emsCompanyTextFromRaw(raw) {
 
 function emsCompanyRawSql() {
   const fields = [
+    'Company__SCIM',
     'Company',
     'Legal_Entity',
     'Legal_Entity_Name',

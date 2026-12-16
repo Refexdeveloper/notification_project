@@ -309,6 +309,17 @@ test('expense overlay replaces a catalog company with the database company name'
   assert.equal(out[0].company_name, 'Sherisha Technologies Private Limited');
 });
 
+test('expense company is Company SCIM on the claim, not the entity', () => {
+  const rows = buildLiveRecordRows([{
+    _id: 'ems-scim',
+    Entity: 'ADMS_MedTech',
+    Company__SCIM: 'Refex Holding Private Limited',
+  }], 'EMS_001_A00');
+  assert.equal(rows[0].company, 'Refex Holding Private Limited');
+  assert.equal(rows[0].company_name, 'Refex Holding Private Limited');
+  assert.equal(rows[0].entity, 'ADMS_MedTech');
+});
+
 test('expense company reads a nested Kissflow company lookup, not the entity', () => {
   const rows = buildLiveRecordRows([{
     _id: 'ems-lookup',
