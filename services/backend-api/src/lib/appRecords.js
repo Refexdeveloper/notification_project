@@ -1414,23 +1414,7 @@ async function overlayEmsCompaniesFromDb(pool, environment, applicationId, recor
     const { rows } = await pool.query(
       `WITH ${latest}
        SELECT i.instance_id,
-         COALESCE(
-           NULLIF(trim(i.source_payload->'Company'->>'Name'), ''),
-           NULLIF(trim(i.source_payload->>'Company'), ''),
-           NULLIF(trim(i.source_payload->'Company'->>'name'), ''),
-           NULLIF(trim(i.source_payload->'Legal_Entity'->>'Name'), ''),
-           NULLIF(trim(i.source_payload->>'Legal_Entity'), ''),
-           NULLIF(trim(i.source_payload->>'Legal_Entity_Name'), ''),
-           NULLIF(trim(i.source_payload->'Organisation'->>'Name'), ''),
-           NULLIF(trim(i.source_payload->>'Organisation'), ''),
-           NULLIF(trim(i.source_payload->'Organization'->>'Name'), ''),
-           NULLIF(trim(i.source_payload->>'Organization'), ''),
-           NULLIF(trim(i.source_payload->'Created_by_Company'->>'Name'), ''),
-           NULLIF(trim(i.source_payload->>'Created_by_Company'), ''),
-           NULLIF(trim(i.source_payload->'Creator_Company'->>'Name'), ''),
-           NULLIF(trim(i.source_payload->>'Creator_Company'), ''),
-           NULLIF(trim(i.source_payload->>'Company_Name'), '')
-         ) AS company_name
+         ${emsCompanyRawSql()} AS company_name
        FROM engagement_reporting.item i
        JOIN latest l
          ON i.snapshot_run_id = l.snapshot_run_id
@@ -2795,19 +2779,76 @@ function extractItsmDepartmentFromRaw(raw) {
   return departmentFromKissflowRaw(raw, { itsm: true });
 }
 
+function kissflowFieldName(value) {
+  if (value == null || value === '') return '';
+  if (typeof value === 'string' || typeof value === 'number') {
+    const text = String(value).trim();
+    return text && text !== '—' && text !== '-' ? text : '';
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const found = kissflowFieldName(entry);
+      if (found) return found;
+    }
+    return '';
+  }
+  if (typeof value !== 'object') return '';
+  if (value.v != null && value.v !== value) {
+    const fromV = kissflowFieldName(value.v);
+    if (fromV) return fromV;
+  }
+  return kissflowFieldName(value.Name)
+    || kissflowFieldName(value.name)
+    || kissflowFieldName(value.Value)
+    || kissflowFieldName(value.value)
+    || '';
+}
+
+/** Expense company name. These fields only — never Entity. */
 function emsCompanyTextFromRaw(raw) {
   if (!raw || typeof raw !== 'object') return '';
-  return (
-    personNameFromRaw(raw.Company)
-    || personNameFromRaw(raw.Legal_Entity)
-    || personNameFromRaw(raw.Legal_Entity_Name)
-    || personNameFromRaw(raw.Organisation)
-    || personNameFromRaw(raw.Organization)
-    || personNameFromRaw(raw.Created_by_Company)
-    || personNameFromRaw(raw.Creator_Company)
-    || pickString(raw, ['Company_Name', 'Company Name', 'REFEX_COMPANY_NAME_1'])
-    || ''
-  );
+  const keys = [
+    'Company',
+    'Legal_Entity',
+    'Legal_Entity_Name',
+    'Organisation',
+    'Organization',
+    'Created_by_Company',
+    'Creator_Company',
+    'Company_Name',
+    'Company Name',
+    'REFEX_COMPANY_NAME_1',
+  ];
+  for (const key of keys) {
+    const found = kissflowFieldName(raw[key]);
+    if (found) return found;
+  }
+  return '';
+}
+
+function emsCompanyRawSql() {
+  const fields = [
+    'Company',
+    'Legal_Entity',
+    'Legal_Entity_Name',
+    'Organisation',
+    'Organization',
+    'Created_by_Company',
+    'Creator_Company',
+    'Company_Name',
+    'REFEX_COMPANY_NAME_1',
+  ];
+  const parts = [];
+  for (const field of fields) {
+    const key = field.replace(/'/g, "''");
+    parts.push(`NULLIF(trim(i.source_payload->>'${key}'), '')`);
+    parts.push(`NULLIF(trim(i.source_payload->'${key}'->>'Name'), '')`);
+    parts.push(`NULLIF(trim(i.source_payload->'${key}'->>'name'), '')`);
+    parts.push(`NULLIF(trim(i.source_payload->'${key}'->'v'->>'Name'), '')`);
+    parts.push(`NULLIF(trim(i.source_payload->'${key}'->'v'->>'name'), '')`);
+    parts.push(`NULLIF(trim(i.source_payload->'${key}'->0->>'Name'), '')`);
+  }
+  return `COALESCE(${parts.join(',\n           ')})`;
 }
 
 function companyTextFromRaw(raw, applicationId) {

@@ -645,13 +645,33 @@ export function countPmPortfolio(items: AppRecordRow[]) {
   return out;
 }
 
+function emsStoredCompanyLabel(row: {
+  company?: unknown;
+  company_name?: unknown;
+  assignee_company?: unknown;
+  entity?: unknown;
+  entity_key?: unknown;
+}): string {
+  const entity = String(row.entity || '').trim().toLowerCase();
+  const entityKey = String(row.entity_key || '').trim().toLowerCase();
+  const candidates = [row.company_name, row.company, row.assignee_company];
+  for (const value of candidates) {
+    const label = String(value || '').trim();
+    if (!label || label === '—' || label === '-' || isPlaceholderPersonName(label)) continue;
+    const key = label.toLowerCase();
+    if (entityKey && key === entityKey && key !== entity) continue;
+    return label;
+  }
+  return '';
+}
+
 export function emsCompanyOptionsFromRecords(
   items: AppRecordRow[],
 ): Array<{ id: string; label: string; count: number }> {
   const counts = new Map<string, { label: string; count: number }>();
   for (const row of items || []) {
-    const label = String(row.company_name || row.assignee_company || row.company || '').trim();
-    if (!label || label === '—' || label === '-' || isPlaceholderPersonName(label)) continue;
+    const label = emsStoredCompanyLabel(row);
+    if (!label) continue;
     const id = label.toLowerCase();
     const hit = counts.get(id);
     if (!hit) {
@@ -667,14 +687,12 @@ export function emsCompanyOptionsFromRecords(
 }
 
 function recordMatchesEmsCompany(
-  row: { company?: unknown; company_name?: unknown; assignee_company?: unknown },
+  row: { company?: unknown; company_name?: unknown; assignee_company?: unknown; entity?: unknown; entity_key?: unknown },
   filterId: string,
 ): boolean {
   const want = String(filterId || 'all').trim().toLowerCase();
   if (!want || want === 'all') return true;
-  return [row.company_name, row.company, row.assignee_company]
-    .map((value) => String(value || '').trim().toLowerCase())
-    .some((value) => value === want);
+  return emsStoredCompanyLabel(row).toLowerCase() === want;
 }
 
 export function emsEntityOptionsFromRecords(

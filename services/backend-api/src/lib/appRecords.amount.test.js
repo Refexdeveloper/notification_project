@@ -308,3 +308,13 @@ test('expense overlay replaces a catalog company with the database company name'
   assert.equal(out[0].company, 'Sherisha Technologies Private Limited');
   assert.equal(out[0].company_name, 'Sherisha Technologies Private Limited');
 });
+
+test('expense company reads a nested Kissflow company lookup, not the entity', () => {
+  const rows = buildLiveRecordRows([{
+    _id: 'ems-lookup',
+    Entity: { Code: 'RIL_RMC', Name: 'Refex' },
+    Company: { v: { Name: 'Refex Green Mobility Limited' } },
+  }], 'EMS_001_A00');
+  assert.equal(rows[0].company, 'Refex Green Mobility Limited');
+  assert.equal(rows[0].entity, 'RIL_RMC');
+});
