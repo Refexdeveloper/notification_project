@@ -22,6 +22,7 @@ import {
   companyIdFromLabel,
   recordMatchesCompany,
   travelUserInCompanyScope,
+  travelCompanyMatchesEntity,
   userMatchesClaimCompanies,
   userMatchesCompanyFilter,
 } from './refexCompanies';
@@ -897,6 +898,17 @@ describe('stampAppUsersWithCompanyFromRecords', () => {
     );
     expect(stamped[0].company || '').toBe('');
     expect(userMatchesCompanyFilter(stamped[0], companyIdFromLabel(holding))).toBe(false);
+  });
+});
+
+describe('travelCompanyMatchesEntity', () => {
+  it('keeps Refex companies and leaves out Venwind', () => {
+    expect(travelCompanyMatchesEntity('Refex Industries Limited', 'refex')).toBe(true);
+    expect(travelCompanyMatchesEntity('Refex Holding Private Limited', 'refex')).toBe(true);
+    expect(travelCompanyMatchesEntity('Venwind Refex Power Limited', 'refex')).toBe(false);
+    expect(travelCompanyMatchesEntity('Yes', 'refex')).toBe(false);
+    expect(travelCompanyMatchesEntity('Venwind Refex Power Limited', 'venwind')).toBe(true);
+    expect(travelCompanyMatchesEntity('Refex Industries Limited', 'venwind')).toBe(false);
   });
 });
 

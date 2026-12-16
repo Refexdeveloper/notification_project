@@ -19,6 +19,7 @@ import {
   isEntityBucketLabel,
   recordMatchesCompany,
   recordMatchesEntityBucket,
+  travelCompanyMatchesEntity,
   REFEX_DEFAULT_COMPANY_NAME,
   resolveCompanyIdFromText,
   resolveEntityBucket,
@@ -348,8 +349,11 @@ export function filterAppRecords(
       }
     }
 
-    // Expense Management: the entity is the value stored on the claim.
-    if (opts.emsEntityMode) {
+    // Travel: Refex shows Refex companies, Venwind shows Venwind companies.
+    if (opts.travelMode && (entityFilter === 'refex' || entityFilter === 'extrovis' || entityFilter === 'venwind')) {
+      const companyName = String(row.company_name || row.company || '').trim();
+      if (!travelCompanyMatchesEntity(companyName, entityFilter)) return false;
+    } else if (opts.emsEntityMode) {
       if (!recordMatchesEmsEntity(row, String(opts.entity || 'all'))) return false;
     } else if (entityFilter === 'refex' || entityFilter === 'extrovis' || entityFilter === 'venwind') {
       if (!recordMatchesEntityBucket(row, entityFilter, itsmCompanyMode)) return false;

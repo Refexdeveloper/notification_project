@@ -370,6 +370,19 @@ export function recordMatchesCompany(
   return fallback === filter;
 }
 
+/**
+ * Travel: a company belongs to the clicked entity by its name.
+ * Refex keeps Refex companies and leaves out Venwind. Venwind keeps Venwind.
+ */
+export function travelCompanyMatchesEntity(companyLabel: string, entity: string): boolean {
+  const entityFilter = String(entity || 'all').trim().toLowerCase();
+  const label = String(companyLabel || '').trim();
+  if (!label || label === '—' || label === '-' || isEntityBucketLabel(label)) return false;
+  if (/^(yes|no|n\/a|none)$/i.test(label)) return false;
+  if (!entityFilter || entityFilter === 'all') return true;
+  return companyBelongsToEntity(label, entityFilter);
+}
+
 /** True when a company label/id belongs under the active Entity bucket filter. */
 export function companyBelongsToEntity(companyLabelOrId: string, entityFilter: string): boolean {
   const entity = String(entityFilter || 'all').trim().toLowerCase();
