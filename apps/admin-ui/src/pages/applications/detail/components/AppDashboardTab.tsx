@@ -46,6 +46,7 @@ import {
   emsCompanyOptionsFromRecords,
   userMatchesEmsCompanyKey,
   filterAppRecords,
+  leadWebsiteMatchesEntity,
   websiteCountsFromRecords,
   ensureFilterOption,
   filterOptionMatches,
@@ -1250,8 +1251,9 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       emsEntityMode: isEmsLayout,
       itsmCompanyMode,
       travelMode,
+      leadMode,
     });
-  }, [entity, isEmsLayout, itsmCompanyMode, periodScopedInventory, travelMode]);
+  }, [entity, isEmsLayout, itsmCompanyMode, leadMode, periodScopedInventory, travelMode]);
 
   const companyScopedRecords = useMemo(() => {
     if (!useClientInventory) return [] as AppRecordRow[];
@@ -1832,7 +1834,9 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const companyOptions = useMemo(() => {
     if (leadMode) {
       const source = periodScopedInventory.length ? periodScopedInventory : recordInventory;
-      return ensureFilterOption(mergeLeadWebsiteFilterOptions(websiteCountsFromRecords(source)), company);
+      const options = mergeLeadWebsiteFilterOptions(websiteCountsFromRecords(source))
+        .filter((row) => row.id === 'all' || leadWebsiteMatchesEntity(String(row.label || row.id), entity));
+      return ensureFilterOption(options, company);
     }
     if (travelMode && entity !== 'all') {
       const fromClaims = emsCompanyOptionsFromRecords(filterInventory)

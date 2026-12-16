@@ -9,6 +9,7 @@ import {
   emsCompanyOptionsFromRecords,
   emsEntityOptionsFromRecords,
   filterAppRecords,
+  leadWebsiteMatchesEntity,
   userMatchesEmsCompanyKey,
   websiteCountsFromRecords,
   mergeRosterWithTicketCounts,
@@ -650,6 +651,24 @@ describe('Lead Tracker website filter', () => {
     { id: '3', request_id: 'LEAD-3', Website_and_form: 'Adonis', status: 'open' },
     { id: '4', request_id: 'LEAD-4', company_name: 'Refex', status: 'open' },
   ];
+
+  it('keeps each entity to its own websites', () => {
+    expect(leadWebsiteMatchesEntity('Refex Mobility', 'refex')).toBe(true);
+    expect(leadWebsiteMatchesEntity('Modepro', 'refex')).toBe(false);
+    expect(leadWebsiteMatchesEntity('Venwind Refex', 'refex')).toBe(false);
+    expect(leadWebsiteMatchesEntity('Modepro', 'extrovis')).toBe(true);
+    expect(leadWebsiteMatchesEntity('Refex Mobility', 'extrovis')).toBe(false);
+    expect(leadWebsiteMatchesEntity('Venwind Refex', 'venwind')).toBe(true);
+    expect(leadWebsiteMatchesEntity('RMC', 'venwind')).toBe(false);
+    const rows: AppRecordRow[] = [
+      { id: '1', request_id: 'LEAD-1', website: 'Refex Mobility', entity_key: 'refex', status: 'open' },
+      { id: '2', request_id: 'LEAD-2', website: 'Modepro', entity_key: 'refex', status: 'open' },
+      { id: '3', request_id: 'LEAD-3', website: 'Venwind Refex', entity_key: 'refex', status: 'open' },
+    ];
+    expect(filterAppRecords(rows, { entity: 'refex', leadMode: true }).map((row) => row.id)).toEqual(['1']);
+    expect(filterAppRecords(rows, { entity: 'extrovis', leadMode: true }).map((row) => row.id)).toEqual(['2']);
+    expect(filterAppRecords(rows, { entity: 'venwind', leadMode: true }).map((row) => row.id)).toEqual(['3']);
+  });
 
   it('filters by Website_and_form, not legal company', () => {
     expect(filterAppRecords(rows, { company: 'Refex Mobility', leadWebsiteMode: true }).map((r) => r.id)).toEqual(['1']);

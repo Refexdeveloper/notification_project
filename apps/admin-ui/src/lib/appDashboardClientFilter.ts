@@ -78,6 +78,8 @@ export type RecordFilterOpts = {
   department?: string;
   /** Lead Tracker: filter by Kissflow Website_and_form */
   leadWebsiteMode?: boolean;
+  /** Lead Tracker: entity chooses websites related to Refex, Extrovis, or Venwind. */
+  leadMode?: boolean;
   status?: string;
   assigned?: string;
   /** Kissflow user id / email when the dropdown option is not a display name */
@@ -349,8 +351,10 @@ export function filterAppRecords(
       }
     }
 
-    // Travel: Refex shows Refex companies, Venwind shows Venwind companies.
-    if (opts.travelMode && (entityFilter === 'refex' || entityFilter === 'extrovis' || entityFilter === 'venwind')) {
+    // Lead Tracker: the entity keeps the websites that belong to it.
+    if (opts.leadMode && (entityFilter === 'refex' || entityFilter === 'extrovis' || entityFilter === 'venwind')) {
+      if (!leadWebsiteMatchesEntity(leadWebsiteLabel(row), entityFilter)) return false;
+    } else if (opts.travelMode && (entityFilter === 'refex' || entityFilter === 'extrovis' || entityFilter === 'venwind')) {
       const companyName = String(row.company_name || row.company || '').trim();
       if (!travelCompanyMatchesEntity(companyName, entityFilter)) return false;
     } else if (opts.emsEntityMode) {
@@ -818,6 +822,15 @@ function leadWebsiteLabel(row: AppRecordRow): string {
     || row.Website
     || '',
   ).trim();
+}
+
+/** Refex websites stay under Refex. Modepro stays under Extrovis. Venwind stays under Venwind. */
+export function leadWebsiteMatchesEntity(website: string, entity: string): boolean {
+  const entityFilter = String(entity || 'all').trim().toLowerCase();
+  if (!entityFilter || entityFilter === 'all') return true;
+  const label = String(website || '').trim();
+  if (!label || label === '—' || label === '-') return false;
+  return companyBelongsToEntity(label, entityFilter);
 }
 
 export function recordMatchesLeadWebsite(row: AppRecordRow, filter: string): boolean {

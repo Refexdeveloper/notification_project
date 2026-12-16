@@ -250,6 +250,7 @@ export default function EmbedAppRecordsTable({
         todayKind,
         itsmCompanyMode,
         travelMode,
+        leadMode,
         leadWebsiteMode,
         activityDates,
       });

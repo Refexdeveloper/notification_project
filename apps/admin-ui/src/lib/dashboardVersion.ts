@@ -2,7 +2,7 @@
 export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
 
 export const DASHBOARD_VERSION_NOTES = [
-  'Lead Tracker: the Company filter is replaced by a Website filter.',
+  'Lead Tracker: Refex, Extrovis, and Venwind each list only their websites.',
   'Solar Expense: the User filter lists the application database users, then narrows them by the selected entity and company.',
   'Travel Management: choosing an entity limits the Company filter and the User filter to that entity’s companies.',
   'Expense Management: the Entity filter uses the claim entity key, and the Company filter uses the claim company key.',
