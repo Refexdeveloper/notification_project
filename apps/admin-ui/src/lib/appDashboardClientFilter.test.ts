@@ -26,6 +26,7 @@ import {
   recordMatchesCompany,
   travelUserInCompanyScope,
   travelCompanyMatchesEntity,
+  itsmCompaniesForEntity,
   travelEntityCompanyCatalog,
   userMatchesClaimCompanies,
   userMatchesCompanyFilter,
@@ -937,6 +938,19 @@ describe('expense entity and company keys', () => {
     expect(filterAppRecords(rows, { entity: 'ril_rmc', emsEntityMode: true })).toHaveLength(1);
     expect(filterAppRecords(rows, { company: 'refex-industries-limited', emsCompanyMode: true })).toHaveLength(1);
     expect(userMatchesEmsCompanyKey({ company: 'Refex Industries Limited' }, 'refex-industries-limited')).toBe(true);
+  });
+});
+
+describe('itsmCompaniesForEntity', () => {
+  it('keeps each IT Help Desk entity to its own companies', () => {
+    const refex = itsmCompaniesForEntity('refex').map((row) => row.label);
+    const extrovis = itsmCompaniesForEntity('extrovis').map((row) => row.label);
+    const venwind = itsmCompaniesForEntity('venwind').map((row) => row.label);
+    expect(refex).toContain('Refex Industries Limited');
+    expect(refex).not.toContain('Venwind Refex Power Limited');
+    expect(refex).not.toContain('Extrovis');
+    expect(extrovis).toEqual(['Extrovis', 'Pharmacare', 'Modepro', 'Kavispharma']);
+    expect(venwind).toEqual(['Venwind Refex Power Limited']);
   });
 });
 

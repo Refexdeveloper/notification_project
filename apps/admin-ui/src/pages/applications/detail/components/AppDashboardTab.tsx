@@ -84,6 +84,8 @@ import {
   buildEntityBucketOptions,
   buildRefexCompanyOptions,
   companiesForEntityBucket,
+  companyBelongsToEntity,
+  itsmCompaniesForEntity,
   normalizeCompanyText,
   sortCompanyFilterOptions,
   travelCompanyMatchesEntity,
@@ -1698,7 +1700,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         || ((entity === 'extrovis' || entity === 'venwind') && String(company || 'all') === 'all' && travelUserInCompanyScope(user, entity, company))
       ));
     }
-    if ((travelMode || isSolarLayout) && (entity !== 'all' || company !== 'all')) {
+    if ((travelMode || isSolarLayout || itsmCompanyMode) && (entity !== 'all' || company !== 'all')) {
       return stamped.filter((user) => travelUserInCompanyScope(user, entity, company));
     }
     if (company !== 'all' && isEmsLayout) return stamped.filter((u) => userMatchesEmsCompanyKey(u, company));
@@ -1844,6 +1846,31 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         [{ id: 'all', label: 'All companies' }, ...emsCompanyOptionsFromRecords(source, { useCompanyKey: true })],
         company,
       );
+    }
+    if (itsmCompanyMode && (entity === 'refex' || entity === 'extrovis' || entity === 'venwind')) {
+      const source = filterInventory.length ? filterInventory : stampedInventory;
+      const rows = companyCountsFromRecords(source, { itsmCompanyMode: true, entity });
+      const counts: Record<string, number> = {};
+      for (const row of rows) counts[row.id] = row.count;
+      const catalog = itsmCompaniesForEntity(entity);
+      const seen = new Set(catalog.map((row) => normalizeCompanyText(row.label)));
+      const extras = rows.filter((row) => (
+        row.id !== 'all'
+        && !seen.has(normalizeCompanyText(row.label))
+        && companyBelongsToEntity(row.label, entity)
+      ));
+      return sortCompanyFilterOptions(ensureFilterOption(
+        [
+          { id: 'all', label: 'All companies' },
+          ...catalog.map((row) => ({
+            id: row.id,
+            label: row.label,
+            count: Number(counts[row.id] || 0),
+          })),
+          ...extras,
+        ],
+        company,
+      ));
     }
     // Same Company filter on every other dashboard: Refex catalog scoped by Entity.
     const source = filterInventory.length ? filterInventory : stampedInventory;

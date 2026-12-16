@@ -158,6 +158,15 @@ export function entityBucketLabel(id: string): string {
   return companyLabel(id);
 }
 
+/** IT Help Desk company list for the selected entity. */
+export function itsmCompaniesForEntity(entity: string): RefexCompany[] {
+  const bucket = String(entity || 'all').trim().toLowerCase();
+  if (bucket === 'extrovis') return EXTRA_COMPANY_OPTIONS;
+  if (bucket === 'venwind') return companiesForEntityBucket('venwind');
+  if (bucket === 'refex') return companiesForEntityBucket('refex');
+  return [...REFEX_COMPANIES, ...EXTRA_COMPANY_OPTIONS];
+}
+
 /** Companies belonging to an entity bucket. */
 export function companiesForEntityBucket(entity: string): RefexCompany[] {
   const bucket = String(entity || 'all').toLowerCase();
