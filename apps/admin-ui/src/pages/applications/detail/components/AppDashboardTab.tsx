@@ -1660,12 +1660,12 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     const roleDashboard = isEmsLayout || leadMode || isPmLayout || itsmCompanyMode || travelMode || isSolarLayout || isP2pLayout;
     if (!roleDashboard) return [] as AppDashboardUser[];
     const namedRoster = isPmLayout ? (data?.app_users || []) : [];
-    // Expense: only the application's database users (APP_ROLE). Claim requesters are not application users.
-    // Travel, Lead, IT Help Desk, Solar, and Procurement to Pay: application users only. Record requesters are not the application total.
-    const expenseDbUsers = (data?.app_users?.length ? data.app_users : fallbackAppUsers);
-    const fullRoster = travelMode || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout;
-    const source = isEmsLayout
-      ? expenseDbUsers
+    // Expense and Solar: only the application's database users (APP_ROLE). Claim requesters are not application users.
+    // Travel, Lead, IT Help Desk, and Procurement to Pay: application users only. Record requesters are not the application total.
+    const databaseUsers = (data?.app_users?.length ? data.app_users : fallbackAppUsers);
+    const fullRoster = travelMode || leadMode || itsmCompanyMode || isP2pLayout;
+    const source = (isEmsLayout || isSolarLayout)
+      ? databaseUsers
       : fullRoster
       ? [
         ...(data?.app_users || []),
@@ -1756,7 +1756,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         label: String(u.user_name || u.user_id),
       }))
       .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
-    const filterCount = isEmsLayout ? listedFilterUsers.length : adoptionUsersCount;
+    const filterCount = (isEmsLayout || isSolarLayout) ? listedFilterUsers.length : adoptionUsersCount;
     const base = [
       { id: 'all', label: filterCount ? `All Users (${filterCount})` : 'All Users' },
       ...unique,
@@ -1765,7 +1765,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     return selectedStillValid
       ? ensureFilterOption(base, userFilter, assignedFilterName)
       : base;
-  }, [adoptionUsersCount, assignedFilterName, isEmsLayout, listedFilterUsers, userFilter]);
+  }, [adoptionUsersCount, assignedFilterName, isEmsLayout, isSolarLayout, listedFilterUsers, userFilter]);
 
   useEffect(() => {
     if (userFilter === 'all') return;
