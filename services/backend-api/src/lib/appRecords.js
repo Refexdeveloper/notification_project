@@ -1015,7 +1015,69 @@ function statusBucketSql(itsm, lead = false) {
     END`;
 }
 
+function scalarEntityCode(value) {
+  if (value == null || value === '') return '';
+  if (typeof value === 'string' || typeof value === 'number') {
+    const text = String(value).trim();
+    return text && text !== '—' && text !== '-' ? text : '';
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const found = scalarEntityCode(entry);
+      if (found) return found;
+    }
+    return '';
+  }
+  if (typeof value === 'object') {
+    return scalarEntityCode(value.Code)
+      || scalarEntityCode(value.code)
+      || scalarEntityCode(value.Name)
+      || scalarEntityCode(value.name)
+      || scalarEntityCode(value.v);
+  }
+  return '';
+}
+
+/** Expense entity stored on the claim. Code wins over the display name. Company is not an entity. */
+function emsEntityTextFromRaw(raw) {
+  if (!raw || typeof raw !== 'object') return '';
+  const code = pickString(raw, [
+    'Entity_Code',
+    'EntityCode',
+    'entity_code',
+    'Company_Code',
+    'Legal_Entity_Code',
+  ]);
+  if (code) return code;
+  return scalarEntityCode(raw.Entity)
+    || scalarEntityCode(raw.entity)
+    || scalarEntityCode(raw.Employee_entity)
+    || scalarEntityCode(raw.Employee_Entity)
+    || '';
+}
+
+function emsEntityRawSql() {
+  return `COALESCE(
+    NULLIF(trim(i.source_payload->>'Entity_Code'), ''),
+    NULLIF(trim(i.source_payload->>'EntityCode'), ''),
+    NULLIF(trim(i.source_payload->>'entity_code'), ''),
+    NULLIF(trim(i.source_payload->'Entity'->>'Code'), ''),
+    NULLIF(trim(i.source_payload->'Entity'->>'code'), ''),
+    NULLIF(trim(i.source_payload->>'Entity'), ''),
+    NULLIF(trim(i.source_payload->'Entity'->>'Name'), ''),
+    NULLIF(trim(i.source_payload->>'Employee_entity'), ''),
+    NULLIF(trim(i.source_payload->'Employee_entity'->>'Code'), ''),
+    NULLIF(trim(i.source_payload->'Employee_entity'->>'Name'), ''),
+    NULLIF(trim(i.source_payload->>'Employee_Entity'), ''),
+    NULLIF(trim(i.source_payload->'Employee_Entity'->>'Name'), ''),
+    NULLIF(trim(i.entity), '')
+  )`;
+}
+
 function entityKeySql(applicationId) {
+  if (isEmsApp(applicationId)) {
+    return `lower(trim(coalesce(${emsEntityRawSql()}, '')))`;
+  }
   if (isItsmApp(applicationId)) {
     return `CASE
       WHEN i.process_id ILIKE '%extrovis%' THEN 'extrovis'
@@ -1083,6 +1145,17 @@ function entityBucketOptions(counts = {}, mode = 'refex_extrovis') {
 }
 
 function entityOptionsForApp(applicationId, counts = {}) {
+  if (isEmsApp(applicationId)) {
+    const rows = Object.entries(counts)
+      .filter(([id, count]) => String(id || '').trim() && Number(count) > 0)
+      .map(([id, count]) => ({
+        id,
+        label: String(id),
+        count: Number(count),
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'en', { sensitivity: 'base' }));
+    return [{ id: 'all', label: 'All entities', count: 0 }, ...rows];
+  }
   if (isItsmApp(applicationId)) {
     return entityBucketOptions(counts, 'refex_extrovis');
   }
@@ -1256,6 +1329,14 @@ function overlayTravelPlacesFromItems(records, items, applicationId) {
       const docId = travelDocumentNumber(raw);
       if (docId) next.request_id = docId;
     }
+    if (ems) {
+      const companyName = emsCompanyTextFromRaw(raw);
+      if (companyName) {
+        next.company = companyName;
+        next.company_name = companyName;
+        next.assignee_company = companyName;
+      }
+    }
     return next;
   });
 }
@@ -1322,6 +1403,61 @@ function travelRecordNeedsDetailOverlay(row) {
   const department = String(row.department || '').trim();
   if ((from && to) || department) return false;
   return true;
+}
+
+async function overlayEmsCompaniesFromDb(pool, environment, applicationId, records) {
+  if (!isEmsApp(applicationId) || !records?.length) return records || [];
+  const ids = [...new Set(records.map((row) => String(row.id || row.instance_id || '').trim()).filter(Boolean))];
+  if (!ids.length) return records;
+  try {
+    const latest = latestRunsCte({ environmentParam: '$1', applicationIdParam: '$2', alias: 'latest' });
+    const { rows } = await pool.query(
+      `WITH ${latest}
+       SELECT i.instance_id,
+         COALESCE(
+           NULLIF(trim(i.source_payload->'Company'->>'Name'), ''),
+           NULLIF(trim(i.source_payload->>'Company'), ''),
+           NULLIF(trim(i.source_payload->'Company'->>'name'), ''),
+           NULLIF(trim(i.source_payload->'Legal_Entity'->>'Name'), ''),
+           NULLIF(trim(i.source_payload->>'Legal_Entity'), ''),
+           NULLIF(trim(i.source_payload->>'Legal_Entity_Name'), ''),
+           NULLIF(trim(i.source_payload->'Organisation'->>'Name'), ''),
+           NULLIF(trim(i.source_payload->>'Organisation'), ''),
+           NULLIF(trim(i.source_payload->'Organization'->>'Name'), ''),
+           NULLIF(trim(i.source_payload->>'Organization'), ''),
+           NULLIF(trim(i.source_payload->'Created_by_Company'->>'Name'), ''),
+           NULLIF(trim(i.source_payload->>'Created_by_Company'), ''),
+           NULLIF(trim(i.source_payload->'Creator_Company'->>'Name'), ''),
+           NULLIF(trim(i.source_payload->>'Creator_Company'), ''),
+           NULLIF(trim(i.source_payload->>'Company_Name'), '')
+         ) AS company_name
+       FROM engagement_reporting.item i
+       JOIN latest l
+         ON i.snapshot_run_id = l.snapshot_run_id
+        AND i.process_id = l.process_id
+       WHERE i.instance_id = ANY($3::text[])`,
+      [environment, applicationId, ids],
+    );
+    const byId = new Map();
+    for (const row of rows || []) {
+      const name = String(row.company_name || '').trim();
+      if (name) byId.set(String(row.instance_id), name);
+    }
+    if (!byId.size) return records;
+    return records.map((rec) => {
+      const name = byId.get(String(rec.id || rec.instance_id || ''));
+      if (!name) return rec;
+      return {
+        ...rec,
+        company: name,
+        company_name: name,
+        assignee_company: name,
+      };
+    });
+  } catch (err) {
+    console.warn('[appRecords] expense company overlay failed:', err && err.message);
+    return records;
+  }
 }
 
 async function overlayTravelDetailsFromDb(pool, environment, applicationId, records) {
@@ -2659,6 +2795,21 @@ function extractItsmDepartmentFromRaw(raw) {
   return departmentFromKissflowRaw(raw, { itsm: true });
 }
 
+function emsCompanyTextFromRaw(raw) {
+  if (!raw || typeof raw !== 'object') return '';
+  return (
+    personNameFromRaw(raw.Company)
+    || personNameFromRaw(raw.Legal_Entity)
+    || personNameFromRaw(raw.Legal_Entity_Name)
+    || personNameFromRaw(raw.Organisation)
+    || personNameFromRaw(raw.Organization)
+    || personNameFromRaw(raw.Created_by_Company)
+    || personNameFromRaw(raw.Creator_Company)
+    || pickString(raw, ['Company_Name', 'Company Name', 'REFEX_COMPANY_NAME_1'])
+    || ''
+  );
+}
+
 function companyTextFromRaw(raw, applicationId) {
   if (isItsmApp(applicationId)) {
     const fromLookup = extractItsmCompanyNameFromRaw(raw);
@@ -2746,6 +2897,9 @@ function entityKeyFromRaw(raw, applicationId, processId) {
   if (isTravelApp(applicationId)) {
     const ent = entityTextFromRaw(raw).toLowerCase();
     return ent.includes('venwind') ? 'venwind' : 'refex';
+  }
+  if (isEmsApp(applicationId)) {
+    return emsEntityTextFromRaw(raw).toLowerCase();
   }
   const text = companyTextFromRaw(raw, applicationId) || entityTextFromRaw(raw);
   const resolved = resolveCompanyIdFromText(text);
@@ -2890,7 +3044,12 @@ function buildLiveRecordRows(allItems, applicationId) {
                 : (pickString(raw, ['Subject', 'Title', 'Summary', 'Description']) || pickCurrentStep(raw) || processId || '—');
     const closedBy = itsm ? (closer.closed_by || undefined) : undefined;
     // ITSM Entity filter = Kissflow Employee_entity / lookup (Adrenalin), else process Entity.
-    const entityText = itsm ? extractItsmEntityFromRaw(raw) : entityTextFromRaw(raw);
+    const entityText = itsm
+      ? extractItsmEntityFromRaw(raw)
+      : ems
+        ? emsEntityTextFromRaw(raw)
+        : entityTextFromRaw(raw);
+    const emsCompany = ems ? emsCompanyTextFromRaw(raw) : '';
     const companyText = companyTextFromRaw(raw, applicationId);
     const solarEntityDisplay = solar
       ? (
@@ -2911,7 +3070,7 @@ function buildLiveRecordRows(allItems, applicationId) {
         || resolveCompanyIdFromText(entityKey)
         || null
       );
-    const entityDisplay = itsm
+    const entityDisplay = itsm || ems
       ? (entityText || '')
       : (
         (solar ? solarEntityDisplay : entityText)
@@ -2939,9 +3098,9 @@ function buildLiveRecordRows(allItems, applicationId) {
       entity: entityDisplay,
       employee_entity: itsm && entityDisplay ? entityDisplay : undefined,
       entity_key: entityKey,
-      company: itsm ? companyText : (companyText || entityDisplay),
+      company: itsm ? companyText : ems ? emsCompany : (companyText || entityDisplay),
       company_key: companyKey || undefined,
-      company_name: itsm ? companyText : (companyText || entityDisplay || undefined),
+      company_name: itsm ? companyText : ems ? (emsCompany || undefined) : (companyText || entityDisplay || undefined),
       website: website || undefined,
       website_name: website || undefined,
       current_step: (solar ? pickSolarStep(raw, pickCurrentStep(raw)) : pickCurrentStep(raw))
@@ -3220,9 +3379,10 @@ async function loadKissflowRecords(pool, {
           applicationId,
         ),
         cache.items || [],
-        { skipAssigneeStamp: itsm },
+        { skipAssigneeStamp: itsm || isEmsApp(applicationId) },
       );
       all = await overlayTravelDetailsFromDb(pool, environment, applicationId, all);
+      all = await overlayEmsCompaniesFromDb(pool, environment, applicationId, all);
       all = await overlayTravelDocumentIds(pool, environment, applicationId, all);
       all = await overlayPmExpectedAtFromDb(pool, environment, applicationId, all);
       all = await overlaySolarWorkflowStepsFromDb(pool, environment, applicationId, all);
@@ -3508,7 +3668,9 @@ classified AS (
       NULLIF(trim(i.source_payload->'Entity'->>'Name'), ''),
       NULLIF(trim(i.entity), '')
     )`
-    : `COALESCE(
+    : isEmsApp(applicationId)
+      ? emsEntityRawSql()
+      : `COALESCE(
       NULLIF(trim(i.source_payload->>'Entity'), ''),
       NULLIF(trim(i.source_payload->'Entity'->>'Name'), ''),
       NULLIF(trim(i.source_payload->>'Company'), ''),
@@ -3792,7 +3954,13 @@ SELECT
               project_key: it.project_key || undefined,
             }, { itsm: true });
           }
-          const companyKey = resolveCompanyIdFromText(entityRaw) || resolveCompanyIdFromText(entityKey) || undefined;
+          const companyText = ems
+            ? emsCompanyTextFromRaw(it.source_payload || {})
+            : entityDisplay;
+          const companyKey = resolveCompanyIdFromText(companyText)
+            || resolveCompanyIdFromText(entityRaw)
+            || resolveCompanyIdFromText(entityKey)
+            || undefined;
           const website = String(it.website_raw || '').trim();
           const details = travel
             ? travelDetailFieldsFromRaw(it.source_payload || {}, it.request_id)
@@ -3808,7 +3976,8 @@ SELECT
             id: String(it.instance_id || it.request_id),
             entity: entityDisplay,
             entity_key: entityKey,
-            company: entityDisplay,
+            company: companyText,
+            company_name: companyText,
             company_key: companyKey,
             website: website || undefined,
             website_name: website || undefined,

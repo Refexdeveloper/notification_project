@@ -278,3 +278,33 @@ test('overlay fills EMS extras from Kissflow items', () => {
   assert.equal(out[0].department, 'Operations');
   assert.match(String(out[0].expense_date), /^2026-10-05/);
 });
+
+test('expense entity is the stored entity code, not the company or Refex bucket', () => {
+  const rows = buildLiveRecordRows([{
+    _id: 'ems-entity',
+    Entity: { Name: 'Refex Industries Limited', Code: 'RIL_RMC' },
+    Company: { Name: 'Refex Industries Limited' },
+  }], 'EMS_001_A00');
+  assert.equal(rows[0].entity, 'RIL_RMC');
+  assert.equal(rows[0].entity_key, 'ril_rmc');
+});
+
+test('expense company is the stored company name, not the entity code', () => {
+  const rows = buildLiveRecordRows([{
+    _id: 'ems-company',
+    Entity: { Name: 'Refex Industries Limited', Code: 'RIL_RMC' },
+    Company: { Name: 'Sherisha Technologies Private Limited' },
+  }], 'EMS_001_A00');
+  assert.equal(rows[0].company, 'Sherisha Technologies Private Limited');
+  assert.equal(rows[0].entity, 'RIL_RMC');
+});
+
+test('expense overlay replaces a catalog company with the database company name', () => {
+  const out = overlayTravelPlacesFromItems(
+    [{ id: 'ems1', company: 'Refex Industries Limited', company_name: 'Refex Industries Limited' }],
+    [{ _id: 'ems1', Company: { Name: 'Sherisha Technologies Private Limited' } }],
+    'EMS_001_A00',
+  );
+  assert.equal(out[0].company, 'Sherisha Technologies Private Limited');
+  assert.equal(out[0].company_name, 'Sherisha Technologies Private Limited');
+});

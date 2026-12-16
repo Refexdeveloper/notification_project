@@ -42,6 +42,8 @@ import {
   countPmPortfolio,
   countTodayActivity,
   entityCountsFromRecords,
+  emsEntityOptionsFromRecords,
+  emsCompanyOptionsFromRecords,
   filterAppRecords,
   ensureFilterOption,
   filterOptionMatches,
@@ -1164,8 +1166,10 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   );
 
   const stampedInventory = useMemo(
-    () => stampRecordsWithAssigneeCompany(recordInventory, userRoster, { itsmCompanyMode }),
-    [itsmCompanyMode, recordInventory, userRoster],
+    () => (isEmsLayout
+      ? recordInventory
+      : stampRecordsWithAssigneeCompany(recordInventory, userRoster, { itsmCompanyMode })),
+    [isEmsLayout, itsmCompanyMode, recordInventory, userRoster],
   );
 
   const tableInventory = useMemo(() => {
@@ -1231,21 +1235,22 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const filterInventory = useMemo(() => {
     if (!periodScopedInventory.length) return [] as AppRecordRow[];
     return filterAppRecords(periodScopedInventory, {
-      // Same Entity buckets (Refex / Extrovis / Venwind) on every dashboard.
       entity,
+      emsEntityMode: isEmsLayout,
       itsmCompanyMode,
       travelMode,
     });
-  }, [entity, itsmCompanyMode, periodScopedInventory, travelMode]);
+  }, [entity, isEmsLayout, itsmCompanyMode, periodScopedInventory, travelMode]);
 
   const companyScopedRecords = useMemo(() => {
     if (!useClientInventory) return [] as AppRecordRow[];
     return filterAppRecords(filterInventory, {
       company,
+      emsCompanyMode: isEmsLayout,
       itsmCompanyMode,
       travelMode,
     });
-  }, [company, filterInventory, itsmCompanyMode, travelMode, useClientInventory]);
+  }, [company, filterInventory, isEmsLayout, itsmCompanyMode, travelMode, useClientInventory]);
 
   const scopeRecords = useMemo(() => {
     // IT Help Desk: Department filter removed — always all departments.
@@ -1653,20 +1658,17 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     const roleDashboard = isEmsLayout || leadMode || isPmLayout || itsmCompanyMode || travelMode || isSolarLayout || isP2pLayout;
     if (!roleDashboard) return [] as AppDashboardUser[];
     const namedRoster = isPmLayout ? (data?.app_users || []) : [];
-    // Expense: APP_ROLE roster plus named expense users from records.
+    // Expense: only the application's database users (APP_ROLE). Claim requesters are not application users.
     // Travel, Lead, IT Help Desk, Solar, and Procurement to Pay: application users only. Record requesters are not the application total.
-    const fullRoster = isEmsLayout || travelMode || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout;
-    const fromRecords = isEmsLayout && recordInventory.length
-      ? buildMisUsersFromRecords(recordInventory, [...(data?.users || []), ...fallbackAppUsers], {
-        ownerMode: 'assignee_or_requester',
-      })
-      : [];
-    const source = fullRoster
+    const expenseDbUsers = (data?.app_users?.length ? data.app_users : fallbackAppUsers);
+    const fullRoster = travelMode || leadMode || itsmCompanyMode || isSolarLayout || isP2pLayout;
+    const source = isEmsLayout
+      ? expenseDbUsers
+      : fullRoster
       ? [
         ...(data?.app_users || []),
         ...fallbackAppUsers,
         ...(data?.users || []),
-        ...fromRecords,
       ]
       : (fallbackAppUsers.length > namedRoster.length
         ? fallbackAppUsers
@@ -1749,15 +1751,16 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         label: String(u.user_name || u.user_id),
       }))
       .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
+    const filterCount = isEmsLayout ? listedFilterUsers.length : adoptionUsersCount;
     const base = [
-      { id: 'all', label: adoptionUsersCount ? `All Users (${adoptionUsersCount})` : 'All Users' },
+      { id: 'all', label: filterCount ? `All Users (${filterCount})` : 'All Users' },
       ...unique,
     ];
     const selectedStillValid = unique.some((o) => filterOptionMatches(o, userFilter));
     return selectedStillValid
       ? ensureFilterOption(base, userFilter, assignedFilterName)
       : base;
-  }, [adoptionUsersCount, assignedFilterName, listedFilterUsers, userFilter]);
+  }, [adoptionUsersCount, assignedFilterName, isEmsLayout, listedFilterUsers, userFilter]);
 
   useEffect(() => {
     if (userFilter === 'all') return;
@@ -1779,7 +1782,14 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const hasMoreMisUsers = displayedMisUsers.length > pagedMisUsers.length;
 
   const entityOptions = useMemo(() => {
-    // Same Entity filter on every dashboard: Refex / Extrovis / Venwind.
+    if (isEmsLayout) {
+      const source = periodScopedInventory.length ? periodScopedInventory : recordInventory;
+      return ensureFilterOption(
+        [{ id: 'all', label: 'All entities' }, ...emsEntityOptionsFromRecords(source)],
+        entity,
+      );
+    }
+    // Same Entity filter on every other dashboard: Refex / Extrovis / Venwind.
     // Keep buckets at count 0 so the select cannot snap back to All.
     const source = periodScopedInventory.length ? periodScopedInventory : recordInventory;
     const rows = entityCountsFromRecords(source, { itsmCompanyMode });
@@ -1789,10 +1799,19 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       buildEntityBucketOptions(counts, { mode: 'all_buckets', allLabel: 'All entities' }),
       entity,
     );
-  }, [entity, itsmCompanyMode, periodScopedInventory, recordInventory]);
+  }, [entity, isEmsLayout, itsmCompanyMode, periodScopedInventory, recordInventory]);
 
   const companyOptions = useMemo(() => {
-    // Same Company filter on every dashboard: Refex catalog scoped by Entity.
+    if (isEmsLayout) {
+      const source = entity === 'all'
+        ? (filterInventory.length ? filterInventory : recordInventory)
+        : filterInventory;
+      return ensureFilterOption(
+        [{ id: 'all', label: 'All companies' }, ...emsCompanyOptionsFromRecords(source)],
+        company,
+      );
+    }
+    // Same Company filter on every other dashboard: Refex catalog scoped by Entity.
     const source = filterInventory.length ? filterInventory : stampedInventory;
     const companyEntity = entity === 'refex' || entity === 'extrovis' || entity === 'venwind'
       ? entity
@@ -1808,7 +1827,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       }),
       company,
     ));
-  }, [company, entity, filterInventory, itsmCompanyMode, stampedInventory]);
+  }, [company, entity, filterInventory, isEmsLayout, itsmCompanyMode, recordInventory, stampedInventory]);
 
   const departmentOptions = useMemo(() => {
     // IT Help Desk: no Department filter.

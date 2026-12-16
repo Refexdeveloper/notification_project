@@ -67,6 +67,10 @@ export type RecordFilterOpts = {
    * Legacy ITSM Employee_entity labels still accepted.
    */
   entity?: string;
+  /** Expense Management: match the entity stored on the claim, not Refex / Extrovis / Venwind. */
+  emsEntityMode?: boolean;
+  /** Expense Management: match the company stored on the claim. */
+  emsCompanyMode?: boolean;
   /** Company catalog id (same on every dashboard). */
   company?: string;
   /** Requester department label (EMS); compared case-insensitively. */
@@ -344,9 +348,10 @@ export function filterAppRecords(
       }
     }
 
-    // Same Entity buckets on every dashboard (Refex / Extrovis / Venwind).
-    // Legacy ITSM Employee_entity labels still match if somehow selected.
-    if (entityFilter === 'refex' || entityFilter === 'extrovis' || entityFilter === 'venwind') {
+    // Expense Management: the entity is the value stored on the claim.
+    if (opts.emsEntityMode) {
+      if (!recordMatchesEmsEntity(row, String(opts.entity || 'all'))) return false;
+    } else if (entityFilter === 'refex' || entityFilter === 'extrovis' || entityFilter === 'venwind') {
       if (!recordMatchesEntityBucket(row, entityFilter, itsmCompanyMode)) return false;
     } else if (itsmCompanyMode && entityFilter !== 'all') {
       if (!recordMatchesItsmEntityField(row, String(opts.entity || 'all').trim())) return false;
@@ -355,6 +360,8 @@ export function filterAppRecords(
     }
     if (leadWebsiteMode) {
       if (!recordMatchesLeadWebsite(row, companyFilter)) return false;
+    } else if (opts.emsCompanyMode) {
+      if (!recordMatchesEmsCompany(row, String(opts.company || 'all'))) return false;
     } else if (companyFilter.startsWith('raw:')) {
       const want = companyFilter.slice(4);
       const compact = compactMisName(String(row.company_name || row.assignee_company || row.company || ''));
@@ -636,6 +643,70 @@ export function countPmPortfolio(items: AppRecordRow[]) {
     else if (entry.hasClosed) out.projects_closed += 1;
   }
   return out;
+}
+
+export function emsCompanyOptionsFromRecords(
+  items: AppRecordRow[],
+): Array<{ id: string; label: string; count: number }> {
+  const counts = new Map<string, { label: string; count: number }>();
+  for (const row of items || []) {
+    const label = String(row.company_name || row.assignee_company || row.company || '').trim();
+    if (!label || label === '—' || label === '-' || isPlaceholderPersonName(label)) continue;
+    const id = label.toLowerCase();
+    const hit = counts.get(id);
+    if (!hit) {
+      counts.set(id, { label, count: 1 });
+      continue;
+    }
+    hit.count += 1;
+    if (label !== label.toLowerCase() && hit.label === hit.label.toLowerCase()) hit.label = label;
+  }
+  return [...counts.entries()]
+    .map(([id, row]) => ({ id, label: row.label, count: row.count }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'en', { sensitivity: 'base' }));
+}
+
+function recordMatchesEmsCompany(
+  row: { company?: unknown; company_name?: unknown; assignee_company?: unknown },
+  filterId: string,
+): boolean {
+  const want = String(filterId || 'all').trim().toLowerCase();
+  if (!want || want === 'all') return true;
+  return [row.company_name, row.company, row.assignee_company]
+    .map((value) => String(value || '').trim().toLowerCase())
+    .some((value) => value === want);
+}
+
+export function emsEntityOptionsFromRecords(
+  items: AppRecordRow[],
+): Array<{ id: string; label: string; count: number }> {
+  const counts = new Map<string, { label: string; count: number }>();
+  for (const row of items || []) {
+    const label = String(row.entity || row.entity_key || '').trim();
+    if (!label || label === '—') continue;
+    const id = label.toLowerCase();
+    const hit = counts.get(id);
+    if (!hit) {
+      counts.set(id, { label, count: 1 });
+      continue;
+    }
+    hit.count += 1;
+    if (label !== label.toLowerCase() && hit.label === hit.label.toLowerCase()) hit.label = label;
+  }
+  return [...counts.entries()]
+    .map(([id, row]) => ({ id, label: row.label, count: row.count }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'en', { sensitivity: 'base' }));
+}
+
+function recordMatchesEmsEntity(
+  row: { entity?: unknown; entity_key?: unknown; employee_entity?: unknown },
+  filterId: string,
+): boolean {
+  const want = String(filterId || 'all').trim().toLowerCase();
+  if (!want || want === 'all') return true;
+  return [row.entity, row.entity_key, row.employee_entity]
+    .map((value) => String(value || '').trim().toLowerCase())
+    .some((value) => value === want);
 }
 
 export function entityCountsFromRecords(
