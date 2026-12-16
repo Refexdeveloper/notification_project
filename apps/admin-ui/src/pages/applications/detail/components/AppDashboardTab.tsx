@@ -46,6 +46,7 @@ import {
   emsCompanyOptionsFromRecords,
   userMatchesEmsCompanyKey,
   filterAppRecords,
+  websiteCountsFromRecords,
   ensureFilterOption,
   filterOptionMatches,
   uniqueUsersForFilter,
@@ -77,6 +78,7 @@ import {
 } from '@/lib/solarCategory';
 import { countP2pSlaBreached, isP2pSlaBreached, p2pDeadlineAt, P2P_DASH_COLUMNS, stampP2pDeadlinesFromMirror } from '@/lib/p2pSla';
 import { countLeadSlaBreached, isLeadSlaBreached, leadDeadlineAt, LEAD_DASH_COLUMNS, stampLeadDeadlinesFromMirror } from '@/lib/leadSla';
+import { mergeLeadWebsiteFilterOptions } from '@/services/leadReport';
 import { DASHBOARD_VERSION } from '@/lib/dashboardVersion';
 import { displayDashCount, displayWhen } from '@/lib/dashboardEmpty';
 import { compactMisName, looksLikeKissflowUserId, normalizeItsmPersonLabel, personDedupeKey } from '@/lib/personName';
@@ -1258,8 +1260,9 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       emsCompanyMode: isEmsLayout || (travelMode && entity !== 'all'),
       itsmCompanyMode,
       travelMode,
+      leadWebsiteMode: leadMode,
     });
-  }, [company, entity, filterInventory, isEmsLayout, itsmCompanyMode, travelMode, useClientInventory]);
+  }, [company, entity, filterInventory, isEmsLayout, itsmCompanyMode, leadMode, travelMode, useClientInventory]);
 
   const scopeRecords = useMemo(() => {
     // IT Help Desk: Department filter removed — always all departments.
@@ -1684,6 +1687,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         : (namedRoster.length ? namedRoster : fallbackAppUsers));
     const roster = emsRoleUsers(source);
     if (!roster.length) return [] as AppDashboardUser[];
+    if (leadMode && entity === 'all') return roster;
     if (company === 'all' && entity === 'all') return roster;
     const stamped = stampAppUsersWithCompanyFromRecords(
       roster,
@@ -1704,7 +1708,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       return stamped.filter((user) => travelUserInCompanyScope(user, entity, company));
     }
     if (company !== 'all' && isEmsLayout) return stamped.filter((u) => userMatchesEmsCompanyKey(u, company));
-    if (company !== 'all') return stamped.filter((u) => userMatchesCompanyFilter(u, company));
+    if (company !== 'all' && !leadMode) return stamped.filter((u) => userMatchesCompanyFilter(u, company));
     return stamped;
   }, [company, data?.app_users, data?.users, entity, fallbackAppUsers, filterInventory, isEmsLayout, isPmLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, recordInventory, stampedInventory, travelMode]);
 
@@ -1826,6 +1830,10 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   }, [entity, isEmsLayout, itsmCompanyMode, periodScopedInventory, recordInventory]);
 
   const companyOptions = useMemo(() => {
+    if (leadMode) {
+      const source = periodScopedInventory.length ? periodScopedInventory : recordInventory;
+      return ensureFilterOption(mergeLeadWebsiteFilterOptions(websiteCountsFromRecords(source)), company);
+    }
     if (travelMode && entity !== 'all') {
       const fromClaims = emsCompanyOptionsFromRecords(filterInventory)
         .filter((row) => travelCompanyMatchesEntity(row.label, entity));
@@ -1890,7 +1898,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       options = options.filter((row) => row.id === 'all' || allowed.has(row.id));
     }
     return sortCompanyFilterOptions(ensureFilterOption(options, company));
-  }, [company, entity, filterInventory, isEmsLayout, isSolarLayout, itsmCompanyMode, recordInventory, stampedInventory, travelMode]);
+  }, [company, entity, filterInventory, isEmsLayout, isSolarLayout, itsmCompanyMode, leadMode, periodScopedInventory, recordInventory, stampedInventory, travelMode]);
 
   const departmentOptions = useMemo(() => {
     // IT Help Desk: no Department filter.
@@ -2455,7 +2463,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       company={company}
       onCompanyChange={showCompanyDropdown ? handleCompanyChange : undefined}
       companyOptions={showCompanyDropdown ? companyOptions : undefined}
-      companyLabel="Company"
+      companyLabel={leadMode ? 'Website' : 'Company'}
       department={department}
       onDepartmentChange={showDepartmentFilter ? handleDepartmentChange : undefined}
       departmentOptions={showDepartmentFilter ? departmentOptions : undefined}
@@ -3749,7 +3757,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
               p2pMode={isP2pLayout}
               leadSlaFocus={leadMode && kpiFocus === 'sla_breached' ? 'breached' : null}
               leadMode={leadMode}
-              leadWebsiteMode={false}
+              leadWebsiteMode={leadMode}
               activityDates={recurringMonthFocus ? false : activityDates}
               filterAnimating={false}
               inventoryLoading={inventoryLoading}
