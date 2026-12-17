@@ -1709,8 +1709,8 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         || ((entity === 'extrovis' || entity === 'venwind') && String(company || 'all') === 'all' && travelUserInCompanyScope(user, entity, company))
       ));
     }
-    if ((travelMode || isSolarLayout || itsmCompanyMode || isP2pLayout) && (entity !== 'all' || company !== 'all')) {
-      if (isP2pLayout && company !== 'all') {
+    if ((travelMode || isSolarLayout || itsmCompanyMode || isP2pLayout || isPmLayout) && (entity !== 'all' || company !== 'all')) {
+      if ((isP2pLayout || isPmLayout) && company !== 'all') {
         return stamped.filter((user) => userMatchesEmsCompanyKey(user, company));
       }
       return stamped.filter((user) => travelUserInCompanyScope(user, entity, company));
@@ -1865,7 +1865,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         company,
       );
     }
-    if ((itsmCompanyMode || isP2pLayout) && (entity === 'refex' || entity === 'extrovis' || entity === 'venwind')) {
+    if ((itsmCompanyMode || isP2pLayout || isPmLayout) && (entity === 'refex' || entity === 'extrovis' || entity === 'venwind')) {
       const source = filterInventory.length ? filterInventory : stampedInventory;
       const rows = companyCountsFromRecords(source, { itsmCompanyMode, entity });
       const counts: Record<string, number> = {};
@@ -1883,7 +1883,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         if (row.id === 'all') continue;
         pushExtra(row.id, row.label);
       }
-      if (isP2pLayout) {
+      if (isP2pLayout || isPmLayout) {
         for (const row of source) {
           const label = String(row.company_name || row.company || row.entity || '').trim();
           if (!label || label === '—' || label === '-' || isEntityBucketLabel(label)) continue;
@@ -1921,7 +1921,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       options = options.filter((row) => row.id === 'all' || allowed.has(row.id));
     }
     return sortCompanyFilterOptions(ensureFilterOption(options, company));
-  }, [company, entity, filterInventory, isEmsLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, periodScopedInventory, recordInventory, stampedInventory, travelMode]);
+  }, [company, entity, filterInventory, isEmsLayout, isPmLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, periodScopedInventory, recordInventory, stampedInventory, travelMode]);
 
   const departmentOptions = useMemo(() => {
     // IT Help Desk: no Department filter.
