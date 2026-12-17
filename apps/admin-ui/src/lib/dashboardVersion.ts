@@ -2,6 +2,7 @@
 export const DASHBOARD_VERSION = '2026.12.17-report-ui-plus-mirror-sync-logs';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'Lead Tracker: the User filter lists each person once when the same name has two Kissflow ids.',
   'Expense Management: the workflow stepper shows each Kissflow step, its status, the person, the time, the deadline, and a delegation note.',
   'Expense Management: Entity is Refex, Extrovis, or Venwind. Company and User follow that entity, and the cards follow the selected filter.',
   'IT Help Desk: the workflow stepper shows each assignee deadline and the time remaining, such as Due in 18h.',

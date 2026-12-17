@@ -1761,7 +1761,10 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     const roleDashboard = isEmsLayout || leadMode || isPmLayout || itsmCompanyMode || travelMode || isSolarLayout || isP2pLayout;
     if (!roleDashboard) return uniqueUsersForFilter(userFilterPeople);
     const travelUnscopedRole = travelMode && company === 'all' && entity === 'all' && travelRoleFilterUsers.length > 0;
-    return emsRoleUsers(travelUnscopedRole ? travelRoleFilterUsers : userFilterPeople);
+    const rows = emsRoleUsers(travelUnscopedRole ? travelRoleFilterUsers : userFilterPeople);
+    // Lead stores the same person on the role roster and on lead activity, often under two Kissflow ids.
+    if (leadMode) return uniqueUsersForFilter(rows);
+    return rows;
   }, [company, entity, isEmsLayout, isPmLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, travelMode, travelRoleFilterUsers, userFilterPeople]);
 
   const usageReportPeople = useMemo(() => {
