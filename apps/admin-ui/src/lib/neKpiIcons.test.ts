@@ -45,5 +45,7 @@ describe('iconForNeKpi', () => {
     expect(iconForNeKpi('expense', 'SLA Breached', 3)).toBe(Ban);
     expect(iconForNeKpi('lead', 'Rejected', 3)).toBe(XCircle);
     expect(iconForNeKpi('lead', 'SLA Breached', 3)).toBe(Ban);
+    expect(iconForNeKpi('solar', 'Rejected', 3)).toBe(XCircle);
+    expect(iconForNeKpi('solar', 'SLA Breached', 3)).toBe(Ban);
   });
 });
