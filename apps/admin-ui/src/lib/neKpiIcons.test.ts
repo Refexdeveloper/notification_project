@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { iconForNeKpi, resolveNeAppKind } from './neKpiIcons';
 import {
   Ban,
-  CheckCircle2,
+  CalendarCheck,
+  Receipt,
   XCircle,
   CalendarPlus,
   FolderKanban,
@@ -49,8 +50,8 @@ describe('iconForNeKpi', () => {
     expect(iconForNeKpi('solar', 'Rejected', 3)).toBe(XCircle);
     expect(iconForNeKpi('solar', 'SLA Breached', 3)).toBe(Ban);
     expect(iconForNeKpi('travel', 'Rejected', 3)).toBe(XCircle);
-    expect(iconForNeKpi('travel', 'Booked', 3)).toBe(CheckCircle2);
-    expect(iconForNeKpi('travel', 'Claimed', 3)).toBe(CheckCircle2);
+    expect(iconForNeKpi('travel', 'Booked', 3)).toBe(CalendarCheck);
+    expect(iconForNeKpi('travel', 'Claimed', 3)).toBe(Receipt);
     expect(iconForNeKpi('itsm', 'Rejected', 3)).toBe(XCircle);
     expect(iconForNeKpi('itsm', 'SLA Breached', 3)).toBe(Ban);
   });
