@@ -206,7 +206,79 @@ function indexExistingRows(rows) {
   return { byEmail, byEmployee, names, ids };
 }
 
-function planUserListImport(users, existingRows) {
+function userMasterTime(user) {
+  const stamp = text(user?.hr_synced_at) || text(user?.updated_at) || text(user?.created_at);
+  const ms = Date.parse(stamp);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/** Higher score = better record to keep when RefexOne lists the same email twice. */
+function userMasterKeepScore(user) {
+  let score = 0;
+  if (lower(user?.status) === 'active') score += 8;
+  if (text(user?.adrenalin_employee_id)) score += 4;
+  if (text(user?.full_name || user?.name)) score += 1;
+  return score;
+}
+
+/**
+ * One row per person: RefexOne can hold the same work email on several records.
+ * Keep the active record that has an employee id, newest HR sync as the tie-break.
+ */
+function dedupeUserMasterUsers(users) {
+  const keptByKey = new Map();
+  const order = [];
+  const duplicates = [];
+  for (const raw of users || []) {
+    const email = lower(raw?.email);
+    const employeeId = lower(raw?.adrenalin_employee_id);
+    const key = email || (employeeId ? `emp:${employeeId}` : '');
+    if (!key) {
+      order.push({ raw });
+      continue;
+    }
+    const current = keptByKey.get(key);
+    if (!current) {
+      const slot = { raw, key };
+      keptByKey.set(key, slot);
+      order.push(slot);
+      continue;
+    }
+    const better =
+      userMasterKeepScore(raw) > userMasterKeepScore(current.raw) ||
+      (userMasterKeepScore(raw) === userMasterKeepScore(current.raw) &&
+        userMasterTime(raw) > userMasterTime(current.raw));
+    if (better) {
+      duplicates.push({ email: text(current.raw?.email), employeeId: text(current.raw?.adrenalin_employee_id), kept: text(raw?.email) });
+      current.raw = raw;
+    } else {
+      duplicates.push({ email: text(raw?.email), employeeId: text(raw?.adrenalin_employee_id), kept: text(current.raw?.email) });
+    }
+  }
+  return { users: order.map((slot) => slot.raw), duplicates };
+}
+
+/** Kissflow rows that share an email with another row (the lowest ID stays). */
+function findKissflowDuplicateRows(existingRows) {
+  const groups = new Map();
+  for (const row of existingRows || []) {
+    const email = lower(row.Email_1 || row.email);
+    if (!email) continue;
+    if (!groups.has(email)) groups.set(email, []);
+    groups.get(email).push(row);
+  }
+  const extras = [];
+  for (const rows of groups.values()) {
+    if (rows.length < 2) continue;
+    const sorted = [...rows].sort((a, b) => uniqueKeyNumber(a.Name) - uniqueKeyNumber(b.Name));
+    extras.push(...sorted.slice(1));
+  }
+  return extras;
+}
+
+function planUserListImport(sourceUsers, existingRows) {
+  const deduped = dedupeUserMasterUsers(sourceUsers);
+  const users = deduped.users;
   const index = indexExistingRows(existingRows);
   const usedNames = new Set(index.names);
   const usedIds = new Set(index.ids);
@@ -242,7 +314,13 @@ function planUserListImport(users, existingRows) {
     creates.push(datasetPayload(mapped, uniqueId, newDatasetRowId(usedIds)));
   }
 
-  return { creates, updates, skipped };
+  return {
+    creates,
+    updates,
+    skipped,
+    duplicatesRemoved: deduped.duplicates,
+    kissflowDuplicateRows: findKissflowDuplicateRows(existingRows).length,
+  };
 }
 
 async function ensureTables() {
@@ -572,6 +650,8 @@ async function previewImport() {
     wouldCreate: plan.creates.length,
     wouldUpdate: plan.updates.length,
     skipped: plan.skipped.length,
+    duplicatesRemoved: plan.duplicatesRemoved.length,
+    kissflowDuplicateRows: plan.kissflowDuplicateRows,
     nextUniqueId: plan.creates[0]?.Name || nextUniqueId(existing.map((row) => row.Name)),
     kissflowCredentialSource: creds.source || 'environment',
     datasetId: config.datasetId,
@@ -622,8 +702,16 @@ async function runImport({ triggerSource = 'manual' } = {}) {
       failedRows: failed,
       message: failed
         ? `Import finished with ${failed} failed rows${firstError ? `. ${firstError}` : ''}`
-        : `Imported ${plan.creates.length} new and updated ${plan.updates.length} existing rows`,
-      detail: { batches, datasetId: config.datasetId, credentialSource: creds.source || 'environment' },
+        : `Imported ${plan.creates.length} new and updated ${plan.updates.length} existing rows${plan.duplicatesRemoved.length ? `; ${plan.duplicatesRemoved.length} duplicate RefexOne records collapsed` : ''}`,
+      duplicatesRemoved: plan.duplicatesRemoved.length,
+      detail: {
+        batches,
+        datasetId: config.datasetId,
+        credentialSource: creds.source || 'environment',
+        duplicatesRemoved: plan.duplicatesRemoved.length,
+        kissflowDuplicateRows: plan.kissflowDuplicateRows,
+        duplicateSamples: plan.duplicatesRemoved.slice(0, 25),
+      },
     };
     await finishRun(runId, summary);
     return summary;
@@ -666,6 +754,8 @@ module.exports = {
   formatUniqueId,
   nextUniqueId,
   planUserListImport,
+  dedupeUserMasterUsers,
+  findKissflowDuplicateRows,
   readConfig,
   saveConfig,
   publicConfig,

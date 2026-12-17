@@ -50,4 +50,36 @@ assert.strictEqual(numbered.creates[0].Pincode_1, '600001');
 assert.strictEqual(typeof numbered.creates[0].Work_Mobile_1, 'string');
 assert.strictEqual(typeof numbered.creates[0].Pincode_1, 'string');
 
+// Same email twice in RefexOne → one Kissflow row; keep the active record with an employee id.
+const dup = planUserListImport(
+  [
+    { email: 'Dup@Refex.co.in', name: 'Dup Old', status: 'inactive', hr_synced_at: '2026-09-01T00:00:00Z' },
+    { email: 'dup@refex.co.in', name: 'Dup Good', status: 'active', adrenalin_employee_id: 'E9', hr_synced_at: '2026-12-01T00:00:00Z' },
+    { email: 'dup@refex.co.in', name: 'Dup Newest No Id', status: 'active', hr_synced_at: '2026-12-17T00:00:00Z' },
+    { email: 'solo@refex.co.in', name: 'Solo', status: 'active' },
+  ],
+  [],
+);
+assert.strictEqual(dup.creates.length, 2);
+assert.strictEqual(dup.duplicatesRemoved.length, 2);
+const dupRow = dup.creates.find((row) => row.Email_1.toLowerCase() === 'dup@refex.co.in');
+assert.strictEqual(dupRow.Full_Name_1, 'Dup Good');
+assert.strictEqual(dupRow.Employee_ID_1, 'E9');
+
+// Same email twice and already in Kissflow → one update, not two updates of the same row.
+const dupExisting = planUserListImport(
+  [
+    { email: 'twice@refex.co.in', name: 'Twice A', status: 'active', adrenalin_employee_id: 'E5' },
+    { email: 'twice@refex.co.in', name: 'Twice B', status: 'active', adrenalin_employee_id: 'E5' },
+  ],
+  [
+    { _id: 'r1', Name: 'ID00002', Email_1: 'twice@refex.co.in' },
+    { _id: 'r2', Name: 'ID00003', Email_1: 'twice@refex.co.in' },
+  ],
+);
+assert.strictEqual(dupExisting.updates.length, 1);
+assert.strictEqual(dupExisting.updates[0]._id, 'r1');
+assert.strictEqual(dupExisting.creates.length, 0);
+assert.strictEqual(dupExisting.kissflowDuplicateRows, 1);
+
 console.log('refexoneUserList.test.js ok');

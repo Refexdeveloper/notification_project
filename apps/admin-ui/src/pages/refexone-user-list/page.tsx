@@ -37,6 +37,8 @@ type Preview = {
   wouldCreate: number;
   wouldUpdate: number;
   skipped: number;
+  duplicatesRemoved?: number;
+  kissflowDuplicateRows?: number;
   nextUniqueId: string;
   kissflowCredentialSource: string;
   datasetId: string;
@@ -218,8 +220,11 @@ export default function RefexoneUserListPage() {
               <div><dt className="text-xs text-foreground-500">Would update</dt><dd className="font-semibold">{preview.wouldUpdate}</dd></div>
               <div><dt className="text-xs text-foreground-500">Would create</dt><dd className="font-semibold">{preview.wouldCreate}</dd></div>
               <div><dt className="text-xs text-foreground-500">Skipped</dt><dd className="font-semibold">{preview.skipped}</dd></div>
+              <div><dt className="text-xs text-foreground-500">Duplicates collapsed</dt><dd className="font-semibold">{preview.duplicatesRemoved ?? 0}</dd></div>
+              <div><dt className="text-xs text-foreground-500">Duplicate Kissflow rows</dt><dd className="font-semibold">{preview.kissflowDuplicateRows ?? 0}</dd></div>
               <div><dt className="text-xs text-foreground-500">Next Unique Id</dt><dd className="font-semibold">{preview.nextUniqueId}</dd></div>
             </dl>
+            <p className="mt-3 text-xs text-foreground-500">Duplicates collapsed = RefexOne records that share an email; only the active record with an employee id is imported.</p>
             <p className="mt-3 text-xs text-foreground-500">Kissflow key source: {preview.kissflowCredentialSource}. Dataset: {preview.datasetId}.</p>
           </GlassCard>
         ) : null}
