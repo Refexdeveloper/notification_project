@@ -66,3 +66,29 @@ test('solar progress keeps each step person, status, and time', () => {
   assert.deepEqual(timeline.workflow[5].assignees, ['Finance Team']);
   assert.equal(timeline.workflow[5].status, 'Not started');
 });
+
+test('in-progress step keeps each assignee deadline', () => {
+  const timeline = timelineFromProgress({
+    Steps: [
+      {
+        Name: 'IT Tech Reopen',
+        _status: 'InProgress',
+        ExpectedAt: '2026-12-18T03:40:50Z',
+        AssignedTo: [
+          { Name: 'IT Manager Refex' },
+          { Name: 'IT Head Refex', ExpectedAt: '2026-12-18T03:40:50Z' },
+          { Name: 'ITSM Bot' },
+          { Name: 'Bhukkay Naik' },
+        ],
+      },
+      { Name: 'Completed', _status: 'NotStarted', AssignedTo: [{ Name: 'Bhukkay Naik' }] },
+    ],
+  });
+  const reopen = timeline.workflow[0];
+  assert.equal(reopen.status, 'In progress');
+  assert.equal(reopen.deadline, '2026-12-18T03:40:50.000Z');
+  assert.deepEqual(reopen.assignees, ['IT Manager Refex', 'IT Head Refex', 'ITSM Bot', 'Bhukkay Naik']);
+  assert.equal(reopen.people[0].deadline, '2026-12-18T03:40:50.000Z');
+  assert.equal(reopen.people[3].name, 'Bhukkay Naik');
+  assert.equal(timeline.workflow[1].deadline, undefined);
+});

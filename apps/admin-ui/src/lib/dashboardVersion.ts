@@ -2,6 +2,7 @@
 export const DASHBOARD_VERSION = '2026.12.17-report-ui-plus-mirror-sync-logs';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'IT Help Desk: the workflow stepper shows each assignee deadline and the time remaining, such as Due in 18h.',
   'Merged main (mirror-first live cache, IT-SR-/IT-IC- Request IDs, Sync logs, RefexOne user list, schedule history) with analytics/report-ui dashboards.',
   'Solar Expense: the workflow stepper keeps each Kissflow step, its status, the people on that step, and the time.',
   'Solar Expense: the Req ID column shows the database claim number, such as SOL-RRIL-FY26-014, instead of the numeric sequence.',

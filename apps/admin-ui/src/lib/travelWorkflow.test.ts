@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AppRecordRow } from '@/services/appRecordsApi';
 import { buildTravelWorkflow, travelAgingLabel } from './travelWorkflow';
-import { presentWorkflowTrail } from './workflowTimeline';
+import { presentWorkflowTrail, workflowDueLabel } from './workflowTimeline';
 
 const NOW = new Date('2026-12-14T04:42:00Z');
 
@@ -126,5 +126,28 @@ describe('workflow trail', () => {
     expect(trail[2].assignees).toEqual(['Finance Team', 'Santhana Bharani']);
     expect(trail[2].at).toBeUndefined();
     expect(trail[3]).toMatchObject({ status: 'Not started', assignee: 'Finance Team', assignees: ['Finance Team'] });
+  });
+
+  it('keeps the in-progress deadline and counts hours remaining', () => {
+    expect(workflowDueLabel('2026-12-18T03:40:00Z', new Date('2026-12-17T09:40:00Z'))).toBe('Due in 18h');
+    const trail = presentWorkflowTrail(
+      [
+        {
+          name: 'IT Tech Reopen',
+          status: 'In progress',
+          state: 'current',
+          deadline: '2026-12-18T03:40:50Z',
+          assignees: ['IT Manager Refex', 'Bhukkay Naik'],
+          people: [
+            { name: 'IT Manager Refex', deadline: '2026-12-18T03:40:50Z' },
+            { name: 'Bhukkay Naik', deadline: '2026-12-18T03:40:50Z' },
+          ],
+        },
+      ],
+      [],
+      [],
+    );
+    expect(trail[0].deadline).toBe('2026-12-18T03:40:50Z');
+    expect(trail[0].people?.map((person) => person.name)).toEqual(['IT Manager Refex', 'Bhukkay Naik']);
   });
 });
