@@ -2,7 +2,7 @@
 export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
 
 export const DASHBOARD_VERSION_NOTES = [
-  'Procurement to Pay: Refex, Extrovis, and Venwind each list only their companies and the users of those companies.',
+  'Procurement to Pay: Adoption overall sits before the Users card.',
   'Solar Expense: the User filter lists the application database users, then narrows them by the selected entity and company.',
   'Travel Management: choosing an entity limits the Company filter and the User filter to that entity’s companies.',
   'Expense Management: the Entity filter uses the claim entity key, and the Company filter uses the claim company key.',

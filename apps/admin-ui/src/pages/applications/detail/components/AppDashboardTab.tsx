@@ -3567,25 +3567,24 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
             {isPmLayout || isP2pLayout ? (
             <>
             {!(isPmLayout && pmDashPage) ? (
-            <div className={neKpiBalancedGridClass(isP2pLayout ? 3 : 4)}>
-              {!isP2pLayout ? (
+            <div className={neKpiBalancedGridClass(4)}>
+              <EmbedKpiCard
+                label="Adoption · overall"
+                value={adoptionOverall}
+                suffix="%"
+                themes={[EMBED_ADOPTION_THEME]}
+                styleIndex={0}
+                surface="white"
+                active={adoptionOpen && adoptionFocus === 'ever'}
+                onClick={() => (isPmLayout ? openPmDashPage('adoption', 'ever') : handleAdoptionClick('ever'))}
+              />
+              {isP2pLayout ? (
                 <EmbedKpiCard
-                  label="Adoption · overall"
-                  value={adoptionOverall}
-                  suffix="%"
-                  themes={[EMBED_ADOPTION_THEME]}
-                  styleIndex={0}
-                  surface="white"
-                  active={adoptionOpen && adoptionFocus === 'ever'}
-                  onClick={() => openPmDashPage('adoption', 'ever')}
-                />
-              ) : (
-                  <EmbedKpiCard
                   label="Users · P2P app"
                   value={usersCardCount}
                   icon={Users}
-                  themes={[EMBED_ADOPTION_THEME]}
-                  styleIndex={0}
+                  themes={EMBED_KPI_THEMES}
+                  styleIndex={1}
                   surface="white"
                   active={usageReportOpen}
                   onClick={() => {
@@ -3599,8 +3598,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                     }, 40);
                   }}
                 />
-              )}
-              {!isP2pLayout ? (
+              ) : (
                 <EmbedKpiCard
                   label="Users"
                   value={usersCardCount}
@@ -3611,7 +3609,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                   active={usageReportOpen}
                   onClick={() => openPmDashPage('users')}
                 />
-              ) : null}
+              )}
               <EmbedKpiCard
                 label="Signed in today"
                 value={signedInToday}
