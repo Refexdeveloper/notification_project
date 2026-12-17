@@ -2,6 +2,7 @@
 export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'Travel Management: the Rejected card uses the red circle-X icon. Booked and Claimed use a tick.',
   'IT Help Desk: the Rejected card uses the red circle-X icon. The SLA card keeps its previous icon.',
   'Solar Expense: Operation and Finance Rejected card icons are red, matching the main Rejected card.',
   'Project Management: Refex, Extrovis, and Venwind each list only their companies and the users of those companies.',

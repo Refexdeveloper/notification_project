@@ -11,6 +11,7 @@ import { buildEmbedDashboardPath, readEmbedReturnUrl, withEmbedParams } from '@/
 import { ArrowLeft, Landmark, LayoutDashboard, Plane, Receipt, RefreshCw, Repeat, Sun, Wallet, XCircle } from 'lucide-react';
 import {
   AlertCircle,
+  CheckCircle2,
   AlertTriangle,
   ChevronDown,
   Loader2,
@@ -2902,7 +2903,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                           { label: 'Total', value: total, hint: requestsSub(total), active: packActive('total'), onClick: () => handleTravelPackClick('booking', 'total') },
                           { label: 'Open', value: open, active: packActive('open'), onClick: () => handleTravelPackClick('booking', 'open') },
                           { label: 'Closed', value: closed, active: packActive('closed'), onClick: () => handleTravelPackClick('booking', 'closed') },
-                          { label: 'Booked', value: amountTotals.booking, format: 'inr', hint: requestsSub(total), active: packActive('amount'), onClick: () => handleTravelPackClick('booking', 'amount') },
+                          { label: 'Booked', value: amountTotals.booking, format: 'inr', hint: requestsSub(total), icon: CheckCircle2, styleIndex: 2, active: packActive('amount'), onClick: () => handleTravelPackClick('booking', 'amount') },
                           {
                             label: 'SLA breached',
                             value: slaBreached,
@@ -2916,7 +2917,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
                   const submitted = section.kind === 'advance' ? amountTotals.advance : amountTotals.claimed;
                   const claimedAmt = sumRecordAmount(rows, 'closed');
                   const lastMetric = claimedAmt > 0
-                    ? { label: 'Claimed', value: claimedAmt, format: 'inr' as const, hint: requestsSub(closed), active: packActive('amount'), onClick: () => handleTravelPackClick(section.kind, 'amount') }
+                    ? { label: 'Claimed', value: claimedAmt, format: 'inr' as const, hint: requestsSub(closed), icon: CheckCircle2, styleIndex: 2, active: packActive('amount'), onClick: () => handleTravelPackClick(section.kind, 'amount') }
                     : { label: 'Submitted', value: submitted, format: 'inr' as const, hint: requestsSub(total), active: packActive('amount'), onClick: () => handleTravelPackClick(section.kind, 'amount') };
                   const slaBreached = countTravelDeadlineSlaBreached(rows);
                   return (
