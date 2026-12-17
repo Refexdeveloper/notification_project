@@ -43,8 +43,8 @@ import {
   countPmPortfolio,
   countTodayActivity,
   entityCountsFromRecords,
-  emsEntityOptionsFromRecords,
   emsCompanyOptionsFromRecords,
+  expenseClaimEntity,
   userMatchesEmsCompanyKey,
   filterAppRecords,
   leadWebsiteMatchesEntity,
@@ -1710,13 +1710,12 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         || ((entity === 'extrovis' || entity === 'venwind') && String(company || 'all') === 'all' && travelUserInCompanyScope(user, entity, company))
       ));
     }
-    if ((travelMode || isSolarLayout || itsmCompanyMode || isP2pLayout || isPmLayout) && (entity !== 'all' || company !== 'all')) {
-      if ((isP2pLayout || isPmLayout) && company !== 'all') {
+    if ((travelMode || isSolarLayout || itsmCompanyMode || isP2pLayout || isPmLayout || isEmsLayout) && (entity !== 'all' || company !== 'all')) {
+      if ((isP2pLayout || isPmLayout || isEmsLayout) && company !== 'all') {
         return stamped.filter((user) => userMatchesEmsCompanyKey(user, company));
       }
       return stamped.filter((user) => travelUserInCompanyScope(user, entity, company));
     }
-    if (company !== 'all' && isEmsLayout) return stamped.filter((u) => userMatchesEmsCompanyKey(u, company));
     if (company !== 'all' && !leadMode) return stamped.filter((u) => userMatchesCompanyFilter(u, company));
     return stamped;
   }, [company, data?.app_users, data?.users, entity, fallbackAppUsers, filterInventory, isEmsLayout, isPmLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, recordInventory, stampedInventory, travelMode]);
@@ -1819,17 +1818,16 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
   const hasMoreMisUsers = displayedMisUsers.length > pagedMisUsers.length;
 
   const entityOptions = useMemo(() => {
-    if (isEmsLayout) {
-      const source = periodScopedInventory.length ? periodScopedInventory : recordInventory;
-      return ensureFilterOption(
-        [{ id: 'all', label: 'All entities' }, ...emsEntityOptionsFromRecords(source)],
-        entity,
-      );
-    }
-    // Same Entity filter on every other dashboard: Refex / Extrovis / Venwind.
+    // Same Entity filter on every dashboard, including Expense: Refex / Extrovis / Venwind.
     // Keep buckets at count 0 so the select cannot snap back to All.
     const source = periodScopedInventory.length ? periodScopedInventory : recordInventory;
-    const rows = entityCountsFromRecords(source, { itsmCompanyMode });
+    const rows = isEmsLayout
+      ? (['refex', 'extrovis', 'venwind'] as const).map((id) => ({
+        id,
+        label: id === 'refex' ? 'Refex' : id === 'extrovis' ? 'Extrovis' : 'Venwind',
+        count: source.filter((row) => expenseClaimEntity(row) === id).length,
+      }))
+      : entityCountsFromRecords(source, { itsmCompanyMode });
     const counts: Record<string, number> = {};
     for (const r of rows) counts[r.id] = r.count;
     return ensureFilterOption(
@@ -1858,13 +1856,34 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       ));
     }
     if (isEmsLayout) {
-      const source = entity === 'all'
+      const entityBucket = entity === 'refex' || entity === 'extrovis' || entity === 'venwind' ? entity : 'all';
+      const source = entityBucket === 'all'
         ? (filterInventory.length ? filterInventory : recordInventory)
         : filterInventory;
-      return ensureFilterOption(
-        [{ id: 'all', label: 'All companies' }, ...emsCompanyOptionsFromRecords(source, { useCompanyKey: true })],
+      const fromClaims = emsCompanyOptionsFromRecords(source, { useCompanyKey: true })
+        .filter((row) => entityBucket === 'all' || travelCompanyMatchesEntity(row.label, entityBucket));
+      if (entityBucket === 'all') {
+        return sortCompanyFilterOptions(ensureFilterOption(
+          [{ id: 'all', label: 'All companies' }, ...fromClaims],
+          company,
+        ));
+      }
+      const catalog = itsmCompaniesForEntity(entityBucket);
+      const seen = new Set(catalog.map((row) => normalizeCompanyText(row.label)));
+      const extras = fromClaims.filter((row) => {
+        const key = normalizeCompanyText(row.label);
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return companyBelongsToEntity(row.label, entityBucket);
+      });
+      return sortCompanyFilterOptions(ensureFilterOption(
+        [
+          { id: 'all', label: 'All companies' },
+          ...catalog.map((row) => ({ id: row.id, label: row.label })),
+          ...extras,
+        ],
         company,
-      );
+      ));
     }
     if ((itsmCompanyMode || isP2pLayout || isPmLayout) && (entity === 'refex' || entity === 'extrovis' || entity === 'venwind')) {
       const source = filterInventory.length ? filterInventory : stampedInventory;

@@ -92,3 +92,82 @@ test('in-progress step keeps each assignee deadline', () => {
   assert.equal(reopen.people[3].name, 'Bhukkay Naik');
   assert.equal(timeline.workflow[1].deadline, undefined);
 });
+
+test('expense REFEX branch keeps each step, skip, deadline, and delegation', () => {
+  const timeline = timelineFromProgress({
+    Steps: [
+      {
+        Name: 'Start',
+        NodeType: 'StartEvent',
+        _status: 'Completed',
+        ActedBy: [{ Name: 'Shobika Nandini' }],
+        ActedAt: '2026-12-16T13:25:00Z',
+      },
+      {
+        Name: 'REFEX',
+        NodeType: 'Parallel',
+        _status: 'InProgress',
+        Process: [
+          {
+            Steps: [
+              {
+                Name: 'L1 Manager Approval',
+                NodeType: 'UserTask',
+                _status: 'Completed',
+                ActedBy: [{ Name: 'Abdul Aqeel' }],
+                ActedAt: '2026-12-17T08:05:00Z',
+              },
+              { Name: 'HOD', NodeType: 'UserTask', _status: 'Skipped' },
+              {
+                Name: 'Finance Validation',
+                NodeType: 'UserTask',
+                _status: 'InProgress',
+                ExpectedAt: '2026-12-18T08:05:00Z',
+                AssignedTo: [{ Name: 'Subashini R Ravichandran' }],
+                DelegatedFrom: [{ Name: 'Sasikumar S' }],
+              },
+              {
+                Name: 'Treasury Manager',
+                NodeType: 'UserTask',
+                _status: 'NotStarted',
+                AssignedTo: [{ Name: 'Manikandan T' }],
+              },
+              {
+                Name: 'Treasury Executive',
+                NodeType: 'UserTask',
+                _status: 'NotStarted',
+                AssignedTo: [{ Name: 'Subashini R Ravichandran' }],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        Name: 'Completed',
+        NodeType: 'EndEvent',
+        _status: 'NotStarted',
+        AssignedTo: [{ Name: 'Shobika Nandini' }],
+      },
+    ],
+  });
+
+  assert.deepEqual(timeline.workflow.map((step) => step.name), [
+    'Start',
+    'L1 Manager Approval',
+    'HOD',
+    'Finance Validation',
+    'Treasury Manager',
+    'Treasury Executive',
+    'Completed',
+  ]);
+  assert.equal(timeline.workflow[1].status, 'Completed');
+  assert.equal(timeline.workflow[1].assignee, 'Abdul Aqeel');
+  assert.equal(timeline.workflow[1].at, '2026-12-17T08:05:00.000Z');
+  assert.equal(timeline.workflow[2].status, 'Skipped');
+  assert.deepEqual(timeline.workflow[2].assignees, []);
+  assert.equal(timeline.workflow[3].status, 'In progress');
+  assert.equal(timeline.workflow[3].deadline, '2026-12-18T08:05:00.000Z');
+  assert.equal(timeline.workflow[3].note, 'Sasikumar S delegated this item to Subashini R Ravichandran.');
+  assert.deepEqual(timeline.workflow[4].assignees, ['Manikandan T']);
+  assert.equal(timeline.workflow[4].status, 'Not started');
+});

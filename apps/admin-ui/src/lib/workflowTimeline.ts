@@ -125,6 +125,8 @@ export type WorkflowTrailStep = {
   at?: string;
   /** Kissflow deadline for the current step. */
   deadline?: string;
+  /** Kissflow delegation line, such as "A delegated this item to B." */
+  note?: string;
   /** IST calendar days from the previous step time, or from the request date. */
   aging?: string;
 };
@@ -205,6 +207,7 @@ function toTrailStep(
   peopleHint: WorkflowTrailPerson[],
   stampedAt: string,
   deadlineHint: string,
+  noteHint: string,
   fromEvent: { at: string; actor: string; status: string },
 ): WorkflowTrailStep | null {
   const cleanName = name.trim();
@@ -220,6 +223,7 @@ function toTrailStep(
     ? peopleHint.filter((person) => person.name.trim())
     : [];
   const deadline = state === 'current' ? deadlineHint.trim() : '';
+  const note = state === 'skipped' ? '' : noteHint.trim();
   return {
     name: cleanName,
     assignee: assignees[0] || '',
@@ -229,6 +233,7 @@ function toTrailStep(
     ...(people.length ? { people } : {}),
     ...(at ? { at } : {}),
     ...(deadline ? { deadline } : {}),
+    ...(note ? { note } : {}),
   };
 }
 
@@ -255,9 +260,9 @@ function applyStepAging(
  * A step that has not started still shows who it is assigned to.
  */
 export function presentWorkflowTrail(
-  apiSteps: Array<{ name?: string; assignee?: string; assignees?: string[]; people?: WorkflowTrailPerson[]; status?: string; state?: string; at?: string; acted_at?: string; deadline?: string }> | null | undefined,
+  apiSteps: Array<{ name?: string; assignee?: string; assignees?: string[]; people?: WorkflowTrailPerson[]; status?: string; state?: string; at?: string; acted_at?: string; deadline?: string; note?: string }> | null | undefined,
   events: WorkflowTrailEvent[] | null | undefined,
-  fallback: Array<{ name: string; assignee?: string; assignees?: string[]; people?: WorkflowTrailPerson[]; status: string; state: string; at?: string; deadline?: string }>,
+  fallback: Array<{ name: string; assignee?: string; assignees?: string[]; people?: WorkflowTrailPerson[]; status: string; state: string; at?: string; deadline?: string; note?: string }>,
   row?: { created_at?: unknown; expense_date?: unknown; closed_at?: unknown } | null,
 ): WorkflowTrailStep[] {
   const source = apiSteps && apiSteps.length ? apiSteps : fallback;
@@ -272,6 +277,7 @@ export function presentWorkflowTrail(
       Array.isArray(step.people) ? step.people : [],
       String(step.at || step.acted_at || ''),
       String(step.deadline || ''),
+      String(step.note || ''),
       eventForStep(String(step.name || ''), timeline),
     ))
     .filter((step): step is WorkflowTrailStep => Boolean(step));
@@ -287,6 +293,7 @@ export function presentWorkflowTrail(
       [],
       [],
       String(event.at || ''),
+      '',
       '',
       {
         at: String(event.at || '').trim(),

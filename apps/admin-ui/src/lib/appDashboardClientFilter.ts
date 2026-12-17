@@ -358,7 +358,10 @@ export function filterAppRecords(
       const companyName = String(row.company_name || row.company || '').trim();
       if (!travelCompanyMatchesEntity(companyName, entityFilter)) return false;
     } else if (opts.emsEntityMode) {
-      if (!recordMatchesEmsEntity(row, String(opts.entity || 'all'))) return false;
+      const want = String(opts.entity || 'all').trim().toLowerCase();
+      if (want === 'refex' || want === 'extrovis' || want === 'venwind') {
+        if (expenseClaimEntity(row) !== want) return false;
+      } else if (!recordMatchesEmsEntity(row, want)) return false;
     } else if (entityFilter === 'refex' || entityFilter === 'extrovis' || entityFilter === 'venwind') {
       if (!recordMatchesEntityBucket(row, entityFilter, itsmCompanyMode)) return false;
     } else if (itsmCompanyMode && entityFilter !== 'all') {
@@ -783,6 +786,23 @@ export function emsEntityOptionsFromRecords(
   return [...counts.entries()]
     .map(([id, row]) => ({ id, label: row.label, count: row.count }))
     .sort((a, b) => a.label.localeCompare(b.label, 'en', { sensitivity: 'base' }));
+}
+
+/** Expense claim → Refex, Extrovis, or Venwind from the company, then the entity text. */
+export function expenseClaimEntity(row: {
+  company?: unknown;
+  company_name?: unknown;
+  assignee_company?: unknown;
+  entity?: unknown;
+  entity_key?: unknown;
+}): 'refex' | 'extrovis' | 'venwind' {
+  const label = [row.company_name, row.company, row.assignee_company, row.entity, row.entity_key]
+    .map((value) => String(value || '').trim())
+    .filter((value) => value && value !== '—' && value !== '-')
+    .join(' ');
+  if (companyBelongsToEntity(label, 'venwind')) return 'venwind';
+  if (companyBelongsToEntity(label, 'extrovis')) return 'extrovis';
+  return 'refex';
 }
 
 function recordMatchesEmsEntity(

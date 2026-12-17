@@ -970,8 +970,21 @@ describe('expense entity and company keys', () => {
     expect(companies.find((row) => row.label === 'Refex Industries Limited')?.id).toBe('refex-industries-limited');
     expect(companies.find((row) => row.label === 'Adonismedical')?.id).toBe('adonismedical');
     expect(filterAppRecords(rows, { entity: 'ril_rmc', emsEntityMode: true })).toHaveLength(1);
+    expect(filterAppRecords(rows, { entity: 'refex', emsEntityMode: true }).map((row) => row.id)).toEqual(['1', '2']);
     expect(filterAppRecords(rows, { company: 'refex-industries-limited', emsCompanyMode: true })).toHaveLength(1);
     expect(userMatchesEmsCompanyKey({ company: 'Refex Industries Limited' }, 'refex-industries-limited')).toBe(true);
+  });
+
+  it('keeps Refex, Extrovis, and Venwind claims apart', () => {
+    const claims = [
+      { id: 'refex', entity: 'RIL_RMC', entity_key: 'ril_rmc', company_name: 'Refex Industries Limited', status: 'open' },
+      { id: 'venwind', entity: 'VRPL', entity_key: 'vrpl', company_name: 'Venwind Refex Power Limited', status: 'open' },
+      { id: 'extrovis', entity: 'EXT', entity_key: 'ext', company_name: 'Pharmacare', status: 'open' },
+    ] as AppRecordRow[];
+    expect(filterAppRecords(claims, { entity: 'refex', emsEntityMode: true }).map((row) => row.id)).toEqual(['refex']);
+    expect(filterAppRecords(claims, { entity: 'venwind', emsEntityMode: true }).map((row) => row.id)).toEqual(['venwind']);
+    expect(filterAppRecords(claims, { entity: 'extrovis', emsEntityMode: true }).map((row) => row.id)).toEqual(['extrovis']);
+    expect(filterAppRecords(claims, { entity: 'refex', company: 'refex-industries-limited', emsEntityMode: true, emsCompanyMode: true })).toHaveLength(1);
   });
 });
 

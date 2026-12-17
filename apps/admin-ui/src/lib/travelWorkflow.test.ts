@@ -150,4 +150,24 @@ describe('workflow trail', () => {
     expect(trail[0].deadline).toBe('2026-12-18T03:40:50Z');
     expect(trail[0].people?.map((person) => person.name)).toEqual(['IT Manager Refex', 'Bhukkay Naik']);
   });
+
+  it('keeps a delegation note on the current expense step and hides it when skipped', () => {
+    const trail = presentWorkflowTrail(
+      [
+        { name: 'HOD', status: 'Skipped', state: 'skipped', note: 'Should not show' },
+        {
+          name: 'Finance Validation',
+          status: 'In progress',
+          state: 'current',
+          assignees: ['Subashini R Ravichandran'],
+          note: 'Sasikumar S delegated this item to Subashini R Ravichandran.',
+        },
+      ],
+      [],
+      [],
+    );
+    expect(trail[0].note).toBeUndefined();
+    expect(trail[0].assignees).toEqual([]);
+    expect(trail[1].note).toBe('Sasikumar S delegated this item to Subashini R Ravichandran.');
+  });
 });
