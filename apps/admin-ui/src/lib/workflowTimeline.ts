@@ -111,6 +111,8 @@ export type WorkflowTrailEvent = {
 export type WorkflowTrailStep = {
   name: string;
   assignee: string;
+  /** Every person or role on this step. Finance Validation can list a team and a person. */
+  assignees: string[];
   status: string;
   state: 'done' | 'current' | 'upcoming' | 'skipped';
   at?: string;
@@ -154,11 +156,26 @@ function eventForStep(name: string, events: WorkflowTrailEvent[]): { at: string;
   };
 }
 
+function uniqueNames(values: Array<string | null | undefined>): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const value of values) {
+    const name = String(value || '').trim();
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(name);
+  }
+  return out;
+}
+
 function toTrailStep(
   name: string,
   status: string,
   stateHint: string,
   assigneeHint: string,
+  assigneesHint: string[],
   stampedAt: string,
   fromEvent: { at: string; actor: string; status: string },
 ): WorkflowTrailStep | null {
@@ -167,12 +184,14 @@ function toTrailStep(
   const statusText = /skip/i.test(fromEvent.status) ? 'Skipped' : (status.trim() || fromEvent.status || 'Not started');
   const state = trailState(statusText, stateHint);
   const at = state === 'skipped' ? '' : (fromEvent.at || stampedAt);
-  const assignee = state === 'skipped' || state === 'upcoming'
-    ? ''
-    : (fromEvent.actor || assigneeHint.trim());
+  const listed = uniqueNames(assigneesHint);
+  const assignees = state === 'skipped'
+    ? []
+    : (listed.length ? listed : uniqueNames([fromEvent.actor, assigneeHint]));
   return {
     name: cleanName,
-    assignee,
+    assignee: assignees[0] || '',
+    assignees,
     status: state === 'skipped' ? 'Skipped' : statusText,
     state,
     ...(at ? { at } : {}),
@@ -198,12 +217,13 @@ function applyStepAging(
 
 /**
  * Horizontal workflow stepper. Kissflow's own step status wins, including Skipped.
- * Each step keeps the person, the time, and the IST aging from the previous step.
+ * Each step keeps its people, the time, and the IST aging from the previous step.
+ * A step that has not started still shows who it is assigned to.
  */
 export function presentWorkflowTrail(
-  apiSteps: Array<{ name?: string; assignee?: string; status?: string; state?: string; at?: string; acted_at?: string }> | null | undefined,
+  apiSteps: Array<{ name?: string; assignee?: string; assignees?: string[]; status?: string; state?: string; at?: string; acted_at?: string }> | null | undefined,
   events: WorkflowTrailEvent[] | null | undefined,
-  fallback: Array<{ name: string; assignee?: string; status: string; state: string; at?: string }>,
+  fallback: Array<{ name: string; assignee?: string; assignees?: string[]; status: string; state: string; at?: string }>,
   row?: { created_at?: unknown; expense_date?: unknown; closed_at?: unknown } | null,
 ): WorkflowTrailStep[] {
   const source = apiSteps && apiSteps.length ? apiSteps : fallback;
@@ -214,6 +234,7 @@ export function presentWorkflowTrail(
       String(step.status || ''),
       String(step.state || ''),
       String(step.assignee || ''),
+      Array.isArray(step.assignees) ? step.assignees : [],
       String(step.at || step.acted_at || ''),
       eventForStep(String(step.name || ''), timeline),
     ))
@@ -222,11 +243,19 @@ export function presentWorkflowTrail(
   for (const event of timeline) {
     const name = String(event.step || '').trim();
     if (!name || steps.some((step) => sameStep(step.name, name))) continue;
-    const added = toTrailStep(name, String(event.status || ''), '', String(event.actor || event.assigned_to || ''), String(event.at || ''), {
-      at: String(event.at || '').trim(),
-      actor: String(event.actor || event.assigned_to || '').trim(),
-      status: String(event.status || '').trim(),
-    });
+    const added = toTrailStep(
+      name,
+      String(event.status || ''),
+      '',
+      String(event.actor || event.assigned_to || ''),
+      [],
+      String(event.at || ''),
+      {
+        at: String(event.at || '').trim(),
+        actor: String(event.actor || event.assigned_to || '').trim(),
+        status: String(event.status || '').trim(),
+      },
+    );
     if (added) steps.push(added);
   }
   const opened = String(row?.created_at || row?.expense_date || '').trim();

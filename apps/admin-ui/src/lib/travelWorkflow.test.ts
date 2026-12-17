@@ -104,4 +104,27 @@ describe('workflow trail', () => {
     expect(trail[1].aging).toBe('1 day');
     expect(trail[2].aging).toBeUndefined();
   });
+
+  it('keeps every person on the current step and the role on a step that has not started', () => {
+    const trail = presentWorkflowTrail(
+      [
+        { name: 'Start', assignees: ['Chinna A'], status: 'Completed', state: 'done', at: '2026-12-10T06:45:00Z' },
+        { name: 'HO Confirmation', assignees: ['Jones T'], status: 'Completed', state: 'done', at: '2026-12-10T09:35:00Z' },
+        { name: 'Finance Validation', assignees: ['Finance Team', 'Santhana Bharani'], status: 'In progress', state: 'current' },
+        { name: 'Finance Processing', assignees: ['Finance Team'], status: 'Not started', state: 'upcoming' },
+      ],
+      [],
+      [],
+    );
+    expect(trail.map((step) => step.name)).toEqual([
+      'Start',
+      'HO Confirmation',
+      'Finance Validation',
+      'Finance Processing',
+    ]);
+    expect(trail[1]).toMatchObject({ assignee: 'Jones T', at: '2026-12-10T09:35:00Z', status: 'Completed' });
+    expect(trail[2].assignees).toEqual(['Finance Team', 'Santhana Bharani']);
+    expect(trail[2].at).toBeUndefined();
+    expect(trail[3]).toMatchObject({ status: 'Not started', assignee: 'Finance Team', assignees: ['Finance Team'] });
+  });
 });

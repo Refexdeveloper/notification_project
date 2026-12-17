@@ -15,7 +15,7 @@ import { WorkflowStatusHeading } from '@/components/feature/WorkflowStepClock';
 import { WorkflowTrail } from '@/components/feature/WorkflowTrail';
 
 type ApiWorkflow = {
-  workflow?: Array<{ name?: string; assignee?: string; status?: string; state?: string }>;
+  workflow?: Array<{ name?: string; assignee?: string; assignees?: string[]; status?: string; state?: string; at?: string; acted_at?: string }>;
   events?: WorkflowTrailEvent[];
 };
 

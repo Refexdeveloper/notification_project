@@ -12,12 +12,13 @@ export type SolarWorkflowStep = {
 
 /**
  * Technician reimbursement path.
- * Start → HO Review → VP Approval stay in operations.
+ * Kissflow path includes HO Confirmation between HO Review and VP Approval.
  * BU Approval onward is finance. Finance Validation sits before Finance Processing.
  */
 const SOLAR_STEPS = [
   'Start',
   'HO Review',
+  'HO Confirmation',
   'VP Approval',
   'BU Approval',
   'Finance Validation',
@@ -99,7 +100,7 @@ function paint(
 /**
  * Horizontal workflow for one solar expense request.
  * Live Kissflow steps win when the timeline API returns them; otherwise the
- * request sits on Start → HO Review → VP Approval → BU Approval → Finance Validation → Finance Processing → Completed.
+ * request sits on Start → HO Review → HO Confirmation → VP Approval → BU Approval → Finance Validation → Finance Processing → Completed.
  */
 export function buildSolarWorkflow(
   row: AppRecordRow,
