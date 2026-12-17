@@ -10,6 +10,8 @@ import {
   emsEntityOptionsFromRecords,
   filterAppRecords,
   leadWebsiteMatchesEntity,
+  leadEntityCounts,
+  leadUsersOnRecords,
   userMatchesEmsCompanyKey,
   websiteCountsFromRecords,
   mergeRosterWithTicketCounts,
@@ -691,6 +693,26 @@ describe('Lead Tracker website filter', () => {
     expect(filterAppRecords(rows, { company: 'Modepro', leadWebsiteMode: true }).map((r) => r.id)).toEqual(['2']);
     expect(filterAppRecords(rows, { company: 'Adonis', leadWebsiteMode: true }).map((r) => r.id)).toEqual(['3']);
     expect(filterAppRecords(rows, { company: 'Refex Industries Limited', leadWebsiteMode: true }).map((r) => r.id)).toEqual([]);
+  });
+
+  it('counts websites into Refex, Extrovis, and Venwind', () => {
+    expect(leadEntityCounts([
+      { id: '1', website: 'Refex Mobility' },
+      { id: '2', website: 'Modepro' },
+      { id: '3', website: 'Venwind' },
+      { id: '4', website: '3iMedtech' },
+    ]).map((row) => `${row.id}:${row.count}`)).toEqual(['refex:2', 'extrovis:1', 'venwind:1']);
+  });
+
+  it('keeps adoption users who are on the selected website leads', () => {
+    const users = [
+      { user_id: 'Us-1', user_name: 'Asha R', email: 'asha@refex.co.in' },
+      { user_id: 'Us-2', user_name: 'Bala K', email: 'bala@refex.co.in' },
+    ];
+    const modepro = leadUsersOnRecords(users, [
+      { id: '1', website: 'Modepro', requested_by: 'Asha R', assigned_to: 'Asha R' },
+    ]);
+    expect(modepro.map((user) => user.user_id)).toEqual(['Us-1']);
   });
 
   it('lists website options from the Website field', () => {

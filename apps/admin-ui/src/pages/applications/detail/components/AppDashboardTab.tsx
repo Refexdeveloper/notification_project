@@ -48,6 +48,8 @@ import {
   userMatchesEmsCompanyKey,
   filterAppRecords,
   leadWebsiteMatchesEntity,
+  leadEntityCounts,
+  leadUsersOnRecords,
   websiteCountsFromRecords,
   ensureFilterOption,
   filterOptionMatches,
@@ -1693,7 +1695,15 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         : (namedRoster.length ? namedRoster : fallbackAppUsers));
     const roster = emsRoleUsers(source);
     if (!roster.length) return [] as AppDashboardUser[];
-    if (leadMode && entity === 'all') return roster;
+    if (leadMode) {
+      const roleSource = (data?.app_users?.length || fallbackAppUsers.length)
+        ? [...(data?.app_users || []), ...fallbackAppUsers]
+        : roster;
+      const adopted = uniqueUsersForFilter(emsRoleUsers(roleSource))
+        .filter((user) => Boolean(user.ever_logged_in || user.last_sign_in));
+      if (entity === 'all' && company === 'all') return adopted;
+      return leadUsersOnRecords(adopted, companyScopedRecords);
+    }
     if (company === 'all' && entity === 'all') return roster;
     const stamped = stampAppUsersWithCompanyFromRecords(
       roster,
@@ -1718,7 +1728,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     }
     if (company !== 'all' && !leadMode) return stamped.filter((u) => userMatchesCompanyFilter(u, company));
     return stamped;
-  }, [company, data?.app_users, data?.users, entity, fallbackAppUsers, filterInventory, isEmsLayout, isPmLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, recordInventory, stampedInventory, travelMode]);
+  }, [company, companyScopedRecords, data?.app_users, data?.users, entity, fallbackAppUsers, filterInventory, isEmsLayout, isPmLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, recordInventory, stampedInventory, travelMode]);
 
   const userFilterPeople = useMemo(() => {
     if ((isEmsLayout || leadMode || isPmLayout || itsmCompanyMode || travelMode || isSolarLayout || isP2pLayout) && roleFilterUsers.length) return roleFilterUsers;
@@ -1790,7 +1800,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         label: String(u.user_name || u.user_id),
       }))
       .sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base' }));
-    const filterCount = (isEmsLayout || isSolarLayout) ? listedFilterUsers.length : adoptionUsersCount;
+    const filterCount = (isEmsLayout || isSolarLayout || leadMode) ? listedFilterUsers.length : adoptionUsersCount;
     const base = [
       { id: 'all', label: filterCount ? `All Users (${filterCount})` : 'All Users' },
       ...unique,
@@ -1799,7 +1809,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     return selectedStillValid
       ? ensureFilterOption(base, userFilter, assignedFilterName)
       : base;
-  }, [adoptionUsersCount, assignedFilterName, isEmsLayout, isSolarLayout, listedFilterUsers, userFilter]);
+  }, [adoptionUsersCount, assignedFilterName, isEmsLayout, isSolarLayout, leadMode, listedFilterUsers, userFilter]);
 
   useEffect(() => {
     if (userFilter === 'all') return;
@@ -1830,14 +1840,16 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         label: id === 'refex' ? 'Refex' : id === 'extrovis' ? 'Extrovis' : 'Venwind',
         count: source.filter((row) => expenseClaimEntity(row) === id).length,
       }))
-      : entityCountsFromRecords(source, { itsmCompanyMode });
+      : leadMode
+        ? leadEntityCounts(source)
+        : entityCountsFromRecords(source, { itsmCompanyMode });
     const counts: Record<string, number> = {};
     for (const r of rows) counts[r.id] = r.count;
     return ensureFilterOption(
       buildEntityBucketOptions(counts, { mode: 'all_buckets', allLabel: 'All entities' }),
       entity,
     );
-  }, [entity, isEmsLayout, itsmCompanyMode, periodScopedInventory, recordInventory]);
+  }, [entity, isEmsLayout, itsmCompanyMode, leadMode, periodScopedInventory, recordInventory]);
 
   const companyOptions = useMemo(() => {
     if (leadMode) {
@@ -2024,6 +2036,11 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     return adoptionCounts(listedFilterUsers);
   }, [company, entity, listedFilterUsers, travelMode, userFilter]);
 
+  const leadScopeAdoption = useMemo(() => {
+    if (!leadMode || userFilter !== 'all' || (entity === 'all' && company === 'all')) return null;
+    return adoptionCounts(listedFilterUsers);
+  }, [company, entity, leadMode, listedFilterUsers, userFilter]);
+
   const scopedIdle = dropdownFiltersActive && useClientKpis && kpiTotal === 0;
   const companyScopedAdoption = company !== 'all'
     || (!itsmCompanyMode && department !== 'all')
@@ -2035,6 +2052,8 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     ? adoptionPct(selectedUserAdoption.ever, selectedUserAdoption.all)
     : travelEntityAdoption
     ? adoptionPct(travelEntityAdoption.ever, travelEntityAdoption.all)
+    : leadScopeAdoption
+    ? adoptionPct(leadScopeAdoption.ever, leadScopeAdoption.all)
     : scopedIdle
     ? 0
     : companyScopedAdoption
@@ -2046,6 +2065,8 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     ? adoptionPct(selectedUserAdoption.today, selectedUserAdoption.all)
     : travelEntityAdoption
     ? adoptionPct(travelEntityAdoption.today, travelEntityAdoption.all)
+    : leadScopeAdoption
+    ? adoptionPct(leadScopeAdoption.today, leadScopeAdoption.all)
     : scopedIdle
     ? 0
     : companyScopedAdoption
@@ -2055,6 +2076,8 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     ? selectedUserAdoption.today
     : travelEntityAdoption
     ? travelEntityAdoption.today
+    : leadScopeAdoption
+    ? leadScopeAdoption.today
     : scopedIdle
     ? 0
     : companyScopedAdoption
@@ -2329,7 +2352,9 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
     ? selectedUserAdoption.all
     : travelEntityAdoption
       ? travelEntityAdoption.all
-      : adoptionUsersCount;
+      : leadScopeAdoption
+        ? leadScopeAdoption.all
+        : adoptionUsersCount;
 
   const handleTopIssueUsersClick = useCallback((kind: 'sr' | 'incident') => {
     setKpiFocus(null);
