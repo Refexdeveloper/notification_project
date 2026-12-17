@@ -43,9 +43,13 @@ function applySessionUser(session: SessionContext): AuthUser {
   };
 }
 
+function isAdminUiSession(session: SessionContext): boolean {
+  return session.source === 'platform' || session.source === 'iap';
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<AuthUser | null>(getStoredUser);
-  const [sessionLoading, setSessionLoading] = useState(isBackendApiMode());
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [sessionLoading, setSessionLoading] = useState(true);
   const authMode = isBackendApiMode() ? 'backend' : 'legacy';
 
   const loginWithSession = useCallback(async () => {
@@ -56,6 +60,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const res = await apiV1Fetch<SessionContext>('/auth/session');
     if (!res.ok || !res.data) {
       return { success: false, error: res.error || 'Session unavailable' };
+    }
+    if (isBackendApiMode() && !isAdminUiSession(res.data)) {
+      return { success: false, error: 'Sign in required' };
     }
     const authUser = applySessionUser(res.data);
     setAuthSession({
@@ -72,6 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (!isBackendApiMode()) {
+      setUser(getStoredUser());
       setSessionLoading(false);
       return;
     }
@@ -79,7 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     (async () => {
       const token = getAccessToken();
       if (!token || token === 'backend-session') {
-        if (token === 'backend-session') clearAuthSession();
+        clearAuthSession();
         if (!cancelled) {
           setUser(null);
           setSessionLoading(false);

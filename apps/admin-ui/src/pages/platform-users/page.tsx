@@ -35,6 +35,8 @@ export default function PlatformUsersPage() {
   const [message, setMessage] = useState('');
   const [form, setForm] = useState(EMPTY_CREATE);
   const [editing, setEditing] = useState<PlatformUser | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState('');
   const [editForm, setEditForm] = useState({
     display_name: '',
     email: '',
@@ -99,42 +101,57 @@ export default function PlatformUsersPage() {
 
   const openEdit = (user: PlatformUser) => {
     if (!canManage) return;
+    setEditError('');
     setEditing(user);
+    const preferredRole =
+      (user.roles || []).find((r) => r === 'ADMIN') ||
+      (user.roles || []).find((r) => r === 'ANALYTICS') ||
+      (user.roles || [])[0] ||
+      'VIEWER';
     setEditForm({
       display_name: user.display_name,
       email: user.email,
       password: '',
-      role: (user.roles[0] as (typeof PLATFORM_ROLES)[number]) || 'VIEWER',
+      role: (preferredRole as (typeof PLATFORM_ROLES)[number]) || 'VIEWER',
       is_active: user.is_active,
     });
   };
 
   const saveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editing || !canManage) return;
+    e.stopPropagation();
+    if (!editing || !canManage || editSaving) return;
     setError('');
+    setEditError('');
     setMessage('');
-    if (editForm.password && editForm.password.length < 8) {
-      setError('Password must be at least 8 characters');
+    const nextPassword = editForm.password.trim();
+    if (nextPassword && nextPassword.length < 8) {
+      setEditError('Password must be at least 8 characters');
       return;
     }
     const email = editForm.email.trim().toLowerCase();
     if (!email.includes('@')) {
-      setError('Enter a valid email address');
+      setEditError('Enter a valid email address');
       return;
     }
+    setEditSaving(true);
     const res = await updatePlatformUser(editing.id, {
       display_name: editForm.display_name.trim(),
       email,
       role: editForm.role,
       is_active: editForm.is_active,
-      ...(editForm.password ? { password: editForm.password } : {}),
+      ...(nextPassword ? { password: nextPassword } : {}),
     });
+    setEditSaving(false);
     if (!res.ok) {
-      setError(res.error || 'Could not update user');
+      setEditError(res.error || 'Could not update user');
       return;
     }
-    setMessage(`${editForm.display_name} was updated`);
+    setMessage(
+      nextPassword
+        ? `${editForm.display_name} was updated (password changed)`
+        : `${editForm.display_name} was updated`,
+    );
     setEditing(null);
     await load();
   };
@@ -370,9 +387,28 @@ export default function PlatformUsersPage() {
         </div>
       </div>
 
-      <Modal open={Boolean(editing)} onClose={() => setEditing(null)}>
-        <form onSubmit={saveEdit} className="p-6 space-y-4" autoComplete="off">
+      <Modal
+        open={Boolean(editing)}
+        onClose={() => {
+          if (editSaving) return;
+          setEditing(null);
+          setEditError('');
+        }}
+        closeOnBackdrop={!editSaving}
+      >
+        <form
+          onSubmit={saveEdit}
+          className="p-6 space-y-4"
+          autoComplete="off"
+          data-lpignore="true"
+          data-1p-ignore="true"
+        >
           <h3 className="text-lg font-semibold text-foreground-900">Edit admin user</h3>
+          {editError ? (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+              {editError}
+            </div>
+          ) : null}
           <Input
             label="Display name"
             name="ne_edit_display_name"
@@ -380,6 +416,7 @@ export default function PlatformUsersPage() {
             value={editForm.display_name}
             onChange={(e) => setEditForm((f) => ({ ...f, display_name: e.target.value }))}
             required
+            disabled={editSaving}
           />
           <Input
             label="Email address"
@@ -389,6 +426,7 @@ export default function PlatformUsersPage() {
             value={editForm.email}
             onChange={(e) => setEditForm((f) => ({ ...f, email: e.target.value }))}
             required
+            disabled={editSaving}
           />
           <Input
             label="New password (optional)"
@@ -397,7 +435,8 @@ export default function PlatformUsersPage() {
             autoComplete="new-password"
             value={editForm.password}
             onChange={(e) => setEditForm((f) => ({ ...f, password: e.target.value }))}
-            hint="Leave blank to keep the current password"
+            hint="Leave blank to keep the current password. Minimum 8 characters when changing."
+            disabled={editSaving}
           />
           <label className="block text-xs font-medium text-foreground-700">
             Role
@@ -407,6 +446,7 @@ export default function PlatformUsersPage() {
                 setEditForm((f) => ({ ...f, role: e.target.value as (typeof PLATFORM_ROLES)[number] }))
               }
               className="mt-1.5 w-full h-9 px-3 rounded-lg border border-background-300/70 bg-white text-sm"
+              disabled={editSaving}
             >
               {PLATFORM_ROLES.map((role) => (
                 <option key={role} value={role}>
@@ -420,14 +460,25 @@ export default function PlatformUsersPage() {
               type="checkbox"
               checked={editForm.is_active}
               onChange={(e) => setEditForm((f) => ({ ...f, is_active: e.target.checked }))}
+              disabled={editSaving}
             />
             Active
           </label>
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="ghost" onClick={() => setEditing(null)}>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={editSaving}
+              onClick={() => {
+                setEditing(null);
+                setEditError('');
+              }}
+            >
               Cancel
             </Button>
-            <Button type="submit">Save</Button>
+            <Button type="submit" loading={editSaving} disabled={editSaving}>
+              {editSaving ? 'Saving…' : 'Save'}
+            </Button>
           </div>
         </form>
       </Modal>

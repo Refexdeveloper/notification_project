@@ -218,8 +218,18 @@ refresh_user_last_sign_ins_for_process() {
   local running=0
   local max_parallel="${LOGIN_REFRESH_PARALLEL:-8}"
   local idx=0
+  local started_epoch
+  started_epoch="$(date +%s)"
+  local budget="${LOGIN_REFRESH_BUDGET_SEC:-}"
+  if [[ -z "${budget}" && -n "${SCHEDULE_ID:-}" && "${TEST_SEND:-false}" != "true" ]]; then
+    budget=90
+  fi
   while IFS= read -r uid; do
     [[ -z "${uid}" ]] && continue
+    if [[ -n "${budget}" ]] && (( $(date +%s) - started_epoch >= budget )); then
+      refresh_user_last_sign_in_log "Last-sign-in refresh budget ${budget}s reached — using stored sign-in values"
+      break
+    fi
     idx=$((idx + 1))
     refresh_user_last_sign_in_fetch_one "${uid}" "${work}/${idx}.json" &
     running=$((running + 1))

@@ -36,7 +36,7 @@ export default function Layout({ children, breadcrumbs, title, embedAppTitle, em
     return window.matchMedia(MOBILE_MQ).matches;
   });
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, sessionLoading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -83,16 +83,16 @@ export default function Layout({ children, breadcrumbs, title, embedAppTitle, em
   }, [isMobile]);
 
   useEffect(() => {
-    if (embed) return;
+    if (embed || sessionLoading) return;
     if (!isAuthenticated && !isPublicPath(location.pathname)) {
       navigate('/login', { replace: true });
     }
-  }, [embed, isAuthenticated, navigate, location.pathname]);
+  }, [embed, isAuthenticated, navigate, location.pathname, sessionLoading]);
 
   // Incremental sync runs on Cloud Scheduler (runbook 36) — do not trigger from the browser;
   // it competes with dashboard queries for DB pool connections and Kissflow API quota.
 
-  if (!embed && !isAuthenticated) return null;
+  if (!embed && (sessionLoading || !isAuthenticated)) return null;
 
   const sidebarOpen = sidebarPinned || sidebarHover;
 

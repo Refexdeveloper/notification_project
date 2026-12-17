@@ -162,11 +162,7 @@ export default function TemplatesPage() {
       <div className="mb-7 flex items-end justify-between gap-4 flex-wrap">
         <div>
           <h1 className="page-title">Email report templates</h1>
-          <p className="page-subtitle">
-            Create multiple HTML report designs per Kissflow app, then pick the best one for a
-            schedule.
-            {backendMode && <span className="ml-1 text-foreground-400">· PostgreSQL</span>}
-          </p>
+          <p className="page-subtitle">HTML reports used by schedules.</p>
         </div>
         <Button loading={creating} onClick={() => void handleCreate()} leftIcon={<Plus className="w-4 h-4" />}>
           New template

@@ -83,7 +83,7 @@ mkdir -p "${TEMPLATES_DIR}" "${AUDIT_DIR}"
 
 if [[ "${ENTITY_CODE_MODE}" == "ril_rmc" ]]; then
   log "RIL_RMC Expense fast path — seed template + snapshot counts (no process-wide SQL)"
-  export PGOPTIONS="${PGOPTIONS:--c statement_timeout=20000}"
+  export PGOPTIONS="-c statement_timeout=180000"
   PM_SUMMARY_JSON="$(psql "${PG_CONN_STRING}" -t -A -c "
     WITH $(report_latest_snapshot_cte "'${PM_APP_ID}'" "'${PM_PROCESS_ID}'")
     SELECT json_build_object(
@@ -105,9 +105,12 @@ if [[ "${ENTITY_CODE_MODE}" == "ril_rmc" ]]; then
     WHERE i.snapshot_run_id = l.snapshot_run_id
       AND i.process_id = '${PM_PROCESS_ID}'
       AND (${ENTITY_CODE_SQL});
-  " 2>/dev/null | tr -d '\r' || true)"
+  " | tr -d '\r')"
   if ! jq -e . >/dev/null 2>&1 <<< "${PM_SUMMARY_JSON:-}"; then
-    PM_SUMMARY_JSON='{"total_tasks":0,"pending_tasks":0,"completed_tasks":0,"opened_today":0,"closed_today":0,"sla_breached":0}'
+    stop "RIL_RMC Expense snapshot summary failed — not sending a zeroed report."
+  fi
+  if [[ "$(jq -r '.total_tasks // 0' <<< "${PM_SUMMARY_JSON}")" == "0" ]]; then
+    log "WARNING: RIL_RMC Expense snapshot summary is 0 claims — check entity filter before send"
   fi
   PM_TOTAL="$(jq -r '.total_tasks // 0' <<< "${PM_SUMMARY_JSON}")"
   PM_PENDING="$(jq -r '.pending_tasks // 0' <<< "${PM_SUMMARY_JSON}")"
@@ -260,6 +263,9 @@ MIS_PENDING_JSON="$(report_mis_pending_detail_json "'${PM_APP_ID}'" "'${PM_PROCE
 fi
 
 apply_template_branding_from_pg
+if [[ -n "${SCHEDULE_ID:-}" && "${TEST_SEND:-false}" != "true" ]]; then
+  log "Scheduled Expense — last-sign-in refresh capped so the send finishes"
+fi
 refresh_user_last_sign_ins_for_process "${APPLICATION_ID}" "${PROCESS_ID}"
 
 log "Querying process summary for ${APPLICATION_ID} / ${PROCESS_ID}"

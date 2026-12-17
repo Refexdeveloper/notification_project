@@ -26,6 +26,16 @@ async function requireAdmin(req, res) {
     fail(res, req.correlationId, 'UNAUTHENTICATED', 'Sign in required', 401);
     return null;
   }
+  if (process.env.NODE_ENV === 'production' && session.source === 'dev_stub') {
+    fail(
+      res,
+      req.correlationId,
+      'UNAUTHENTICATED',
+      'Sign in with an Admin account to manage portal users',
+      401,
+    );
+    return null;
+  }
   if (!isAdminRole(session.role)) {
     fail(res, req.correlationId, 'FORBIDDEN', 'Only Admin users can manage portal accounts', 403);
     return null;
@@ -256,6 +266,10 @@ router.patch('/:userId', async (req, res) => {
       await client.query(`DELETE FROM engagement_reporting.admin_user_role WHERE admin_user_id = $1::uuid`, [
         userId,
       ]);
+      if (!roleRow.rows[0]?.admin_role_id) {
+        await client.query('ROLLBACK');
+        return fail(res, req.correlationId, 'ROLE_MISSING', `Role ${role} is not available in admin_role`, 500, true);
+      }
       await client.query(
         `INSERT INTO engagement_reporting.admin_user_role (admin_user_id, admin_role_id) VALUES ($1::uuid, $2)`,
         [userId, roleRow.rows[0].admin_role_id],

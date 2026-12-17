@@ -1,7 +1,8 @@
 /** Bump this on each dashboard KPI / MIS / filter change so we can revert by version. */
-export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
+export const DASHBOARD_VERSION = '2026.12.17-report-ui-plus-mirror-sync-logs';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'Merged main (mirror-first live cache, IT-SR-/IT-IC- Request IDs, Sync logs, RefexOne user list, schedule history) with analytics/report-ui dashboards.',
   'Solar Expense: the workflow stepper keeps each Kissflow step, its status, the people on that step, and the time.',
   'Solar Expense: the Req ID column shows the database claim number, such as SOL-RRIL-FY26-014, instead of the numeric sequence.',
   'Travel Management: Booked uses a calendar tick, and Claimed uses a receipt. Rejected stays the red circle-X.',

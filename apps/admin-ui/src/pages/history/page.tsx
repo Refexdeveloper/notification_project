@@ -105,8 +105,7 @@ export default function HistoryPage() {
         <div>
           <h1 className="page-title">Sent history</h1>
           <p className="page-subtitle">
-            Which application sent a scheduled report and when.
-            {!loading && total > 0 ? ` ${total} send${total === 1 ? '' : 's'}.` : ''}
+            {!loading && total > 0 ? `${total} send${total === 1 ? '' : 's'}` : 'Scheduled report sends'}
           </p>
         </div>
         <div className="flex items-center gap-2">

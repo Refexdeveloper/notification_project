@@ -227,7 +227,7 @@ export default function EmailSettingsPage() {
               <div>
                 <h2 className="text-base font-semibold text-foreground-900">Gmail SMTP login</h2>
                 <p className="text-xs text-foreground-500 mt-0.5">
-                  Used by scheduled and test report emails. Stored in GCP Secret Manager — never in the database.
+                  Mailbox used to send scheduled reports.
                 </p>
               </div>
             </div>
@@ -258,9 +258,6 @@ export default function EmailSettingsPage() {
                 disabled={!isAdmin || loading || saving}
                 autoComplete="off"
               />
-              <p className="text-[11px] text-foreground-500 mt-1">
-                Must match the Google mailbox that owns the app password (or a verified Send mail as alias).
-              </p>
             </div>
 
             <div>
@@ -322,8 +319,7 @@ export default function EmailSettingsPage() {
             <div>
               <h2 className="text-base font-semibold text-foreground-900">Application data refresh</h2>
               <p className="text-xs text-foreground-500 mt-0.5">
-                Full force refresh one application at a time. Paste or edit the embed Open link for each
-                project — Apply stores it so the embed dashboard uses that URL.
+                Refresh application data and save the embed link.
               </p>
             </div>
           </div>

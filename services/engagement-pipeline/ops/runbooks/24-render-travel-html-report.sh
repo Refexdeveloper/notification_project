@@ -15,6 +15,8 @@ source "${REPO_ROOT}/ops/runbooks/report-template-lib.sh"
 PGDATABASE="${PGDATABASE:-engagement_reporting}"
 PGUSER="${PGUSER:-postgres}"
 export PGPASSWORD="${PGPASSWORD:-}"
+# Travel snapshot reads can exceed the 3 minute role default while other reports render.
+export PGOPTIONS="-c statement_timeout=1200000${PGOPTIONS:+ ${PGOPTIONS}}"
 
 REPORT_SLUG="${REPORT_SLUG:-travel}"
 TIMESTAMP="$(date -u +'%Y%m%dT%H%M%SZ')"
@@ -336,7 +338,8 @@ classified AS (
     END AS status_bucket
   FROM engagement_reporting.item i
   JOIN latest l
-    ON i.snapshot_run_id = l.snapshot_run_id
+    ON i.environment = 'production'
+   AND i.snapshot_run_id = l.snapshot_run_id
    AND i.process_id = l.process_id
   WHERE NOT ($(travel_is_draft_sql))
     AND (${entity_code_sql})
@@ -632,13 +635,19 @@ SELECT COALESCE(
 }
 
 psql_json() {
-  psql -q "${PG_CONN_STRING}" 2>/dev/null \
+  # Keep stderr so a timeout or SQL error is visible. Do not turn a failed
+  # query into empty JSON; the caller must stop instead of mailing zeros.
+  # Set the timeout in-session: some libpq paths ignore PGOPTIONS.
+  {
+    printf '%s\n' "SET statement_timeout = '1200000';"
+    cat
+  } | PGOPTIONS="-c statement_timeout=1200000" psql -q -v ON_ERROR_STOP=1 "${PG_CONN_STRING}" \
     | tr -d '\r' \
     | grep -v '^Output format' \
     | grep -v '^Tuples only' \
     | grep -v '^NOTICE:' \
-    | sed '/^$/d' \
-    || true
+    | grep -v '^SET$' \
+    | sed '/^$/d'
 }
 
 ensure_json() {
@@ -656,10 +665,15 @@ load_entity_payload() {
   local entity_name="$1"
   log "Querying ${entity_name} travel usage (processes: ${TRAVEL_PROCESS_IDS})"
   local summary users pending sla tmpdir
-  summary="$(ensure_json "$(query_travel_summary | psql_json)" '{}')"
-  users="$(ensure_json "$(query_travel_users | psql_json)" '[]')"
-  pending="$(ensure_json "$(query_travel_pending_items | psql_json)" '[]')"
-  sla="$(ensure_json "$(query_travel_sla_items | psql_json)" '[]')"
+  local summary_raw users_raw pending_raw sla_raw
+  summary_raw="$(query_travel_summary | psql_json)" || stop "Failed to retrieve ${entity_name} travel summary."
+  users_raw="$(query_travel_users | psql_json)" || stop "Failed to retrieve ${entity_name} travel users."
+  pending_raw="$(query_travel_pending_items | psql_json)" || stop "Failed to retrieve ${entity_name} travel pending items."
+  sla_raw="$(query_travel_sla_items | psql_json)" || stop "Failed to retrieve ${entity_name} travel SLA items."
+  summary="$(ensure_json "${summary_raw}" '{}')"
+  users="$(ensure_json "${users_raw}" '[]')"
+  pending="$(ensure_json "${pending_raw}" '[]')"
+  sla="$(ensure_json "${sla_raw}" '[]')"
   [[ "${summary}" != "{}" ]] || stop "Failed to retrieve ${entity_name} travel summary."
   local today_ist
   today_ist="$(TZ='Asia/Kolkata' date +'%Y-%m-%d')"
