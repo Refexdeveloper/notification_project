@@ -81,7 +81,7 @@ export function WorkflowTrail({ steps }: { steps: WorkflowTrailStep[] }) {
             .map((person) => ({ name: person.name.trim(), deadline: person.deadline || step.deadline || '' }))
             .filter((person) => person.name);
           return (
-            <li key={`${step.name}-${index}`} className={`relative z-10 flex shrink-0 flex-col items-center px-2 text-center ${cards.some((person) => person.deadline) ? 'w-[16rem]' : 'w-[14rem]'}`}>
+            <li key={`${step.name}-${index}`} className={`relative z-10 flex shrink-0 flex-col items-center px-2 text-center ${step.note || cards.some((person) => person.deadline) ? 'w-[16rem]' : 'w-[14rem]'}`}>
               <StepMark step={step} />
               <p className="mt-3 text-xs font-semibold leading-snug text-slate-800">{step.name}</p>
               <span className={`mt-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${pillClass(step)}`}>{step.status}</span>
@@ -110,6 +110,9 @@ export function WorkflowTrail({ steps }: { steps: WorkflowTrailStep[] }) {
                     );
                   })}
                 </span>
+              ) : null}
+              {step.note ? (
+                <p className="mt-2 rounded-lg bg-sky-50 px-2 py-1.5 text-left text-[11px] leading-snug text-sky-800">{step.note}</p>
               ) : null}
               {when ? <p className="mt-0.5 text-[11px] leading-snug text-slate-400">{when}</p> : null}
               {step.aging ? <p className="mt-0.5 text-[11px] font-medium text-slate-600">Aging {step.aging}</p> : null}

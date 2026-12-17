@@ -58,9 +58,84 @@ function peopleFrom(field, fallbackDeadline) {
   return people;
 }
 
+const PERSON_FIELDS = new Set([
+  'ActedBy',
+  'actedBy',
+  'Acted_By',
+  'AssignedTo',
+  'assignedTo',
+  '_assigned_to',
+  'Approvers',
+  'DelegatedFrom',
+  'delegatedFrom',
+  'DelegatedBy',
+  'delegatedBy',
+  'ReassignedFrom',
+  'ReassignedTo',
+  'ActualAssignedTo',
+  'CreatedBy',
+  '_created_by',
+  '_modified_by',
+]);
+
 function hiddenStepName(name) {
   const key = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
   return !key || key === 'activityinstance' || key === 'workflowstep';
+}
+
+function stepDisplayName(step) {
+  const name = String(step?.Name || step?.name || '').trim();
+  const script = String(step?.ScriptName || step?.scriptName || step?.ActivityName || step?.StepName || '').trim();
+  if (script && (!name || /^activity[_-]/i.test(name))) return script;
+  return name || script;
+}
+
+function isActivity(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+  if (!stepDisplayName(obj)) return false;
+  return Boolean(
+    obj._status
+    || obj.Status
+    || obj.status
+    || obj.NodeType
+    || obj.Type
+    || obj.ActedBy
+    || obj.AssignedTo
+    || obj.ActedAt,
+  );
+}
+
+function isBranchContainer(nodeType) {
+  return /gateway|parallel|exclusive|inclusive|subflow|subprocess/i.test(String(nodeType || ''));
+}
+
+function delegationNote(step, people) {
+  const written = [];
+  for (const value of [step?.Note, step?.note, step?._note, step?.Message, step?.Comment]) {
+    if (typeof value === 'string' && /delegat/i.test(value)) written.push(value.trim());
+  }
+  const comments = step?.Comments || step?.comments || step?.Notes || step?.ActivityNotes;
+  if (Array.isArray(comments)) {
+    for (const item of comments) {
+      const text = typeof item === 'string'
+        ? item
+        : String(item?.Content || item?.Message || item?.Note || item?.Text || '');
+      if (/delegat/i.test(text)) written.push(text.trim());
+    }
+  }
+  if (written.length) {
+    const text = written[0];
+    return /[.!?]$/.test(text) ? text : `${text}.`;
+  }
+  const from = peopleFrom(
+    step?.DelegatedFrom || step?.delegatedFrom || step?.DelegatedBy || step?.delegatedBy || step?.ReassignedFrom,
+    '',
+  ).map((person) => person.name);
+  const to = (people || []).map((person) => person.name).filter((name) => {
+    return name && !from.some((source) => source.toLowerCase() === name.toLowerCase());
+  });
+  if (!from.length || !to.length) return '';
+  return `${from[0]} delegated this item to ${to.join(', ')}.`;
 }
 
 function describeStatus(raw) {
@@ -88,24 +163,6 @@ function describeStatus(raw) {
   return { status: String(raw).trim(), state: 'upcoming' };
 }
 
-function nestedSteps(step) {
-  const nested = [];
-  if (Array.isArray(step?.Steps)) nested.push(...step.Steps);
-  if (Array.isArray(step?.steps)) nested.push(...step.steps);
-  if (step?.Process && Array.isArray(step.Process.Steps)) nested.push(...step.Process.Steps);
-  return nested;
-}
-
-function progressRoots(progress) {
-  if (!progress) return [];
-  if (Array.isArray(progress)) return progress;
-  if (Array.isArray(progress.Steps)) return progress.Steps;
-  if (Array.isArray(progress.steps)) return progress.steps;
-  if (progress.Data) return progressRoots(progress.Data);
-  if (progress.Process && Array.isArray(progress.Process.Steps)) return progress.Process.Steps;
-  return [];
-}
-
 function mapLeaf(step, name) {
   const described = describeStatus(step._status || step.Status || step.status || step.State);
   const stepDeadline = described.state === 'done' || described.state === 'skipped'
@@ -116,9 +173,11 @@ function mapLeaf(step, name) {
     step.AssignedTo || step.assignedTo || step._assigned_to || step.Approvers,
     stepDeadline,
   );
-  const people = described.state === 'done'
-    ? (acted.length ? acted : assigned)
-    : (assigned.length ? assigned : acted);
+  const people = described.state === 'skipped'
+    ? []
+    : described.state === 'done'
+      ? (acted.length ? acted : assigned)
+      : (assigned.length ? assigned : acted);
   const at = described.state === 'done'
     ? (
       coerceKissflowDate(step.ActedAt)
@@ -129,6 +188,7 @@ function mapLeaf(step, name) {
     )
     : '';
   const deadline = people.map((person) => person.deadline).find(Boolean) || stepDeadline;
+  const note = described.state === 'skipped' ? '' : delegationNote(step, people);
   return {
     name,
     status: described.status,
@@ -138,6 +198,7 @@ function mapLeaf(step, name) {
     ...(people.length ? { people } : {}),
     ...(at ? { at, acted_at: at } : {}),
     ...(deadline && described.state !== 'done' && described.state !== 'skipped' ? { deadline } : {}),
+    ...(note ? { note } : {}),
   };
 }
 
@@ -148,22 +209,123 @@ function mapLeaf(step, name) {
  */
 function timelineFromProgress(progress) {
   const workflow = [];
-  function walk(steps) {
-    for (const step of steps || []) {
-      if (!step || typeof step !== 'object') continue;
-      const nodeType = String(step.NodeType || step.Type || '');
-      const nested = nestedSteps(step);
-      if (/gateway|parallel|exclusive|inclusive/i.test(nodeType) || nested.length) {
-        walk(nested);
-        continue;
+  function walk(node, depth) {
+    if (depth > 8 || node == null) return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, depth + 1);
+      return;
+    }
+    if (typeof node !== 'object') return;
+    if (isActivity(node)) {
+      const nested = [];
+      for (const [key, value] of Object.entries(node)) {
+        if (PERSON_FIELDS.has(key) || !value || typeof value !== 'object') continue;
+        walkInto(value, nested, depth + 1);
       }
-      const name = String(step.Name || step.name || '').trim();
-      if (hiddenStepName(name)) continue;
-      workflow.push(mapLeaf(step, name));
+      const nodeType = String(node.NodeType || node.Type || '');
+      const name = stepDisplayName(node);
+      if (nested.length || isBranchContainer(nodeType)) {
+        workflow.push(...nested);
+        return;
+      }
+      if (hiddenStepName(name)) return;
+      workflow.push(mapLeaf(node, name));
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (PERSON_FIELDS.has(key) || !value || typeof value !== 'object') continue;
+      walk(value, depth + 1);
     }
   }
-  walk(progressRoots(progress));
+  function walkInto(node, bucket, depth) {
+    if (depth > 8 || node == null) return;
+    if (Array.isArray(node)) {
+      for (const item of node) walkInto(item, bucket, depth + 1);
+      return;
+    }
+    if (typeof node !== 'object') return;
+    if (isActivity(node)) {
+      const nested = [];
+      for (const [key, value] of Object.entries(node)) {
+        if (PERSON_FIELDS.has(key) || !value || typeof value !== 'object') continue;
+        walkInto(value, nested, depth + 1);
+      }
+      const nodeType = String(node.NodeType || node.Type || '');
+      const name = stepDisplayName(node);
+      if (nested.length || isBranchContainer(nodeType)) {
+        bucket.push(...nested);
+        return;
+      }
+      if (hiddenStepName(name)) return;
+      bucket.push(mapLeaf(node, name));
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (PERSON_FIELDS.has(key) || !value || typeof value !== 'object') continue;
+      walkInto(value, bucket, depth + 1);
+    }
+  }
+  walk(progress, 0);
   return { workflow, events: [] };
+}
+
+function kissflowInstanceId(value) {
+  const id = String(value || '').trim();
+  return /^Pk[A-Za-z0-9_-]{4,}$/.test(id) ? id : '';
+}
+
+/** Child process instances hanging off a parallel branch, such as the REFEX path. */
+function branchInstanceTargets(progress, parentId) {
+  const found = [];
+  const seen = new Set();
+  function consider(id, processId) {
+    const instanceId = kissflowInstanceId(id);
+    const process = String(processId || '').trim();
+    if (!instanceId || instanceId === parentId || seen.has(instanceId)) return;
+    seen.add(instanceId);
+    found.push({ instanceId, processId: /^[A-Za-z0-9_]+$/.test(process) ? process : '' });
+  }
+  function visit(node, depth) {
+    if (depth > 8 || !node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item, depth + 1);
+      return;
+    }
+    const nodeType = String(node.NodeType || node.Type || '');
+    if (isBranchContainer(nodeType)) {
+      const processId = node._model_id || node.ModelId || node.ProcessId || node.process_id || '';
+      consider(node._instance_id, processId);
+      consider(node.InstanceId, processId);
+      consider(node.ChildInstanceId, processId);
+      consider(node.ProcessInstanceId, processId);
+      const process = node.Process || node.process || node.ProcessInstance || node.processInstance;
+      const list = Array.isArray(process) ? process : (process && typeof process === 'object' ? [process] : []);
+      for (const item of list) {
+        if (!item || typeof item !== 'object' || item.Steps || item.steps) continue;
+        consider(item._id || item._instance_id || item.InstanceId, item._model_id || item.ProcessId || processId);
+      }
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (PERSON_FIELDS.has(key) || !value || typeof value !== 'object') continue;
+      visit(value, depth + 1);
+    }
+  }
+  visit(progress, 0);
+  return found;
+}
+
+function mergeBranchTimeline(parent, child) {
+  const existing = new Set((parent.workflow || []).map((step) => String(step.name || '').toLowerCase()));
+  const extra = (child.workflow || []).filter((step) => {
+    const name = String(step.name || '').toLowerCase();
+    return name && name !== 'start' && !existing.has(name);
+  });
+  if (!extra.length) return parent;
+  const endAt = (parent.workflow || []).findIndex((step) => /^(completed|end)$/i.test(String(step.name || '')));
+  const workflow = parent.workflow.slice();
+  if (endAt >= 0) workflow.splice(endAt, 0, ...extra);
+  else workflow.push(...extra);
+  return { workflow, events: parent.events || [] };
 }
 
 async function loadRecordWorkflowTimeline({ environment, instanceId, processId }) {
@@ -178,7 +340,22 @@ async function loadRecordWorkflowTimeline({ environment, instanceId, processId }
     credentials,
     urlPath: `/process/2/${encodeURIComponent(account)}/${encodeURIComponent(process)}/${encodeURIComponent(instance)}/progress`,
   });
-  return timelineFromProgress(data);
+  let timeline = timelineFromProgress(data);
+  const targets = branchInstanceTargets(data, instance).slice(0, 3);
+  for (const target of targets) {
+    const childProcess = target.processId || process;
+    try {
+      const child = await kissflowGetUrl({
+        environment,
+        credentials,
+        urlPath: `/process/2/${encodeURIComponent(account)}/${encodeURIComponent(childProcess)}/${encodeURIComponent(target.instanceId)}/progress`,
+      });
+      timeline = mergeBranchTimeline(timeline, timelineFromProgress(child.data));
+    } catch {
+      // A parallel branch with no separate progress payload still keeps the parent steps.
+    }
+  }
+  return timeline;
 }
 
 module.exports = {
