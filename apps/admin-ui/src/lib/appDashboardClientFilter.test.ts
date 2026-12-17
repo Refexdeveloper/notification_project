@@ -609,6 +609,21 @@ describe('ITSM company filter', () => {
     expect(stamped[0].company_key).toBe('refex-industries-limited');
   });
 
+  it('stamps a Procure to Pay requester with the legal company stored on the entity', () => {
+    const stamped = stampAppUsersWithCompanyFromRecords(
+      [{ user_id: '1', user_name: 'Ada', total: 0, open: 0, closed: 0, rejected: 0 }],
+      [{
+        id: 'PR-1',
+        request_id: 'PR-1',
+        requested_by: 'Ada',
+        entity: 'Refex Industries Limited',
+        entity_key: '2',
+        status: 'open',
+      }],
+    );
+    expect(stamped[0].company).toBe('Refex Industries Limited');
+  });
+
   it('still stamps assignee company for non-ITSM bucket-only rows', () => {
     const stamped = stampRecordsWithAssigneeCompany(
       [{

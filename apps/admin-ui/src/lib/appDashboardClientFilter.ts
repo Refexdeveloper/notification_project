@@ -1108,9 +1108,19 @@ export function stampAppUsersWithCompanyFromRecords(
   };
 
   for (const row of records || []) {
+    const directCompany = String(row.company_name || row.company || '').trim();
+    const entityCompany = String(row.entity || '').trim();
+    const entityIsCompany = Boolean(
+      entityCompany
+      && entityCompany !== '—'
+      && !isEntityBucketLabel(entityCompany)
+      && (resolveCompanyIdFromText(entityCompany) || /\b(limited|private|pvt|llp|ltd)\b/i.test(entityCompany)),
+    );
     const ticketCompany = preferCatalogCompany(
       '',
-      String(row.company_name || row.company || '').trim(),
+      (!directCompany || directCompany === '—' || isEntityBucketLabel(directCompany)) && entityIsCompany
+        ? entityCompany
+        : directCompany,
     );
     const requesterEmail = String((row as Record<string, unknown>).requester_email || '').trim().toLowerCase();
     const assigneeEmail = String(row.assignee_email || '').trim().toLowerCase();

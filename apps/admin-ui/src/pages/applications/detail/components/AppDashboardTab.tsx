@@ -88,7 +88,10 @@ import {
   buildRefexCompanyOptions,
   companiesForEntityBucket,
   companyBelongsToEntity,
+  companyIdFromLabel,
+  isEntityBucketLabel,
   itsmCompaniesForEntity,
+  resolveCompanyIdFromText,
   normalizeCompanyText,
   sortCompanyFilterOptions,
   travelCompanyMatchesEntity,
@@ -1706,7 +1709,10 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         || ((entity === 'extrovis' || entity === 'venwind') && String(company || 'all') === 'all' && travelUserInCompanyScope(user, entity, company))
       ));
     }
-    if ((travelMode || isSolarLayout || itsmCompanyMode) && (entity !== 'all' || company !== 'all')) {
+    if ((travelMode || isSolarLayout || itsmCompanyMode || isP2pLayout) && (entity !== 'all' || company !== 'all')) {
+      if (isP2pLayout && company !== 'all') {
+        return stamped.filter((user) => userMatchesEmsCompanyKey(user, company));
+      }
       return stamped.filter((user) => travelUserInCompanyScope(user, entity, company));
     }
     if (company !== 'all' && isEmsLayout) return stamped.filter((u) => userMatchesEmsCompanyKey(u, company));
@@ -1859,18 +1865,31 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
         company,
       );
     }
-    if (itsmCompanyMode && (entity === 'refex' || entity === 'extrovis' || entity === 'venwind')) {
+    if ((itsmCompanyMode || isP2pLayout) && (entity === 'refex' || entity === 'extrovis' || entity === 'venwind')) {
       const source = filterInventory.length ? filterInventory : stampedInventory;
-      const rows = companyCountsFromRecords(source, { itsmCompanyMode: true, entity });
+      const rows = companyCountsFromRecords(source, { itsmCompanyMode, entity });
       const counts: Record<string, number> = {};
       for (const row of rows) counts[row.id] = row.count;
       const catalog = itsmCompaniesForEntity(entity);
       const seen = new Set(catalog.map((row) => normalizeCompanyText(row.label)));
-      const extras = rows.filter((row) => (
-        row.id !== 'all'
-        && !seen.has(normalizeCompanyText(row.label))
-        && companyBelongsToEntity(row.label, entity)
-      ));
+      const extras: Array<{ id: string; label: string }> = [];
+      const pushExtra = (id: string, label: string) => {
+        const key = normalizeCompanyText(label);
+        if (!key || seen.has(key) || !companyBelongsToEntity(label, entity)) return;
+        seen.add(key);
+        extras.push({ id, label });
+      };
+      for (const row of rows) {
+        if (row.id === 'all') continue;
+        pushExtra(row.id, row.label);
+      }
+      if (isP2pLayout) {
+        for (const row of source) {
+          const label = String(row.company_name || row.company || row.entity || '').trim();
+          if (!label || label === '—' || label === '-' || isEntityBucketLabel(label)) continue;
+          pushExtra(resolveCompanyIdFromText(label) || companyIdFromLabel(label), label);
+        }
+      }
       return sortCompanyFilterOptions(ensureFilterOption(
         [
           { id: 'all', label: 'All companies' },
@@ -1902,7 +1921,7 @@ export default function AppDashboardTab({ app, embed = false, refreshNonce = 0, 
       options = options.filter((row) => row.id === 'all' || allowed.has(row.id));
     }
     return sortCompanyFilterOptions(ensureFilterOption(options, company));
-  }, [company, entity, filterInventory, isEmsLayout, isSolarLayout, itsmCompanyMode, leadMode, periodScopedInventory, recordInventory, stampedInventory, travelMode]);
+  }, [company, entity, filterInventory, isEmsLayout, isP2pLayout, isSolarLayout, itsmCompanyMode, leadMode, periodScopedInventory, recordInventory, stampedInventory, travelMode]);
 
   const departmentOptions = useMemo(() => {
     // IT Help Desk: no Department filter.
