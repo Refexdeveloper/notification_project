@@ -17,6 +17,7 @@ import {
   misEligibleUsers,
   pmRowMatchesPack,
   unionRosterWithTicketUsers,
+  uniqueUsersForFilter,
   recordMatchesAssigned,
   stampAppUsersWithCompanyFromRecords,
   stampRecordsWithAssigneeCompany,
@@ -821,6 +822,18 @@ describe('uniquePersonLabels', () => {
     expect(personLabelMatches('Keerthana', 'Keerthana S')).toBe(true);
     expect(personLabelMatches('Keerthana S', 'Keerthana')).toBe(true);
     expect(personLabelMatches('Ada Lovelace', 'Keerthana')).toBe(false);
+  });
+});
+
+describe('uniqueUsersForFilter', () => {
+  it('lists one person when the same name has two Kissflow ids', () => {
+    const rows = uniqueUsersForFilter([
+      { user_id: 'UsDO-1', user_name: 'Kalyanaraman Subramanian', email: 'one@refex.co.in', total: 0 },
+      { user_id: 'UsEg-2', user_name: 'Kalyanaraman Subramanian', email: 'two@refex.co.in', total: 0 },
+      { user_id: 'Us-3', user_name: 'Pradeep Selvam', email: 'pradeep@refex.co.in', total: 1 },
+    ]);
+    expect(rows.filter((row) => /kalyanaraman/i.test(String(row.user_name)))).toHaveLength(1);
+    expect(rows).toHaveLength(2);
   });
 });
 
