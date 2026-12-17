@@ -2,6 +2,7 @@
 export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'Solar Expense: the Req ID column shows the database claim number, such as SOL-RRIL-FY26-014, instead of the numeric sequence.',
   'Travel Management: Booked uses a calendar tick, and Claimed uses a receipt. Rejected stays the red circle-X.',
   'IT Help Desk: the Rejected card uses the red circle-X icon. The SLA card keeps its previous icon.',
   'Solar Expense: Operation and Finance Rejected card icons are red, matching the main Rejected card.',

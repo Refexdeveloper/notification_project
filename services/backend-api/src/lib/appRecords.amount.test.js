@@ -4,6 +4,27 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { pickAmountFromRaw, buildLiveRecordRows, serializeRecordItem, overlayTravelPlacesFromItems, travelPlaceFieldsFromRaw, travelDetailFieldsFromRaw, emsDetailFieldsFromRaw, emsSplitsFromRaw, normalizeTravelExpenseAmounts } = require('./appRecords');
 
+test('solar request id uses the claim number instead of the numeric sequence', () => {
+  const rows = buildLiveRecordRows([{
+    _id: 'PkEg_a0HNOCS',
+    _process_id: 'Technician_Reimbursement__YTLM',
+    _request_number: 664,
+    Claim_No: 'SOL-RRIL-FY26-014',
+    Name: 'Bazullah Office',
+  }], 'Solar_Site_Expense_Governance_Syst_A00');
+  assert.equal(rows[0].request_id, 'SOL-RRIL-FY26-014');
+});
+
+test('solar request id keeps the sequence when no claim number is stored', () => {
+  const rows = buildLiveRecordRows([{
+    _id: 'PkEg_a0HNOCS',
+    _process_id: 'Technician_Reimbursement__YTLM',
+    _request_number: 664,
+    Name: 'Bazullah Office',
+  }], 'Solar_Site_Expense_Governance_Syst_A00');
+  assert.equal(rows[0].request_id, '664');
+});
+
 test('pickAmountFromRaw reads travel advance Final_amount', () => {
   assert.equal(pickAmountFromRaw({ Final_amount: 3000 }), 3000);
   assert.equal(pickAmountFromRaw({ advance_amount_in_number: '3000' }), 3000);

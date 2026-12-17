@@ -377,6 +377,47 @@ function isSolarApp(applicationId) {
   return hay.includes('solar') || hay.includes('reinvestment') || hay.includes('site_expense');
 }
 
+/** Database request id (Claim_No), not the numeric Kissflow sequence or a site name. */
+function solarDocumentId(value) {
+  const text = String(value || '').trim();
+  if (!text || text === '—' || text === '-') return '';
+  if (/^\d+$/.test(text)) return '';
+  if (/^Pk[A-Za-z0-9_-]{6,}$/.test(text)) return '';
+  if (!/[A-Za-z]/.test(text) || !/\d/.test(text)) return '';
+  return text;
+}
+
+function solarRequestIdFromRaw(raw) {
+  const formatted = solarDocumentId(pickString(raw, ['Claim_No']));
+  if (formatted) return formatted;
+  return pickString(raw, [
+    'Request_ID',
+    'Req_ID',
+    'Reimbursement_ID',
+    'Claim_ID',
+    'Expense_ID',
+    '_request_number',
+    'Request_Number',
+    'Request_Id',
+    '_id',
+  ]);
+}
+
+function solarStoredRequestIdSql(alias = 'i') {
+  const exprs = [
+    `${alias}.request_id`,
+    `${alias}.source_payload->>'Claim_No'`,
+    `${alias}.source_payload->'Claim_No'->>'Name'`,
+  ];
+  const cases = exprs.map((expr) => `CASE
+      WHEN trim(coalesce(${expr}, '')) ~ '[A-Za-z]'
+       AND trim(coalesce(${expr}, '')) ~ '[0-9]'
+       AND trim(coalesce(${expr}, '')) !~ '^Pk[A-Za-z0-9_-]{6,}$'
+      THEN NULLIF(trim(${expr}), '')
+    END`);
+  return `COALESCE(${cases.join(',\n      ')})`;
+}
+
 /** Kissflow site lookup: Side_ID.site_name_fqiW (not lookup Name "Budget Master…"). */
 function solarSiteNameFromRaw(raw) {
   if (!raw || typeof raw !== 'object') return '';
@@ -1353,7 +1394,8 @@ async function overlaySolarWorkflowStepsFromDb(pool, environment, applicationId,
        SELECT
          i.instance_id,
          ${solarWorkflowStepSql('i')} AS workflow_step,
-         ${solarSiteNameSql('i')} AS site_name
+         ${solarSiteNameSql('i')} AS site_name,
+         ${solarStoredRequestIdSql('i')} AS db_request_id
        FROM engagement_reporting.item i
        JOIN latest l
          ON i.snapshot_run_id = l.snapshot_run_id
@@ -1370,6 +1412,7 @@ async function overlaySolarWorkflowStepsFromDb(pool, environment, applicationId,
       byId.set(id, {
         step: step && !isProcessStatusLabel(step) ? step : '',
         site,
+        requestId: solarDocumentId(row.db_request_id),
       });
     }
     if (!byId.size) return records;
@@ -1386,6 +1429,7 @@ async function overlaySolarWorkflowStepsFromDb(pool, environment, applicationId,
       if (hit.site && (!next.subject || next.subject === '—' || next.subject === '-' || next.subject === next.current_step)) {
         next.subject = hit.site;
       }
+      if (hit.requestId) next.request_id = hit.requestId;
       return next;
     });
   } catch {
@@ -3038,17 +3082,7 @@ function buildLiveRecordRows(allItems, applicationId) {
           : lead
             ? pickString(raw, ['Lead_ID', 'Lead_Id', 'Lead_Number', '_request_number', '_id'])
             : solar
-              ? pickString(raw, [
-                'Request_ID',
-                'Req_ID',
-                'Reimbursement_ID',
-                'Claim_ID',
-                'Expense_ID',
-                '_request_number',
-                'Request_Number',
-                'Request_Id',
-                '_id',
-              ])
+              ? solarRequestIdFromRaw(raw)
               : ems
                 ? pickString(raw, ['Expense_ID', 'Exp_ID', 'Expense_Id', '_request_number', 'Request_ID'])
                 : pickString(raw, ['_request_number', 'Request_Number', 'Request_ID', 'Request_Id', 'Ticket_ID', 'Ticket_Number'])
@@ -3728,6 +3762,7 @@ classified AS (
     (${itsmLookupDepartmentSql()}) AS department_raw,
     NULLIF(trim(i.source_payload->>'Website_and_form'), '') AS website_raw,
     COALESCE(
+      ${isSolarApp(applicationId) ? `${solarStoredRequestIdSql('i')},` : ''}
       ${isTravelApp(applicationId) ? `${travelDocSql(`COALESCE(i.source_payload->>'Name', i.source_payload->'Name'->>'Name', '')`)}, ${travelDocSql('i.source_payload::text')},` : ''}
       NULLIF(trim(i.source_payload->>'Task_ID_Formulated'), ''),
       NULLIF(trim(i.source_payload->>'Project_ID_Formulated'), ''),
