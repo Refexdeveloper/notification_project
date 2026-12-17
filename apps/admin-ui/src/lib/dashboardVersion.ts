@@ -2,6 +2,7 @@
 export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'IT Help Desk: the workflow stepper shows each assignee deadline and the time remaining, such as Due in 18h.',
   'Solar Expense: the workflow stepper keeps each Kissflow step, its status, the people on that step, and the time.',
   'Solar Expense: the Req ID column shows the database claim number, such as SOL-RRIL-FY26-014, instead of the numeric sequence.',
   'Travel Management: Booked uses a calendar tick, and Claimed uses a receipt. Rejected stays the red circle-X.',

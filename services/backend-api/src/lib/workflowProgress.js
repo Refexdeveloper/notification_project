@@ -2,34 +2,60 @@
 
 const { coerceKissflowDate, kissflowGetUrl, resolveKissflowCredentials } = require('./kissflowClient');
 
-function uniqueNames(values) {
-  const out = [];
+const DEADLINE_KEYS = [
+  'ExpectedAt',
+  'expectedAt',
+  '_expected_at',
+  'Deadline',
+  'deadline',
+  'DueDate',
+  'Due_Date',
+  'SLA_Deadline',
+  'ScheduledAt',
+];
+
+function deadlineFrom(obj) {
+  if (!obj || typeof obj !== 'object') return '';
+  for (const key of DEADLINE_KEYS) {
+    const parsed = coerceKissflowDate(obj[key]);
+    if (parsed) return parsed;
+  }
+  if (obj.SLA && typeof obj.SLA === 'object') {
+    const sla = deadlineFrom(obj.SLA);
+    if (sla) return sla;
+  }
+  for (const [key, value] of Object.entries(obj)) {
+    if (!/expected|deadline|due/i.test(key) || key === 'AssignedTo' || key === 'ActedBy') continue;
+    const parsed = coerceKissflowDate(value);
+    if (parsed) return parsed;
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      const nested = deadlineFrom(value);
+      if (nested) return nested;
+    }
+  }
+  return '';
+}
+
+function peopleFrom(field, fallbackDeadline) {
+  const list = Array.isArray(field) ? field : (field ? [field] : []);
+  const people = [];
   const seen = new Set();
-  for (const value of values || []) {
-    const name = String(value || '').trim();
+  for (const item of list) {
+    if (item == null) continue;
+    let name = '';
+    let deadline = fallbackDeadline || '';
+    if (typeof item === 'string') name = item.trim();
+    else if (typeof item === 'object') {
+      name = String(item.Name || item.name || item.DisplayName || item.Email || '').trim();
+      deadline = deadlineFrom(item) || fallbackDeadline || '';
+    }
     if (!name || name === '—') continue;
     const key = name.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push(name);
+    people.push(deadline ? { name, deadline } : { name });
   }
-  return out;
-}
-
-function personNames(field) {
-  const list = Array.isArray(field) ? field : (field ? [field] : []);
-  const names = [];
-  for (const item of list) {
-    if (item == null) continue;
-    if (typeof item === 'string') {
-      names.push(item);
-      continue;
-    }
-    if (typeof item === 'object') {
-      names.push(item.Name || item.name || item.DisplayName || item.Email || '');
-    }
-  }
-  return uniqueNames(names);
+  return people;
 }
 
 function hiddenStepName(name) {
@@ -82,11 +108,15 @@ function progressRoots(progress) {
 
 function mapLeaf(step, name) {
   const described = describeStatus(step._status || step.Status || step.status || step.State);
-  const acted = personNames(step.ActedBy || step.actedBy || step.Acted_By);
-  const assigned = personNames(
+  const stepDeadline = described.state === 'done' || described.state === 'skipped'
+    ? ''
+    : deadlineFrom(step);
+  const acted = peopleFrom(step.ActedBy || step.actedBy || step.Acted_By, '');
+  const assigned = peopleFrom(
     step.AssignedTo || step.assignedTo || step._assigned_to || step.Approvers,
+    stepDeadline,
   );
-  const assignees = described.state === 'done'
+  const people = described.state === 'done'
     ? (acted.length ? acted : assigned)
     : (assigned.length ? assigned : acted);
   const at = described.state === 'done'
@@ -98,13 +128,16 @@ function mapLeaf(step, name) {
       || ''
     )
     : '';
+  const deadline = people.map((person) => person.deadline).find(Boolean) || stepDeadline;
   return {
     name,
     status: described.status,
     state: described.state,
-    assignee: assignees[0] || '',
-    assignees,
+    assignee: people[0]?.name || '',
+    assignees: people.map((person) => person.name),
+    ...(people.length ? { people } : {}),
     ...(at ? { at, acted_at: at } : {}),
+    ...(deadline && described.state !== 'done' && described.state !== 'skipped' ? { deadline } : {}),
   };
 }
 

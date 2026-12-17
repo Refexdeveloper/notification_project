@@ -108,17 +108,43 @@ export type WorkflowTrailEvent = {
   status?: string;
 };
 
+export type WorkflowTrailPerson = {
+  name: string;
+  deadline?: string;
+};
+
 export type WorkflowTrailStep = {
   name: string;
   assignee: string;
   /** Every person or role on this step. Finance Validation can list a team and a person. */
   assignees: string[];
+  /** Assignees with their own Kissflow deadline, when the progress payload has one. */
+  people?: WorkflowTrailPerson[];
   status: string;
   state: 'done' | 'current' | 'upcoming' | 'skipped';
   at?: string;
+  /** Kissflow deadline for the current step. */
+  deadline?: string;
   /** IST calendar days from the previous step time, or from the request date. */
   aging?: string;
 };
+
+/** Remaining time until a Kissflow deadline, such as "Due in 18h". */
+export function workflowDueLabel(deadline: string, now: Date = new Date()): string {
+  const end = new Date(deadline).getTime();
+  if (!Number.isFinite(end)) return '';
+  const diff = end - now.getTime();
+  const abs = Math.abs(diff);
+  const hours = Math.round(abs / 3_600_000);
+  const ahead = diff >= 0;
+  if (hours < 1) {
+    const mins = Math.max(1, Math.round(abs / 60_000));
+    return ahead ? `Due in ${mins}m` : `Overdue ${mins}m`;
+  }
+  if (hours < 48) return ahead ? `Due in ${hours}h` : `Overdue ${hours}h`;
+  const days = Math.round(hours / 24);
+  return ahead ? `Due in ${days}d` : `Overdue ${days}d`;
+}
 
 function trailState(status: string, state: string): WorkflowTrailStep['state'] {
   if (/skip/i.test(status) || state === 'skipped') return 'skipped';
@@ -176,7 +202,9 @@ function toTrailStep(
   stateHint: string,
   assigneeHint: string,
   assigneesHint: string[],
+  peopleHint: WorkflowTrailPerson[],
   stampedAt: string,
+  deadlineHint: string,
   fromEvent: { at: string; actor: string; status: string },
 ): WorkflowTrailStep | null {
   const cleanName = name.trim();
@@ -188,13 +216,19 @@ function toTrailStep(
   const assignees = state === 'skipped'
     ? []
     : (listed.length ? listed : uniqueNames([fromEvent.actor, assigneeHint]));
+  const people = state === 'current'
+    ? peopleHint.filter((person) => person.name.trim())
+    : [];
+  const deadline = state === 'current' ? deadlineHint.trim() : '';
   return {
     name: cleanName,
     assignee: assignees[0] || '',
     assignees,
     status: state === 'skipped' ? 'Skipped' : statusText,
     state,
+    ...(people.length ? { people } : {}),
     ...(at ? { at } : {}),
+    ...(deadline ? { deadline } : {}),
   };
 }
 
@@ -221,9 +255,9 @@ function applyStepAging(
  * A step that has not started still shows who it is assigned to.
  */
 export function presentWorkflowTrail(
-  apiSteps: Array<{ name?: string; assignee?: string; assignees?: string[]; status?: string; state?: string; at?: string; acted_at?: string }> | null | undefined,
+  apiSteps: Array<{ name?: string; assignee?: string; assignees?: string[]; people?: WorkflowTrailPerson[]; status?: string; state?: string; at?: string; acted_at?: string; deadline?: string }> | null | undefined,
   events: WorkflowTrailEvent[] | null | undefined,
-  fallback: Array<{ name: string; assignee?: string; assignees?: string[]; status: string; state: string; at?: string }>,
+  fallback: Array<{ name: string; assignee?: string; assignees?: string[]; people?: WorkflowTrailPerson[]; status: string; state: string; at?: string; deadline?: string }>,
   row?: { created_at?: unknown; expense_date?: unknown; closed_at?: unknown } | null,
 ): WorkflowTrailStep[] {
   const source = apiSteps && apiSteps.length ? apiSteps : fallback;
@@ -235,7 +269,9 @@ export function presentWorkflowTrail(
       String(step.state || ''),
       String(step.assignee || ''),
       Array.isArray(step.assignees) ? step.assignees : [],
+      Array.isArray(step.people) ? step.people : [],
       String(step.at || step.acted_at || ''),
+      String(step.deadline || ''),
       eventForStep(String(step.name || ''), timeline),
     ))
     .filter((step): step is WorkflowTrailStep => Boolean(step));
@@ -249,7 +285,9 @@ export function presentWorkflowTrail(
       '',
       String(event.actor || event.assigned_to || ''),
       [],
+      [],
       String(event.at || ''),
+      '',
       {
         at: String(event.at || '').trim(),
         actor: String(event.actor || event.assigned_to || '').trim(),

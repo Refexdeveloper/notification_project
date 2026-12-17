@@ -1,5 +1,5 @@
-import { Check, ChevronRight } from 'lucide-react';
-import type { WorkflowTrailStep } from '@/lib/workflowTimeline';
+import { Calendar, Check, ChevronRight } from 'lucide-react';
+import { workflowDueLabel, type WorkflowTrailStep } from '@/lib/workflowTimeline';
 
 const AVATAR_TONES = [
   { bg: 'bg-sky-100', text: 'text-sky-600' },
@@ -74,24 +74,38 @@ export function WorkflowTrail({ steps }: { steps: WorkflowTrailStep[] }) {
         <div className="absolute left-8 right-8 top-[11px] h-px bg-slate-200" />
         {steps.map((step, index) => {
           const when = step.at ? trailWhen(step.at) : '';
-          const people = (step.assignees?.length ? step.assignees : (step.assignee ? [step.assignee] : []))
-            .map((name) => name.trim())
-            .filter(Boolean);
+          const cards = (step.people?.length
+            ? step.people
+            : (step.assignees?.length ? step.assignees : (step.assignee ? [step.assignee] : []))
+              .map((name) => ({ name, deadline: step.deadline })))
+            .map((person) => ({ name: person.name.trim(), deadline: person.deadline || step.deadline || '' }))
+            .filter((person) => person.name);
           return (
-            <li key={`${step.name}-${index}`} className="relative z-10 flex w-[14rem] shrink-0 flex-col items-center px-2 text-center">
+            <li key={`${step.name}-${index}`} className={`relative z-10 flex shrink-0 flex-col items-center px-2 text-center ${cards.some((person) => person.deadline) ? 'w-[16rem]' : 'w-[14rem]'}`}>
               <StepMark step={step} />
               <p className="mt-3 text-xs font-semibold leading-snug text-slate-800">{step.name}</p>
               <span className={`mt-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${pillClass(step)}`}>{step.status}</span>
-              {people.length ? (
-                <span className="mt-2 flex flex-col items-center gap-1">
-                  {people.map((person) => {
-                    const tone = avatarTone(person);
+              {cards.length ? (
+                <span className="mt-2 flex w-full flex-col items-center gap-2">
+                  {cards.map((person) => {
+                    const tone = avatarTone(person.name);
+                    const due = person.deadline && step.state === 'current' ? workflowDueLabel(person.deadline) : '';
+                    const deadlineText = person.deadline && step.state === 'current' ? trailWhen(person.deadline) : '';
                     return (
-                      <span key={person} className="inline-flex max-w-full items-start justify-center gap-1.5 text-[11px] leading-snug text-slate-600">
-                        <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold ${tone.bg} ${tone.text}`}>
-                          {initials(person)}
+                      <span key={person.name} className="flex max-w-full flex-col items-center gap-0.5">
+                        <span className="inline-flex max-w-full items-start justify-center gap-1.5 text-[11px] leading-snug text-slate-600">
+                          <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold ${tone.bg} ${tone.text}`}>
+                            {initials(person.name)}
+                          </span>
+                          <span className="text-left">{person.name}</span>
                         </span>
-                        <span className="text-left">{person}</span>
+                        {deadlineText ? <span className="text-[10px] leading-snug text-slate-400">Deadline: {deadlineText}</span> : null}
+                        {due ? (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-orange-50 px-1.5 py-0.5 text-[10px] font-medium text-orange-600">
+                            <Calendar className="h-3 w-3" />
+                            {due}
+                          </span>
+                        ) : null}
                       </span>
                     );
                   })}
