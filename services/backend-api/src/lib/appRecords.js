@@ -14,6 +14,7 @@ const { isP2pConfigured, p2pQuery } = require('./p2pReadonly');
 const { latestRunsCte } = require('./snapshotRuns');
 const {
   loadApplicationEngagementCache,
+  saveEngagementCache,
   isEngagementCacheFresh,
   hasUsableEngagementRecords,
   shouldPreferEngagementCache,
@@ -32,9 +33,11 @@ const {
   resolveKissflowCredentials,
   kissflowGetUrl,
   extractArray,
+  fetchAllProcessItems,
 } = require('./kissflowClient');
 const { classifyTicketSource, normalizeItsmPersonLabel, pickSolarStep } = require('./dashboardDisplay');
 const { projectKeyFromRaw, buildPmPortfolioFromRecords, projectKeySql } = require('./pmPortfolio');
+const { mergeProcessIds } = require('./leadScope');
 
 const ITSM_APP_ID = 'IT_Service_Management_A00';
 const ITSM_REFEX_PROCESS_ID = 'Live_IT_Service_Request_A00';
@@ -1635,6 +1638,19 @@ async function overlayPmExpectedAtFromDb(pool, environment, applicationId, recor
   }
 }
 
+const LEAD_DEADLINE_KEYS = [
+  'Deadline',
+  'Latest_Followup_Date',
+  'latest_followup_date',
+  'ExpectedAt',
+  'Expected_At',
+  'SLA_Deadline',
+];
+
+function leadExpectedAtFromRaw(raw) {
+  return pickDateTime(raw, LEAD_DEADLINE_KEYS) || null;
+}
+
 function overlayLeadWebsiteFromItems(records, items, applicationId) {
   if (!isLeadApp(applicationId) || !items?.length) return records || [];
   const byId = new Map();
@@ -1646,13 +1662,182 @@ function overlayLeadWebsiteFromItems(records, items, applicationId) {
     const raw = byId.get(String(rec.id || rec.instance_id || rec.request_id || ''));
     if (!raw) return rec;
     const website = websiteFromRaw(raw);
+    const due = leadExpectedAtFromRaw(raw);
     return {
       ...rec,
       website: website || rec.website || rec.website_name,
       website_name: website || rec.website_name || rec.website,
       status: statusBucketFromRaw(raw, applicationId) || rec.status,
+      expected_at: rec.expected_at || due || null,
     };
   });
+}
+
+/** Fill Kissflow Deadline on cached Lead Tracker rows so the SLA column can show Breached · N days. */
+async function overlayLeadExpectedAtFromDb(pool, environment, applicationId, records) {
+  if (!isLeadApp(applicationId) || !records?.length) return records || [];
+  const needIds = [...new Set(
+    records
+      .filter((row) => !row.expected_at)
+      .map((row) => String(row.id || row.instance_id || ''))
+      .filter(Boolean),
+  )];
+  if (!needIds.length) return records;
+  try {
+    const latest = latestRunsCte({ environmentParam: '$1', applicationIdParam: '$2', alias: 'latest' });
+    const { rows } = await pool.query(
+      `WITH ${latest}
+       SELECT
+         i.instance_id,
+         COALESCE(
+           ${kissflowTsSql("i.source_payload->'Deadline'")},
+           ${kissflowTsSql("i.source_payload->'Latest_Followup_Date'")},
+           ${kissflowTsSql("i.source_payload->'latest_followup_date'")},
+           ${kissflowTsSql("i.source_payload->'ExpectedAt'")},
+           ${kissflowTsSql("i.source_payload->'Expected_At'")},
+           ${kissflowTsSql("i.source_payload->'SLA_Deadline'")}
+         ) AS expected_at,
+         COALESCE(
+           ${kissflowTsSql("i.source_payload->'_completed_at'")},
+           ${kissflowTsSql("i.source_payload->'Completed_Date'")},
+           ${kissflowTsSql("i.source_payload->'Closed_Date'")}
+         ) AS closed_at
+       FROM engagement_reporting.item i
+       JOIN latest l
+         ON i.snapshot_run_id = l.snapshot_run_id
+        AND i.process_id = l.process_id
+       WHERE i.instance_id = ANY($3::text[])`,
+      [environment, applicationId, needIds],
+    );
+    const byId = new Map();
+    for (const row of rows || []) {
+      const id = String(row.instance_id || '').trim();
+      const due = row.expected_at ? new Date(row.expected_at) : null;
+      const closed = row.closed_at ? new Date(row.closed_at) : null;
+      const expectedAt = due && !Number.isNaN(due.getTime()) ? due.toISOString() : null;
+      const closedAt = closed && !Number.isNaN(closed.getTime()) ? closed.toISOString() : null;
+      if (!id || !expectedAt) continue;
+      byId.set(id, { expected_at: expectedAt, closed_at: closedAt });
+    }
+    if (!byId.size) return records;
+    return records.map((rec) => {
+      const hit = byId.get(String(rec.id || rec.instance_id || ''));
+      if (!hit) return rec;
+      return {
+        ...rec,
+        expected_at: rec.expected_at || hit.expected_at,
+        closed_at: rec.closed_at || hit.closed_at || null,
+      };
+    });
+  } catch {
+    return records;
+  }
+}
+
+function stampLeadRowsWithDeadlines(records, byId) {
+  if (!byId?.size) return records || [];
+  return (records || []).map((rec) => {
+    const hit = byId.get(String(rec.id || rec.instance_id || ''));
+    if (!hit) return rec;
+    return {
+      ...rec,
+      expected_at: rec.expected_at || hit.expected_at || null,
+      closed_at: rec.closed_at || hit.closed_at || null,
+    };
+  });
+}
+
+const leadDeadlineRefreshAt = new Map();
+const leadDeadlineRefreshInflight = new Map();
+const LEAD_DEADLINE_REFRESH_COOLDOWN_MS = 10 * 60 * 1000;
+
+/** Cache rows for new leads omit Kissflow Deadline. Read it once and store it on the cache. */
+async function refreshLeadExpectedAtFromKissflow(pool, environment, applicationId, records) {
+  if (!isLeadApp(applicationId) || !records?.length) return records || [];
+  const missing = records.filter((row) => !row.expected_at).length;
+  if (missing < 20) return records;
+  const key = `${environment}:${applicationId}`;
+  const last = leadDeadlineRefreshAt.get(key) || 0;
+  if (Date.now() - last < LEAD_DEADLINE_REFRESH_COOLDOWN_MS && !leadDeadlineRefreshInflight.has(key)) {
+    return records;
+  }
+  if (!leadDeadlineRefreshInflight.has(key)) {
+    leadDeadlineRefreshInflight.set(key, pullLeadDeadlines(pool, environment, applicationId));
+  }
+  let byId = new Map();
+  let failed = false;
+  try {
+    byId = await leadDeadlineRefreshInflight.get(key);
+  } catch {
+    failed = true;
+    byId = new Map();
+  } finally {
+    leadDeadlineRefreshInflight.delete(key);
+  }
+  if (!failed) leadDeadlineRefreshAt.set(key, Date.now());
+  return stampLeadRowsWithDeadlines(records, byId);
+}
+
+async function pullLeadDeadlines(pool, environment, applicationId) {
+  const appResult = await pool.query(
+    `SELECT a.source_payload, acc.kissflow_account_id AS account_kissflow_id
+     FROM engagement_reporting.application a
+     LEFT JOIN engagement_reporting.account acc
+       ON acc.account_id = NULLIF(a.source_payload->>'account_id', '')::uuid
+     WHERE a.environment = $1 AND a.application_id = $2 AND a.is_current = true
+     LIMIT 1`,
+    [environment, applicationId],
+  );
+  const appRow = appResult.rows[0];
+  if (!appRow) return new Map();
+  const payload = appRow.source_payload || {};
+  const accountId = payload.kissflow_account_id
+    || appRow.account_kissflow_id
+    || (environment === 'production' ? 'AcCMptlq60zH' : null);
+  if (!accountId) return new Map();
+  const processResult = await pool.query(
+    `SELECT process_id FROM engagement_reporting.process
+     WHERE environment = $1 AND application_id = $2 AND is_current = true`,
+    [environment, applicationId],
+  );
+  const processIds = mergeProcessIds(
+    applicationId,
+    processResult.rows.map((row) => row.process_id).filter(Boolean),
+  );
+  if (!processIds.length) return new Map();
+  const credentials = await resolveKissflowCredentials(environment);
+  const byId = new Map();
+  for (const processId of processIds) {
+    const items = await fetchAllProcessItems({ environment, accountId, processId, credentials });
+    for (const raw of items || []) {
+      const id = pickString(raw, ['_id', 'Id', 'id']);
+      const expectedAt = leadExpectedAtFromRaw(raw);
+      if (!id || !expectedAt) continue;
+      const closedAt = pickDateTime(raw, ['_completed_at', '_closed_at', 'Completed_Date', 'Closed_Date']);
+      byId.set(id, { expected_at: expectedAt, closed_at: closedAt });
+    }
+  }
+  if (!byId.size) return byId;
+  try {
+    const prev = await loadApplicationEngagementCache(pool, environment, applicationId);
+    if (Array.isArray(prev?.records) && prev.records.length) {
+      await saveEngagementCache(pool, {
+        environment,
+        applicationId,
+        payload: {
+          fetched_at: prev.fetched_at,
+          snapshot_at: prev.snapshot_at || prev.fetched_at,
+          data_source: prev.data_source || 'live',
+          items: prev.items || [],
+          totals: prev.totals || {},
+          records: stampLeadRowsWithDeadlines(prev.records, byId),
+        },
+      });
+    }
+  } catch {
+    /* the response can still carry the deadlines for this request */
+  }
+  return byId;
 }
 
 function enrichRecordsWithAssigneeCompany(records, users, { skipAssigneeStamp = false } = {}) {
@@ -1765,6 +1950,7 @@ function columnsForApp(applicationId) {
       { id: 'entity', label: 'Entity' },
       { id: 'website', label: 'Website' },
       { id: 'created_at', label: 'Created' },
+      { id: 'sla', label: 'SLA' },
     ];
   }
   if (isEmsApp(applicationId)) {
@@ -3228,6 +3414,8 @@ function buildLiveRecordRows(allItems, applicationId) {
         ? (pickDateTime(raw, ITSM_EXPECTED_AT_KEYS) || null)
         : ems
           ? (emsDetails.expected_at || pickDateTime(raw, ['Deadline', 'ExpectedAt', 'Expected_At']) || null)
+          : lead
+            ? (leadExpectedAtFromRaw(raw) || null)
           : solar
             ? (pickDateTime(raw, ['Deadline', 'ExpectedAt', 'Expected_At', 'SLA_Deadline']) || null)
           : pm
@@ -3462,6 +3650,8 @@ async function loadKissflowRecords(pool, {
       all = await overlayEmsCompaniesFromDb(pool, environment, applicationId, all);
       all = await overlayTravelDocumentIds(pool, environment, applicationId, all);
       all = await overlayPmExpectedAtFromDb(pool, environment, applicationId, all);
+      all = await overlayLeadExpectedAtFromDb(pool, environment, applicationId, all);
+      all = await refreshLeadExpectedAtFromKissflow(pool, environment, applicationId, all);
       all = await overlaySolarWorkflowStepsFromDb(pool, environment, applicationId, all);
       if (isTravelApp(applicationId)) {
         all = applyTravelRoutePolicyMetrics(all);
@@ -3852,6 +4042,8 @@ classified AS (
       ${kissflowTsSql("i.source_payload->'End_Date'")},
       ${kissflowTsSql("i.source_payload->'fetch_End_date'")},
       ${kissflowTsSql("i.source_payload->'Deadline'")},
+      ${kissflowTsSql("i.source_payload->'Latest_Followup_Date'")},
+      ${kissflowTsSql("i.source_payload->'latest_followup_date'")},
       ${kissflowTsSql("i.source_payload->'ExpectedAt'")},
       ${kissflowTsSql("i.source_payload->'Expected_At'")},
       ${kissflowTsSql("i.source_payload->'SLA_ExpectedAt'")}
@@ -4293,6 +4485,7 @@ module.exports = {
   loadKissflowRecords,
   loadP2pRecords,
   buildLiveRecordRows,
+  stampLeadRowsWithDeadlines,
   serializeRecordItem,
   travelPlaceFieldsFromRaw,
   travelDetailFieldsFromRaw,
