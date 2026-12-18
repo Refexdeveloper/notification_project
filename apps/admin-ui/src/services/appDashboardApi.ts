@@ -438,46 +438,6 @@ export async function loadApplicationRoleUsers(opts: {
     .filter((u) => u.user_id && u.user_name);
 }
 
-/** Engagement roster with the company stamp, for the overview Company filter. */
-export async function loadDashboardRosterUsers(opts: {
-  applicationId: string;
-  environment: 'production' | 'development' | string;
-}): Promise<AppDashboardUser[]> {
-  const environment = String(opts.environment || 'production').toLowerCase() === 'development'
-    ? 'development'
-    : 'production';
-  const applicationId = String(opts.applicationId || '').trim().replace(/^(production|development)-/i, '');
-  if (!applicationId) return [];
-  const res = await apiV1Fetch<{
-    items?: Array<{
-      user_id?: string;
-      user_name?: string;
-      email?: string | null;
-      last_sign_in?: string | null;
-      ever_logged_in?: boolean;
-      company?: string | null;
-      company_key?: string | null;
-      source_payload?: { company?: string | null; company_key?: string | null };
-    }>;
-  }>(`/applications/${encodeURIComponent(applicationId)}/engagement?environment=${encodeURIComponent(environment)}`);
-  if (!res.ok || !res.data?.items) return [];
-  return res.data.items
-    .map((user) => ({
-      user_id: String(user.user_id || '').trim(),
-      user_name: String(user.user_name || '').trim(),
-      email: String(user.email || ''),
-      company: String(user.company || user.source_payload?.company || '').trim() || null,
-      company_key: String(user.company_key || user.source_payload?.company_key || '').trim() || null,
-      last_sign_in: user.last_sign_in ?? null,
-      ever_logged_in: user.ever_logged_in,
-      open: 0,
-      closed: 0,
-      rejected: 0,
-      total: 0,
-    }))
-    .filter((user) => user.user_id && user.user_name);
-}
-
 /** APP_ROLE members for one app — one row per user id (same basis as the 108 overview count). */
 export async function loadApplicationAppUsers(opts: {
   applicationId: string;

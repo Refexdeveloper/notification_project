@@ -2,7 +2,7 @@
 export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
 
 export const DASHBOARD_VERSION_NOTES = [
-  'Overview dashboard: Company and Application each change the cards below to that company and that application.',
+  'Overview dashboard: the Company filter is removed. Application still changes the cards below.',
   'Procurement to Pay: the request column header is PR No.',
   'Lead Tracker: Refex, Extrovis, and Venwind each list their websites and the adoption users on those leads. The cards follow that choice.',
   'Lead Tracker: the User filter lists each person once when the same name has two Kissflow ids.',

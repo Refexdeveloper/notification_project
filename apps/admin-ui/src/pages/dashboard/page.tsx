@@ -41,23 +41,14 @@ import EmbedKpiCard, { EMBED_ADOPTION_THEME, EMBED_EXEC_KPI_THEMES, NeP2pBackdro
 import { neAppHeroTitle, resolveNeAppKind } from '@/lib/neKpiIcons';
 import { NE_DASH_CLASS, NE_DASH_STACK_CLASS, NE_INK_SOFT, NE_TYPE } from '@/lib/neDashType';
 import { displayDashCount, displayWhen } from '@/lib/dashboardEmpty';
-import { buildRefexCompanyOptions, sortCompanyFilterOptions } from '@/lib/refexCompanies';
 import { loadApplicationRecordInventory } from '@/services/appRecordsApi';
 import type { AppRecordRow } from '@/services/appRecordsApi';
-import { loadDashboardRosterUsers } from '@/services/appDashboardApi';
 import {
-  companyCountsFromRecords,
   countTodayActivity,
-  ensureFilterOption,
   filterAppRecords,
   summarizeAppRecords,
 } from '@/lib/appDashboardClientFilter';
-import {
-  dashboardAppKey,
-  dashboardUserCardMetrics,
-  usersForDashboardCompany,
-  type DashboardRosterUser,
-} from '@/lib/consolidatedDashboardFilter';
+import { dashboardAppKey } from '@/lib/consolidatedDashboardFilter';
 
 const CARD_BORDER = 'rgba(226, 232, 240, 0.9)';
 
@@ -365,12 +356,10 @@ export default function DashboardPage() {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [entity, setEntity] = useState('all');
-  const [company, setCompany] = useState('all');
   const [filteredApplications, setFilteredApplications] = useState<DashboardApplication[] | null>(null);
   const [filterLoading, setFilterLoading] = useState(false);
   const [catalogRecords, setCatalogRecords] = useState<AppRecordRow[]>([]);
   const [catalogReady, setCatalogReady] = useState(false);
-  const [rosterUsers, setRosterUsers] = useState<DashboardRosterUser[]>([]);
   const appsSectionRef = useRef<HTMLDivElement | null>(null);
   const dashCard = useMemo(() => {
     const raw = searchParams.get('card') || '';
@@ -472,80 +461,57 @@ export default function DashboardPage() {
   }, [load]);
 
   const periodNeedsRecords = period !== 'fy' && period !== 'all';
-  const needsCatalog = entity !== 'all'
-    || company !== 'all'
-    || selectedAppId !== 'all'
-    || periodNeedsRecords
-    || Boolean(dateFrom || dateTo);
+  const needsCatalog = entity !== 'all' || periodNeedsRecords || Boolean(dateFrom || dateTo);
 
   useEffect(() => {
     // Snapshot KPIs land first. Full inventories are only for Entity / Company filters.
     if (!needsCatalog) {
       setCatalogRecords([]);
       setCatalogReady(false);
-      setRosterUsers([]);
       return;
     }
     if (loading || !applications.length || !backendMode) return;
     let cancelled = false;
-    if (company !== 'all') setCatalogReady(false);
-    const catalogApps = selectedAppId === 'all'
-      ? applications
-      : applications.filter((app) => dashboardAppKey(app) === selectedAppId);
     void (async () => {
       const batchSize = 3;
       const rows: AppRecordRow[] = [];
-      const users: DashboardRosterUser[] = [];
-      for (let i = 0; i < catalogApps.length; i += batchSize) {
+      for (let i = 0; i < applications.length; i += batchSize) {
         if (cancelled) return;
-        const batch = catalogApps.slice(i, i + batchSize);
+        const batch = applications.slice(i, i + batchSize);
         const part = await Promise.all(
           batch.map(async (app) => {
-            const environment = app.environment as 'production' | 'development';
             try {
-              const [inv, roster] = await Promise.all([
-                loadApplicationRecordInventory({
-                  applicationId: app.application_id,
-                  environment,
-                  skipCache: false,
-                }),
-                company === 'all'
-                  ? Promise.resolve([])
-                  : loadDashboardRosterUsers({ applicationId: app.application_id, environment }),
-              ]);
-              return {
-                rows: (inv.ok ? inv.items : []).map((row) => ({
-                  ...row,
-                  application_id: app.application_id,
-                })),
-                users: roster.map((user) => ({ ...user, application_id: app.application_id })),
-              };
+              const inv = await loadApplicationRecordInventory({
+                applicationId: app.application_id,
+                environment: app.environment as 'production' | 'development',
+                skipCache: false,
+              });
+              return (inv.ok ? inv.items : []).map((row) => ({
+                ...row,
+                application_id: app.application_id,
+              }));
             } catch {
-              return { rows: [] as AppRecordRow[], users: [] as DashboardRosterUser[] };
+              return [];
             }
           }),
         );
-        for (const item of part) {
-          rows.push(...item.rows);
-          users.push(...item.users);
-        }
+        rows.push(...part.flat());
       }
       if (!cancelled) {
         setCatalogRecords(rows);
-        setRosterUsers(users);
         setCatalogReady(true);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [applications, backendMode, company, loading, needsCatalog, selectedAppId]);
+  }, [applications, backendMode, loading, needsCatalog]);
 
   useEffect(() => {
     if (!applications.length) return;
 
     // Today with no entity/company: opened_today / closed_today on the overview payload.
-    if (period === 'daily' && entity === 'all' && company === 'all') {
+    if (period === 'daily' && entity === 'all') {
       setFilterLoading(false);
       setFilteredApplications(
         applications.map((app) => {
@@ -566,7 +532,7 @@ export default function DashboardPage() {
     }
 
     // Default FY + all companies: keep the overview snapshot. Any other filter needs records.
-    if (entity === 'all' && company === 'all' && !periodNeedsRecords && !dateFrom && !dateTo) {
+    if (entity === 'all' && !periodNeedsRecords && !dateFrom && !dateTo) {
       setFilteredApplications(null);
       setFilterLoading(false);
       return;
@@ -586,12 +552,6 @@ export default function DashboardPage() {
           total_items: 0,
           opened_today: 0,
           closed_today: 0,
-          ...(company !== 'all' ? {
-            total_users: 0,
-            sign_in_today: 0,
-            sign_in_rate_overall: 0,
-            sign_in_rate_today: 0,
-          } : {}),
         },
       })));
       return;
@@ -606,7 +566,6 @@ export default function DashboardPage() {
       );
       const filtered = filterAppRecords(mine, {
         entity,
-        company,
         dateFrom: resolvedDates.from,
         dateTo: resolvedDates.to,
         itsmCompanyMode: isItsm,
@@ -616,14 +575,6 @@ export default function DashboardPage() {
       const sum = summarizeAppRecords(filtered);
       const today = countTodayActivity(filtered, istTodayYmd());
       const idle = sum.total === 0;
-      const companyUsers = company === 'all'
-        ? null
-        : usersForDashboardCompany(
-          rosterUsers.filter((user) => user.application_id === app.application_id),
-          filtered,
-          company,
-          isItsm,
-        );
       return {
         ...app,
         metrics: {
@@ -634,28 +585,16 @@ export default function DashboardPage() {
           total_items: sum.total,
           opened_today: today.opened,
           closed_today: today.closed,
-          ...(companyUsers ? dashboardUserCardMetrics(companyUsers, idle) : {}),
+          ...(idle ? {
+            sign_in_today: 0,
+            sign_in_rate_overall: 0,
+            sign_in_rate_today: 0,
+          } : {}),
         },
       } satisfies DashboardApplication;
     });
     setFilteredApplications(scoped);
-  }, [applications, catalogReady, catalogRecords, period, resolvedDates, entity, company, rosterUsers]);
-
-  const companyOptions = useMemo(() => {
-    const source = selectedAppId === 'all'
-      ? catalogRecords
-      : catalogRecords.filter((row) => {
-        const app = applications.find((item) => item.application_id === row.application_id);
-        return app ? dashboardAppKey(app) === selectedAppId : false;
-      });
-    const rows = companyCountsFromRecords(source, { entity: 'all' });
-    const counts: Record<string, number> = {};
-    for (const r of rows) counts[r.id] = r.count;
-    return sortCompanyFilterOptions(ensureFilterOption(
-      buildRefexCompanyOptions(counts, { includeAll: true, allLabel: 'All companies', entity: 'all' }),
-      company,
-    ));
-  }, [applications, catalogRecords, company, selectedAppId]);
+  }, [applications, catalogReady, catalogRecords, period, resolvedDates, entity]);
 
   const displayApplications = (filteredApplications ?? applications).filter(
     (app) => !/vindview|lead tracker venwind/i.test(`${app.application_id || ''} ${app.application_name || ''}`),
@@ -684,10 +623,6 @@ export default function DashboardPage() {
       dateTo={dateTo}
       onDateFromChange={setDateFrom}
       onDateToChange={setDateTo}
-      company={company}
-      onCompanyChange={setCompany}
-      companyOptions={companyOptions}
-      companyLabel="Company"
       application={selectedAppId}
       onApplicationChange={(id) => {
         const next = id === 'all' ? 'all' : id;
@@ -705,7 +640,6 @@ export default function DashboardPage() {
         setPeriod('fy');
         setSelectedAppId('all');
         setEntity('all');
-        setCompany('all');
         setDateFrom('');
         setDateTo('');
         if (embed) {
