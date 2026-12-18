@@ -2,6 +2,7 @@
 export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'Procurement to Pay: the request column header is PR No.',
   'Lead Tracker: Refex, Extrovis, and Venwind each list their websites and the adoption users on those leads. The cards follow that choice.',
   'Lead Tracker: the User filter lists each person once when the same name has two Kissflow ids.',
   'Expense Management: the workflow stepper shows each Kissflow step, its status, the person, the time, the deadline, and a delegation note.',
