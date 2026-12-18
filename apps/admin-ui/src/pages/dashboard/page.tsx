@@ -44,6 +44,7 @@ import { displayDashCount, displayWhen } from '@/lib/dashboardEmpty';
 import { buildRefexCompanyOptions, sortCompanyFilterOptions } from '@/lib/refexCompanies';
 import { loadApplicationRecordInventory } from '@/services/appRecordsApi';
 import type { AppRecordRow } from '@/services/appRecordsApi';
+import { loadDashboardRosterUsers } from '@/services/appDashboardApi';
 import {
   companyCountsFromRecords,
   countTodayActivity,
@@ -51,6 +52,12 @@ import {
   filterAppRecords,
   summarizeAppRecords,
 } from '@/lib/appDashboardClientFilter';
+import {
+  dashboardAppKey,
+  dashboardUserCardMetrics,
+  usersForDashboardCompany,
+  type DashboardRosterUser,
+} from '@/lib/consolidatedDashboardFilter';
 
 const CARD_BORDER = 'rgba(226, 232, 240, 0.9)';
 
@@ -363,6 +370,7 @@ export default function DashboardPage() {
   const [filterLoading, setFilterLoading] = useState(false);
   const [catalogRecords, setCatalogRecords] = useState<AppRecordRow[]>([]);
   const [catalogReady, setCatalogReady] = useState(false);
+  const [rosterUsers, setRosterUsers] = useState<DashboardRosterUser[]>([]);
   const appsSectionRef = useRef<HTMLDivElement | null>(null);
   const dashCard = useMemo(() => {
     const raw = searchParams.get('card') || '';
@@ -464,51 +472,74 @@ export default function DashboardPage() {
   }, [load]);
 
   const periodNeedsRecords = period !== 'fy' && period !== 'all';
-  const needsCatalog = entity !== 'all' || company !== 'all' || periodNeedsRecords || Boolean(dateFrom || dateTo);
+  const needsCatalog = entity !== 'all'
+    || company !== 'all'
+    || selectedAppId !== 'all'
+    || periodNeedsRecords
+    || Boolean(dateFrom || dateTo);
 
   useEffect(() => {
     // Snapshot KPIs land first. Full inventories are only for Entity / Company filters.
     if (!needsCatalog) {
       setCatalogRecords([]);
       setCatalogReady(false);
+      setRosterUsers([]);
       return;
     }
     if (loading || !applications.length || !backendMode) return;
     let cancelled = false;
+    if (company !== 'all') setCatalogReady(false);
+    const catalogApps = selectedAppId === 'all'
+      ? applications
+      : applications.filter((app) => dashboardAppKey(app) === selectedAppId);
     void (async () => {
       const batchSize = 3;
       const rows: AppRecordRow[] = [];
-      for (let i = 0; i < applications.length; i += batchSize) {
+      const users: DashboardRosterUser[] = [];
+      for (let i = 0; i < catalogApps.length; i += batchSize) {
         if (cancelled) return;
-        const batch = applications.slice(i, i + batchSize);
+        const batch = catalogApps.slice(i, i + batchSize);
         const part = await Promise.all(
           batch.map(async (app) => {
+            const environment = app.environment as 'production' | 'development';
             try {
-              const inv = await loadApplicationRecordInventory({
-                applicationId: app.application_id,
-                environment: app.environment as 'production' | 'development',
-                skipCache: false,
-              });
-              return (inv.ok ? inv.items : []).map((row) => ({
-                ...row,
-                application_id: app.application_id,
-              }));
+              const [inv, roster] = await Promise.all([
+                loadApplicationRecordInventory({
+                  applicationId: app.application_id,
+                  environment,
+                  skipCache: false,
+                }),
+                company === 'all'
+                  ? Promise.resolve([])
+                  : loadDashboardRosterUsers({ applicationId: app.application_id, environment }),
+              ]);
+              return {
+                rows: (inv.ok ? inv.items : []).map((row) => ({
+                  ...row,
+                  application_id: app.application_id,
+                })),
+                users: roster.map((user) => ({ ...user, application_id: app.application_id })),
+              };
             } catch {
-              return [];
+              return { rows: [] as AppRecordRow[], users: [] as DashboardRosterUser[] };
             }
           }),
         );
-        rows.push(...part.flat());
+        for (const item of part) {
+          rows.push(...item.rows);
+          users.push(...item.users);
+        }
       }
       if (!cancelled) {
         setCatalogRecords(rows);
+        setRosterUsers(users);
         setCatalogReady(true);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [applications, backendMode, loading, needsCatalog]);
+  }, [applications, backendMode, company, loading, needsCatalog, selectedAppId]);
 
   useEffect(() => {
     if (!applications.length) return;
@@ -555,6 +586,12 @@ export default function DashboardPage() {
           total_items: 0,
           opened_today: 0,
           closed_today: 0,
+          ...(company !== 'all' ? {
+            total_users: 0,
+            sign_in_today: 0,
+            sign_in_rate_overall: 0,
+            sign_in_rate_today: 0,
+          } : {}),
         },
       })));
       return;
@@ -579,6 +616,14 @@ export default function DashboardPage() {
       const sum = summarizeAppRecords(filtered);
       const today = countTodayActivity(filtered, istTodayYmd());
       const idle = sum.total === 0;
+      const companyUsers = company === 'all'
+        ? null
+        : usersForDashboardCompany(
+          rosterUsers.filter((user) => user.application_id === app.application_id),
+          filtered,
+          company,
+          isItsm,
+        );
       return {
         ...app,
         metrics: {
@@ -589,26 +634,28 @@ export default function DashboardPage() {
           total_items: sum.total,
           opened_today: today.opened,
           closed_today: today.closed,
-          ...(idle ? {
-            sign_in_today: 0,
-            sign_in_rate_overall: 0,
-            sign_in_rate_today: 0,
-          } : {}),
+          ...(companyUsers ? dashboardUserCardMetrics(companyUsers, idle) : {}),
         },
       } satisfies DashboardApplication;
     });
     setFilteredApplications(scoped);
-  }, [applications, catalogReady, catalogRecords, period, resolvedDates, entity, company]);
+  }, [applications, catalogReady, catalogRecords, period, resolvedDates, entity, company, rosterUsers]);
 
   const companyOptions = useMemo(() => {
-    const rows = companyCountsFromRecords(catalogRecords, { entity: 'all' });
+    const source = selectedAppId === 'all'
+      ? catalogRecords
+      : catalogRecords.filter((row) => {
+        const app = applications.find((item) => item.application_id === row.application_id);
+        return app ? dashboardAppKey(app) === selectedAppId : false;
+      });
+    const rows = companyCountsFromRecords(source, { entity: 'all' });
     const counts: Record<string, number> = {};
     for (const r of rows) counts[r.id] = r.count;
     return sortCompanyFilterOptions(ensureFilterOption(
       buildRefexCompanyOptions(counts, { includeAll: true, allLabel: 'All companies', entity: 'all' }),
       company,
     ));
-  }, [catalogRecords, company]);
+  }, [applications, catalogRecords, company, selectedAppId]);
 
   const displayApplications = (filteredApplications ?? applications).filter(
     (app) => !/vindview|lead tracker venwind/i.test(`${app.application_id || ''} ${app.application_name || ''}`),
@@ -618,7 +665,7 @@ export default function DashboardPage() {
     () => [
       { id: 'all', label: 'All apps' },
       ...displayApplications.map((a) => ({
-        id: `${a.environment}-${a.application_id}`,
+        id: dashboardAppKey(a),
         label: a.application_name,
       })),
     ],
@@ -671,7 +718,7 @@ export default function DashboardPage() {
   const filteredApps = useMemo(() => {
     const list = selectedAppId === 'all'
       ? displayApplications
-      : displayApplications.filter((a) => `${a.environment}-${a.application_id}` === selectedAppId);
+      : displayApplications.filter((a) => dashboardAppKey(a) === selectedAppId);
     if (!dashCard) return list;
     const metricOf = (app: DashboardApplication): number => {
       const m = app.metrics;
