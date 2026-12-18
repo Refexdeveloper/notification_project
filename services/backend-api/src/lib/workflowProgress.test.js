@@ -171,3 +171,73 @@ test('expense REFEX branch keeps each step, skip, deadline, and delegation', () 
   assert.deepEqual(timeline.workflow[4].assignees, ['Manikandan T']);
   assert.equal(timeline.workflow[4].status, 'Not started');
 });
+
+test('expense RMC branch under REFEX keeps each person and status', () => {
+  const timeline = timelineFromProgress({
+    Steps: [
+      {
+        Name: 'Start',
+        NodeType: 'StartEvent',
+        _status: 'Completed',
+        ActedBy: [{ Name: 'Yogesh Ashok Kashid' }],
+        ActedAt: '2026-12-18T08:05:00Z',
+      },
+      {
+        Name: 'REFEX',
+        NodeType: 'Parallel',
+        _status: 'InProgress',
+        Process: [
+          {
+            Name: 'RMC',
+            NodeType: 'Parallel',
+            _status: 'InProgress',
+            Steps: [
+              {
+                Name: 'L1 Manager',
+                NodeType: 'UserTask',
+                _status: 'InProgress',
+                AssignedTo: [{ Name: 'Sachin Jare' }],
+              },
+              {
+                Name: 'Finance Checker',
+                NodeType: 'UserTask',
+                _status: 'NotStarted',
+                AssignedTo: [{ Name: 'Ranjani Natarajan' }],
+              },
+              {
+                Name: 'Finance Validation',
+                NodeType: 'UserTask',
+                _status: 'NotStarted',
+                AssignedTo: [{ Name: 'Lalitha U' }],
+              },
+              {
+                Name: 'Treasury Manager',
+                NodeType: 'UserTask',
+                _status: 'NotStarted',
+                AssignedTo: [{ Name: 'Tapas Das' }],
+              },
+              {
+                Name: 'Treasury Executive',
+                NodeType: 'UserTask',
+                _status: 'NotStarted',
+                AssignedTo: [{ Name: 'Surya M' }],
+              },
+            ],
+          },
+        ],
+      },
+      { Name: 'Completed', NodeType: 'EndEvent', _status: 'NotStarted' },
+    ],
+  });
+
+  assert.deepEqual(timeline.workflow.map((step) => [step.name, step.status, step.assignee]), [
+    ['Start', 'Completed', 'Yogesh Ashok Kashid'],
+    ['L1 Manager', 'In progress', 'Sachin Jare'],
+    ['Finance Checker', 'Not started', 'Ranjani Natarajan'],
+    ['Finance Validation', 'Not started', 'Lalitha U'],
+    ['Treasury Manager', 'Not started', 'Tapas Das'],
+    ['Treasury Executive', 'Not started', 'Surya M'],
+    ['Completed', 'Not started', ''],
+  ]);
+  assert.equal(timeline.workflow[0].at, '2026-12-18T08:05:00.000Z');
+});

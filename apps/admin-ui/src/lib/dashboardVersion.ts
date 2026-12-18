@@ -2,6 +2,7 @@
 export const DASHBOARD_VERSION = '2026.11.27-workspace-adoption-overall';
 
 export const DASHBOARD_VERSION_NOTES = [
+  'Expense Management: the workflow stepper follows the active company branch, such as RMC, and shows each step, its status, and the person.',
   'Overview dashboard: the Company filter is removed. Application still changes the cards below.',
   'Procurement to Pay: the request column header is PR No.',
   'Lead Tracker: Refex, Extrovis, and Venwind each list their websites and the adoption users on those leads. The cards follow that choice.',
