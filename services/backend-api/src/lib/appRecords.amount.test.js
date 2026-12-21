@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { pickAmountFromRaw, buildLiveRecordRows, serializeRecordItem, overlayTravelPlacesFromItems, travelPlaceFieldsFromRaw, travelDetailFieldsFromRaw, emsDetailFieldsFromRaw, emsSplitsFromRaw, normalizeTravelExpenseAmounts } = require('./appRecords');
+const { pickAmountFromRaw, buildLiveRecordRows, serializeRecordItem, overlayTravelPlacesFromItems, travelPlaceFieldsFromRaw, travelDetailFieldsFromRaw, emsDetailFieldsFromRaw, emsSplitsFromRaw, normalizeTravelExpenseAmounts, stampTravelRaisedAmounts } = require('./appRecords');
 
 test('solar request id uses the claim number instead of the numeric sequence', () => {
   const rows = buildLiveRecordRows([{
@@ -205,6 +205,18 @@ test('travel expense raised amount uses Total_Raise when Total_Raised_Amount is 
     'Expense_and_Travel_Management_A00',
   );
   assert.equal(filled[0].raised_amount, 10825.81);
+
+  const stamped = stampTravelRaisedAmounts(
+    [
+      { id: 'PkEkc5FChkBC', process_id: 'Travel expense' },
+      { id: 'keep', process_id: 'Travel expense', raised_amount: 125 },
+      { id: 'trip', process_id: 'Travel request' },
+    ],
+    new Map([['PkEkc5FChkBC', 10825.81], ['keep', 999], ['trip', 500]]),
+  );
+  assert.equal(stamped[0].raised_amount, 10825.81);
+  assert.equal(stamped[1].raised_amount, 125);
+  assert.equal(stamped[2].raised_amount, undefined);
 });
 
 test('round trip and multi city read Boarding / Destination_1 place fields', () => {

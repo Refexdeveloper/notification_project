@@ -1752,6 +1752,156 @@ function stampLeadRowsWithDeadlines(records, byId) {
   });
 }
 
+function travelExpenseMissingRaised(row) {
+  if (!row) return false;
+  const process = String(row.process_id || row.subject || '');
+  if (travelProcessTitle(process) !== 'Travel expense' && !/expense/i.test(process)) return false;
+  return !(Number(row.raised_amount) > 0);
+}
+
+function stampTravelRaisedAmounts(records, byId) {
+  if (!byId?.size) return records || [];
+  return (records || []).map((rec) => {
+    if (!travelExpenseMissingRaised(rec)) return rec;
+    const raised = byId.get(String(rec.id || rec.instance_id || ''));
+    if (!(Number(raised) > 0)) return rec;
+    return { ...rec, raised_amount: Number(raised) };
+  });
+}
+
+/** Snapshot items keep Kissflow Total Raise even when the cached row does not. */
+async function overlayTravelRaisedAmountFromDb(pool, environment, applicationId, records) {
+  if (!isTravelApp(applicationId) || !records?.length) return records || [];
+  const needIds = [...new Set(
+    records
+      .filter(travelExpenseMissingRaised)
+      .map((row) => String(row.id || row.instance_id || ''))
+      .filter(Boolean),
+  )];
+  if (!needIds.length) return records;
+  try {
+    const latest = latestRunsCte({ environmentParam: '$1', applicationIdParam: '$2', alias: 'latest' });
+    const { rows } = await pool.query(
+      `WITH ${latest}
+       SELECT
+         i.instance_id,
+         i.source_payload->>'Total_Raise' AS total_raise,
+         i.source_payload->'Total_Raise'->>'v' AS total_raise_v,
+         i.source_payload->>'Total_Raised_Amount' AS total_raised_amount,
+         i.source_payload->'Total_Raised_Amount'->>'v' AS total_raised_amount_v
+       FROM engagement_reporting.item i
+       JOIN latest l
+         ON i.snapshot_run_id = l.snapshot_run_id
+        AND i.process_id = l.process_id
+       WHERE i.instance_id = ANY($3::text[])`,
+      [environment, applicationId, needIds],
+    );
+    const byId = new Map();
+    for (const row of rows || []) {
+      const id = String(row.instance_id || '').trim();
+      const raised = pickFirstPositiveAmount({
+        Total_Raise: row.total_raise || row.total_raise_v,
+        Total_Raised_Amount: row.total_raised_amount || row.total_raised_amount_v,
+      }, EMS_RAISED_KEYS);
+      if (id && raised > 0) byId.set(id, raised);
+    }
+    return stampTravelRaisedAmounts(records, byId);
+  } catch {
+    return records;
+  }
+}
+
+const travelRaisedRefreshAt = new Map();
+const travelRaisedRefreshInflight = new Map();
+const TRAVEL_RAISED_REFRESH_COOLDOWN_MS = 10 * 60 * 1000;
+
+async function pullTravelRaisedAmounts(pool, environment, applicationId) {
+  const appResult = await pool.query(
+    `SELECT a.source_payload, acc.kissflow_account_id AS account_kissflow_id
+     FROM engagement_reporting.application a
+     LEFT JOIN engagement_reporting.account acc
+       ON acc.account_id = NULLIF(a.source_payload->>'account_id', '')::uuid
+     WHERE a.environment = $1 AND a.application_id = $2 AND a.is_current = true
+     LIMIT 1`,
+    [environment, applicationId],
+  );
+  const appRow = appResult.rows[0];
+  if (!appRow) return new Map();
+  const payload = appRow.source_payload || {};
+  const accountId = payload.kissflow_account_id
+    || appRow.account_kissflow_id
+    || (environment === 'production' ? 'AcCMptlq60zH' : null);
+  if (!accountId) return new Map();
+  const processResult = await pool.query(
+    `SELECT process_id FROM engagement_reporting.process
+     WHERE environment = $1 AND application_id = $2 AND is_current = true`,
+    [environment, applicationId],
+  );
+  const processIds = mergeProcessIds(
+    applicationId,
+    processResult.rows.map((row) => row.process_id).filter(Boolean),
+  ).filter((processId) => /expense/i.test(processId) && !/travel_management/i.test(processId));
+  if (!processIds.length) return new Map();
+  const credentials = await resolveKissflowCredentials(environment);
+  const byId = new Map();
+  for (const processId of processIds) {
+    const items = await fetchAllProcessItems({ environment, accountId, processId, credentials });
+    for (const raw of items || []) {
+      const id = pickString(raw, ['_id', 'Id', 'id']);
+      const raised = travelDetailFieldsFromRaw(raw, '').raised_amount;
+      if (id && raised > 0) byId.set(id, raised);
+    }
+  }
+  if (!byId.size) return byId;
+  try {
+    const prev = await loadApplicationEngagementCache(pool, environment, applicationId);
+    if (Array.isArray(prev?.records) && prev.records.length) {
+      await saveEngagementCache(pool, {
+        environment,
+        applicationId,
+        payload: {
+          fetched_at: prev.fetched_at,
+          snapshot_at: prev.snapshot_at || prev.fetched_at,
+          data_source: prev.data_source || 'live',
+          items: prev.items || [],
+          totals: prev.totals || {},
+          records: stampTravelRaisedAmounts(prev.records, byId),
+        },
+      });
+    }
+  } catch {
+    /* the response can still carry Total Raise for this request */
+  }
+  return byId;
+}
+
+/** Newer travel expense rows can sit only on the cache, without Total Raise. */
+async function refreshTravelRaisedAmountFromKissflow(pool, environment, applicationId, records) {
+  if (!isTravelApp(applicationId) || !records?.length) return records || [];
+  const missing = records.filter(travelExpenseMissingRaised).length;
+  if (!missing) return records;
+  const key = `${environment}:${applicationId}`;
+  const last = travelRaisedRefreshAt.get(key) || 0;
+  if (Date.now() - last < TRAVEL_RAISED_REFRESH_COOLDOWN_MS && !travelRaisedRefreshInflight.has(key)) {
+    return records;
+  }
+  if (!travelRaisedRefreshInflight.has(key)) {
+    travelRaisedRefreshInflight.set(key, pullTravelRaisedAmounts(pool, environment, applicationId));
+  }
+  let byId = new Map();
+  let failed = false;
+  try {
+    byId = await travelRaisedRefreshInflight.get(key);
+  } catch {
+    failed = true;
+    byId = new Map();
+  } finally {
+    travelRaisedRefreshInflight.delete(key);
+  }
+  if (!failed) travelRaisedRefreshAt.set(key, Date.now());
+  return stampTravelRaisedAmounts(records, byId);
+}
+
 const leadDeadlineRefreshAt = new Map();
 const leadDeadlineRefreshInflight = new Map();
 const LEAD_DEADLINE_REFRESH_COOLDOWN_MS = 10 * 60 * 1000;
@@ -3652,6 +3802,8 @@ async function loadKissflowRecords(pool, {
         { skipAssigneeStamp: itsm || isEmsApp(applicationId) },
       );
       all = await overlayTravelDetailsFromDb(pool, environment, applicationId, all);
+      all = await overlayTravelRaisedAmountFromDb(pool, environment, applicationId, all);
+      all = await refreshTravelRaisedAmountFromKissflow(pool, environment, applicationId, all);
       all = await overlayEmsCompaniesFromDb(pool, environment, applicationId, all);
       all = await overlayTravelDocumentIds(pool, environment, applicationId, all);
       all = await overlayPmExpectedAtFromDb(pool, environment, applicationId, all);
@@ -4491,6 +4643,7 @@ module.exports = {
   loadP2pRecords,
   buildLiveRecordRows,
   stampLeadRowsWithDeadlines,
+  stampTravelRaisedAmounts,
   serializeRecordItem,
   travelPlaceFieldsFromRaw,
   travelDetailFieldsFromRaw,
