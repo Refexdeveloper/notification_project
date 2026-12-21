@@ -111,7 +111,13 @@ describe('workflow trail', () => {
         { name: 'Start', assignees: ['Chinna A'], status: 'Completed', state: 'done', at: '2026-12-10T06:45:00Z' },
         { name: 'HO Confirmation', assignees: ['Jones T'], status: 'Completed', state: 'done', at: '2026-12-10T09:35:00Z' },
         { name: 'Finance Validation', assignees: ['Finance Team', 'Santhana Bharani'], status: 'In progress', state: 'current' },
-        { name: 'Finance Processing', assignees: ['Finance Team'], status: 'Not started', state: 'upcoming' },
+        {
+          name: 'Finance Processing',
+          assignees: ['Finance Team'],
+          people: [{ name: 'Finance Team' }],
+          status: 'Not started',
+          state: 'upcoming',
+        },
       ],
       [],
       [],
@@ -126,6 +132,7 @@ describe('workflow trail', () => {
     expect(trail[2].assignees).toEqual(['Finance Team', 'Santhana Bharani']);
     expect(trail[2].at).toBeUndefined();
     expect(trail[3]).toMatchObject({ status: 'Not started', assignee: 'Finance Team', assignees: ['Finance Team'] });
+    expect(trail[3].people?.map((person) => person.name)).toEqual(['Finance Team']);
   });
 
   it('keeps the in-progress deadline and counts hours remaining', () => {

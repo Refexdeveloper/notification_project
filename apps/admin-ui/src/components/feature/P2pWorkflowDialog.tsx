@@ -32,7 +32,7 @@ function detailFields(row: AppRecordRow): Array<{ label: string; value: string; 
   const status = p2pStatusLabel(row);
   const amount = row.amount == null || row.amount === '' ? '—' : formatInr(Number(row.amount));
   return [
-    { label: 'Doc ID', value: fieldValue(row.request_id || p2pDocumentId(row)) },
+    { label: 'PR No.', value: fieldValue(row.request_id || p2pDocumentId(row)) },
     { label: 'Type', value: fieldValue(row.subject) },
     { label: 'Requester', value: fieldValue(row.requested_by) },
     { label: 'Status', value: status, pill: status !== '—' },

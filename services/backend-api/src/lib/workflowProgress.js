@@ -278,12 +278,16 @@ function kissflowInstanceId(value) {
 function branchInstanceTargets(progress, parentId) {
   const found = [];
   const seen = new Set();
-  function consider(id, processId) {
+  function consider(id, processId, status) {
     const instanceId = kissflowInstanceId(id);
     const process = String(processId || '').trim();
     if (!instanceId || instanceId === parentId || seen.has(instanceId)) return;
     seen.add(instanceId);
-    found.push({ instanceId, processId: /^[A-Za-z0-9_]+$/.test(process) ? process : '' });
+    found.push({
+      instanceId,
+      processId: /^[A-Za-z0-9_]+$/.test(process) ? process : '',
+      status: String(status || ''),
+    });
   }
   function visit(node, depth) {
     if (depth > 8 || !node || typeof node !== 'object') return;
@@ -294,15 +298,20 @@ function branchInstanceTargets(progress, parentId) {
     const nodeType = String(node.NodeType || node.Type || '');
     if (isBranchContainer(nodeType)) {
       const processId = node._model_id || node.ModelId || node.ProcessId || node.process_id || '';
-      consider(node._instance_id, processId);
-      consider(node.InstanceId, processId);
-      consider(node.ChildInstanceId, processId);
-      consider(node.ProcessInstanceId, processId);
+      const status = node._status || node.Status || node.status || '';
+      consider(node._instance_id, processId, status);
+      consider(node.InstanceId, processId, status);
+      consider(node.ChildInstanceId, processId, status);
+      consider(node.ProcessInstanceId, processId, status);
       const process = node.Process || node.process || node.ProcessInstance || node.processInstance;
       const list = Array.isArray(process) ? process : (process && typeof process === 'object' ? [process] : []);
       for (const item of list) {
         if (!item || typeof item !== 'object' || item.Steps || item.steps) continue;
-        consider(item._id || item._instance_id || item.InstanceId, item._model_id || item.ProcessId || processId);
+        consider(
+          item._id || item._instance_id || item.InstanceId,
+          item._model_id || item.ProcessId || processId,
+          item._status || item.Status || status,
+        );
       }
     }
     for (const [key, value] of Object.entries(node)) {
@@ -311,18 +320,39 @@ function branchInstanceTargets(progress, parentId) {
     }
   }
   visit(progress, 0);
+  const rank = (status) => {
+    const token = String(status || '').toLowerCase().replace(/[\s_-]+/g, '');
+    if (token.includes('progress') || token === 'waiting' || token === 'open') return 0;
+    if (token.includes('complete') || token.includes('skip')) return 2;
+    return 1;
+  };
+  found.sort((a, b) => rank(a.status) - rank(b.status));
   return found;
 }
 
+function stepStrength(step) {
+  if (step?.state === 'current') return 3;
+  if (step?.state === 'done') return 2;
+  if (step?.state === 'upcoming') return 1;
+  return 0;
+}
+
 function mergeBranchTimeline(parent, child) {
-  const existing = new Set((parent.workflow || []).map((step) => String(step.name || '').toLowerCase()));
-  const extra = (child.workflow || []).filter((step) => {
+  const workflow = (parent.workflow || []).slice();
+  const index = new Map(workflow.map((step, at) => [String(step.name || '').toLowerCase(), at]));
+  const extra = [];
+  for (const step of child.workflow || []) {
     const name = String(step.name || '').toLowerCase();
-    return name && name !== 'start' && !existing.has(name);
-  });
-  if (!extra.length) return parent;
-  const endAt = (parent.workflow || []).findIndex((step) => /^(completed|end)$/i.test(String(step.name || '')));
-  const workflow = parent.workflow.slice();
+    if (!name || name === 'start') continue;
+    if (!index.has(name)) {
+      extra.push(step);
+      continue;
+    }
+    const at = index.get(name);
+    if (stepStrength(step) > stepStrength(workflow[at])) workflow[at] = step;
+  }
+  if (!extra.length) return { workflow, events: parent.events || [] };
+  const endAt = workflow.findIndex((step) => /^(completed|end)$/i.test(String(step.name || '')));
   if (endAt >= 0) workflow.splice(endAt, 0, ...extra);
   else workflow.push(...extra);
   return { workflow, events: parent.events || [] };
@@ -340,17 +370,47 @@ async function loadRecordWorkflowTimeline({ environment, instanceId, processId }
     credentials,
     urlPath: `/process/2/${encodeURIComponent(account)}/${encodeURIComponent(process)}/${encodeURIComponent(instance)}/progress`,
   });
+  return followBranchProgress({
+    environment,
+    credentials,
+    account,
+    processId: process,
+    instanceId: instance,
+    data,
+    depth: 0,
+  });
+}
+
+async function followBranchProgress({
+  environment,
+  credentials,
+  account,
+  processId,
+  instanceId,
+  data,
+  depth,
+}) {
   let timeline = timelineFromProgress(data);
-  const targets = branchInstanceTargets(data, instance).slice(0, 3);
+  if (depth >= 2) return timeline;
+  const targets = branchInstanceTargets(data, instanceId).slice(0, 4);
   for (const target of targets) {
-    const childProcess = target.processId || process;
+    const childProcess = target.processId || processId;
     try {
       const child = await kissflowGetUrl({
         environment,
         credentials,
         urlPath: `/process/2/${encodeURIComponent(account)}/${encodeURIComponent(childProcess)}/${encodeURIComponent(target.instanceId)}/progress`,
       });
-      timeline = mergeBranchTimeline(timeline, timelineFromProgress(child.data));
+      const nested = await followBranchProgress({
+        environment,
+        credentials,
+        account,
+        processId: childProcess,
+        instanceId: target.instanceId,
+        data: child.data,
+        depth: depth + 1,
+      });
+      timeline = mergeBranchTimeline(timeline, nested);
     } catch {
       // A parallel branch with no separate progress payload still keeps the parent steps.
     }

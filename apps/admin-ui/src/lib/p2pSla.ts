@@ -4,7 +4,7 @@ import { p2pNumericId } from '@/lib/p2pWorkflow';
 
 /** Procurement to Pay — SLA from PO expected delivery / PR required date → expected_at. */
 export const P2P_DASH_COLUMNS: AppRecordColumn[] = [
-  { id: 'request_id', label: 'Doc ID' },
+  { id: 'request_id', label: 'PR No.' },
   { id: 'subject', label: 'Type' },
   { id: 'requested_by', label: 'Requester' },
   { id: 'status', label: 'Status' },

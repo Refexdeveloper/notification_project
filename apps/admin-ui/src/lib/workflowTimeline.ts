@@ -219,9 +219,9 @@ function toTrailStep(
   const assignees = state === 'skipped'
     ? []
     : (listed.length ? listed : uniqueNames([fromEvent.actor, assigneeHint]));
-  const people = state === 'current'
-    ? peopleHint.filter((person) => person.name.trim())
-    : [];
+  const people = state === 'skipped'
+    ? []
+    : peopleHint.filter((person) => person.name.trim());
   const deadline = state === 'current' ? deadlineHint.trim() : '';
   const note = state === 'skipped' ? '' : noteHint.trim();
   return {

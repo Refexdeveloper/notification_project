@@ -853,6 +853,44 @@ export function leadWebsiteMatchesEntity(website: string, entity: string): boole
   return companyBelongsToEntity(label, entityFilter);
 }
 
+/** Lead counts for Refex, Extrovis, and Venwind from the website, not the stored entity text. */
+export function leadEntityCounts(
+  items: AppRecordRow[],
+): Array<{ id: 'refex' | 'extrovis' | 'venwind'; label: string; count: number }> {
+  return (['refex', 'extrovis', 'venwind'] as const).map((id) => ({
+    id,
+    label: id === 'refex' ? 'Refex' : id === 'extrovis' ? 'Extrovis' : 'Venwind',
+    count: (items || []).filter((row) => leadWebsiteMatchesEntity(leadWebsiteLabel(row), id)).length,
+  }));
+}
+
+/** Adoption users who requested or are assigned a lead in the current entity and website. */
+export function leadUsersOnRecords<T extends {
+  user_id?: string | null;
+  user_name?: string | null;
+  email?: string | null;
+}>(users: T[], records: AppRecordRow[]): T[] {
+  const keys = new Set<string>();
+  for (const row of records || []) {
+    for (const value of [row.assignee_id, row.assigned_to, row.requested_by, row.assignee_email]) {
+      const raw = String(value || '').trim().toLowerCase();
+      if (raw) keys.add(`id:${raw}`);
+      const name = personDedupeKey(String(value || ''));
+      if (name.length >= 3) keys.add(`name:${name}`);
+    }
+  }
+  return (users || []).filter((user) => {
+    const id = String(user.user_id || '').trim().toLowerCase();
+    const email = String(user.email || '').trim().toLowerCase();
+    const name = personDedupeKey(user.user_name);
+    return Boolean(
+      (id && keys.has(`id:${id}`))
+      || (email && keys.has(`id:${email}`))
+      || (name.length >= 3 && keys.has(`name:${name}`)),
+    );
+  });
+}
+
 export function recordMatchesLeadWebsite(row: AppRecordRow, filter: string): boolean {
   const want = String(filter || 'all').trim().toLowerCase();
   if (!want || want === 'all') return true;
