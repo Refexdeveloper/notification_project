@@ -81,7 +81,7 @@ async function readGcpSecret(secretName) {
 
 /**
  * Resolve Kissflow credentials for pipeline/API calls.
- * Priority: env vars > apps/admin-ui/.env.local > GCP Secret Manager
+ * Priority: PostgreSQL UI-saved keys > env vars > apps/admin-ui/.env.local > GCP Secret Manager
  */
 async function resolveKissflowCredentials(environment) {
   const env = normalizeEnvironment(environment);
@@ -91,6 +91,36 @@ async function resolveKissflowCredentials(environment) {
   let accountId = process.env.KISSFLOW_ACCOUNT_ID || '';
   let keyId = process.env.KISSFLOW_KEY || process.env.KISSFLOW_ACCESS_KEY_ID || '';
   let secret = process.env.KISSFLOW_SECRET || process.env.KISSFLOW_ACCESS_KEY_SECRET || '';
+  let storedSubdomain = '';
+
+  try {
+    const { getPool, isDatabaseConfigured } = require('./db');
+    if (isDatabaseConfigured()) {
+      const { rows } = await getPool().query(
+        `SELECT kissflow_account_id, subdomain, access_key_id, access_key_secret
+           FROM engagement_reporting.kissflow_api_credential
+          WHERE environment = $1
+          LIMIT 1`,
+        [env],
+      );
+      const stored = rows[0];
+      if (stored?.access_key_id && stored?.access_key_secret) {
+        return {
+          accountId: stored.kissflow_account_id || accountId || (isProd ? 'AcCMptlq60zH' : 'AcCMptp3yqcn'),
+          keyId: stored.access_key_id,
+          secret: stored.access_key_secret,
+          subdomain: stored.subdomain || (isProd ? 'refexgroup' : 'development-refexgroup'),
+          baseUrl: process.env.KISSFLOW_BASE_URL || `https://${stored.subdomain || (isProd ? 'refexgroup' : 'development-refexgroup')}.kissflow.com`,
+        };
+      }
+      if (stored) {
+        accountId = accountId || stored.kissflow_account_id || '';
+        storedSubdomain = stored.subdomain || '';
+      }
+    }
+  } catch {
+    /* credential table may be missing in a fresh local database */
+  }
 
   if (isProd) {
     accountId =
@@ -109,38 +139,6 @@ async function resolveKissflowCredentials(environment) {
   }
 
   if (!keyId || !secret) {
-    try {
-      const { getPool, isDatabaseConfigured } = require('./db');
-      if (isDatabaseConfigured()) {
-        const { rows } = await getPool().query(
-          `SELECT kissflow_account_id, subdomain, access_key_id, access_key_secret
-             FROM engagement_reporting.kissflow_api_credential
-            WHERE environment = $1
-            LIMIT 1`,
-          [env],
-        );
-        const stored = rows[0];
-        if (stored) {
-          accountId = accountId || stored.kissflow_account_id || '';
-          keyId = keyId || stored.access_key_id || '';
-          secret = secret || stored.access_key_secret || '';
-          if (!process.env.KISSFLOW_SUBDOMAIN && stored.subdomain) {
-            return {
-              accountId,
-              keyId,
-              secret,
-              subdomain: stored.subdomain,
-              baseUrl: process.env.KISSFLOW_BASE_URL || `https://${stored.subdomain}.kissflow.com`,
-            };
-          }
-        }
-      }
-    } catch {
-      /* credential table may be missing in a fresh local database */
-    }
-  }
-
-  if (!keyId || !secret) {
     keyId =
       keyId ||
       (await readGcpSecret('engagement-report-kissflow-key-id')) ||
@@ -153,6 +151,7 @@ async function resolveKissflowCredentials(environment) {
 
   const subdomain =
     process.env.KISSFLOW_SUBDOMAIN ||
+    storedSubdomain ||
     (isProd ? 'refexgroup' : 'development-refexgroup');
 
   return {

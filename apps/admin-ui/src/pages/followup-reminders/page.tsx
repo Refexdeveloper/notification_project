@@ -13,6 +13,10 @@ import {
 } from '@/services/applicationsApi';
 import { syncFieldsOnBackend } from '@/services/fieldsApi';
 import {
+  loadKissflowCredentialsFromBackend,
+  saveKissflowCredentialsToBackend,
+} from '@/services/kissflowCredentialsApi';
+import {
   loadFollowupConfig,
   loadFollowupFields,
   loadFollowupHistory,
@@ -140,6 +144,12 @@ export default function FollowupRemindersPage() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [mockPreview, setMockPreview] = useState<{ to: string; subject: string; html: string } | null>(null);
+  const [accessKeyId, setAccessKeyId] = useState('');
+  const [accessKeySecret, setAccessKeySecret] = useState('');
+  const [accountId, setAccountId] = useState('');
+  const [subdomain, setSubdomain] = useState('');
+  const [credsConfigured, setCredsConfigured] = useState(false);
+  const [savingCreds, setSavingCreds] = useState(false);
 
   const selectedApp = useMemo(
     () => apps.find((app) => app.id === selectedId) || null,
@@ -210,6 +220,15 @@ export default function FollowupRemindersPage() {
       setError('');
       setMessage('');
       try {
+        const environment = selectedApp.environment === 'Development' ? 'Development' : 'Production';
+        const stored = await loadKissflowCredentialsFromBackend(environment);
+        if (!cancelled && stored) {
+          setAccessKeyId(stored.access_key_id || selectedApp.accessKeyId || '');
+          setAccessKeySecret('');
+          setAccountId(stored.kissflow_account_id || selectedApp.accountId || '');
+          setSubdomain(stored.subdomain || selectedApp.subdomain || '');
+          setCredsConfigured(Boolean(stored.configured && stored.access_key_id));
+        }
         await refresh(selectedApp);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Could not load reminders');
@@ -262,6 +281,39 @@ export default function FollowupRemindersPage() {
     if (!selectedApp || !config) return;
     setError('');
     await refresh(selectedApp, config);
+  };
+
+  const handleSaveCreds = async () => {
+    if (!selectedApp) return;
+    const keyId = accessKeyId.trim();
+    const secret = accessKeySecret.trim();
+    if (!keyId) {
+      setError('Access Key ID is required.');
+      return;
+    }
+    if (!secret && !credsConfigured) {
+      setError('Access Key Secret is required.');
+      return;
+    }
+    setSavingCreds(true);
+    setError('');
+    setMessage('');
+    const environment = selectedApp.environment === 'Development' ? 'Development' : 'Production';
+    const result = await saveKissflowCredentialsToBackend({
+      environment,
+      accountId: accountId.trim() || selectedApp.accountId,
+      subdomain: subdomain.trim() || selectedApp.subdomain,
+      accessKeyId: keyId,
+      accessKeySecret: secret,
+    });
+    setSavingCreds(false);
+    if (!result.ok) {
+      setError(result.error || 'Could not save Access Key ID and Secret');
+      return;
+    }
+    setAccessKeySecret('');
+    setCredsConfigured(true);
+    setMessage('Access Key ID and Secret saved. Sync RGML leads to load the latest follow-ups.');
   };
 
   const handleLeadSync = async () => {
@@ -422,6 +474,42 @@ export default function FollowupRemindersPage() {
 
         {error ? <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p> : null}
         {message ? <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{message}</p> : null}
+
+        <GlassCard className="p-4 space-y-4">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-800">API authentication</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Used as X-Access-Key-Id / X-Access-Key-Secret when loading RGML leads from Kissflow.
+              {credsConfigured ? ' Keys are saved. Leave the secret blank to keep the current value.' : ''}
+            </p>
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            <Input
+              label="Access Key ID"
+              value={accessKeyId}
+              disabled={!isAdmin}
+              autoComplete="off"
+              placeholder="X-Access-Key-Id"
+              className="font-mono text-xs"
+              onChange={(event) => setAccessKeyId(event.target.value)}
+            />
+            <Input
+              label="Access Key Secret"
+              type="password"
+              value={accessKeySecret}
+              disabled={!isAdmin}
+              autoComplete="new-password"
+              placeholder={credsConfigured ? '••••••••  (leave blank to keep)' : 'X-Access-Key-Secret'}
+              className="font-mono text-xs"
+              onChange={(event) => setAccessKeySecret(event.target.value)}
+            />
+          </div>
+          <div>
+            <Button variant="secondary" loading={savingCreds} onClick={handleSaveCreds} disabled={!selectedApp || !isAdmin}>
+              Save API keys
+            </Button>
+          </div>
+        </GlassCard>
 
         <GlassCard className="p-4 space-y-4">
           <div className="grid gap-4 md:grid-cols-2">

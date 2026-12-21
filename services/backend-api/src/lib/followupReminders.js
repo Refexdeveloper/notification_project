@@ -834,7 +834,7 @@ async function syncRgmlLeads(environment, applicationId, processId) {
   liveLeadCache.delete(cacheKey);
   const live = await fetchLiveLeadRecords(environment, applicationId, pid);
   if (!live) {
-    const err = new Error('Kissflow credentials are missing. Save the Access Key ID and Secret on Access.');
+    const err = new Error('Kissflow credentials are missing. Save the Access Key ID and Secret on Follow-up reminders.');
     err.code = 'KISSFLOW_CREDENTIALS_MISSING';
     throw err;
   }
