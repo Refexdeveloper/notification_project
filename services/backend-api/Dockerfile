@@ -7,6 +7,7 @@ RUN npm install --omit=dev
 
 COPY services/backend-api/src ./src
 COPY db/seeds ./db/seeds
+COPY db/migrations ./db/migrations
 
 ENV NODE_ENV=production
 ENV PORT=8080

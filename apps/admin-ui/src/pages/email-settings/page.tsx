@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Copy, KeyRound, Mail, RefreshCw, ShieldAlert } from 'lucide-react';
+import { CheckCircle2, Copy, Database, KeyRound, Mail, RefreshCw, ShieldAlert } from 'lucide-react';
 import Layout from '@/components/feature/Layout';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -12,6 +12,11 @@ import {
   updateSmtpSettings,
   type SmtpSettings,
 } from '@/services/emailSettingsApi';
+import {
+  loadMigrationStatus,
+  runPendingMigrations,
+  type MigrationStatus,
+} from '@/services/migrationsApi';
 import { refreshDashboardLive } from '@/services/dashboardApi';
 import {
   loadApplicationsFromBackend,
@@ -38,6 +43,9 @@ export default function EmailSettingsPage() {
   const [refreshingAppId, setRefreshingAppId] = useState('');
   const [embedDrafts, setEmbedDrafts] = useState<Record<string, string>>({});
   const [savingEmbedId, setSavingEmbedId] = useState('');
+  const [migrationStatus, setMigrationStatus] = useState<MigrationStatus | null>(null);
+  const [migrationLoading, setMigrationLoading] = useState(backendMode);
+  const [runningMigrations, setRunningMigrations] = useState(false);
 
   const load = useCallback(async () => {
     if (!backendMode) {
@@ -53,6 +61,17 @@ export default function EmailSettingsPage() {
       setSmtpUser(result.settings.smtp_user || '');
     }
     setLoading(false);
+  }, [backendMode]);
+
+  const loadMigrations = useCallback(async () => {
+    if (!backendMode) {
+      setMigrationLoading(false);
+      return;
+    }
+    setMigrationLoading(true);
+    const result = await loadMigrationStatus();
+    if (result.status) setMigrationStatus(result.status);
+    setMigrationLoading(false);
   }, [backendMode]);
 
   const loadApps = useCallback(async () => {
@@ -74,6 +93,10 @@ export default function EmailSettingsPage() {
   useEffect(() => {
     void loadApps();
   }, [loadApps]);
+
+  useEffect(() => {
+    void loadMigrations();
+  }, [loadMigrations]);
 
   const refreshApps = useMemo(
     () =>
@@ -137,6 +160,27 @@ export default function EmailSettingsPage() {
     } catch {
       setError(`Could not copy the ${label.toLowerCase()}.`);
     }
+  };
+
+  const onRunMigrations = async () => {
+    if (!isAdmin) return;
+    setRunningMigrations(true);
+    setError('');
+    setMessage('');
+    const result = await runPendingMigrations();
+    setRunningMigrations(false);
+    if (!result.ok || !result.status) {
+      setError(result.error || 'Could not run pending database migrations');
+      await loadMigrations();
+      return;
+    }
+    setMigrationStatus(result.status);
+    const ran = result.status.ran_count || 0;
+    setMessage(
+      ran
+        ? `Ran ${ran} pending database migration${ran === 1 ? '' : 's'}.`
+        : 'No pending database migrations.',
+    );
   };
 
   const onSave = async (e: React.FormEvent) => {
@@ -217,6 +261,41 @@ export default function EmailSettingsPage() {
             <span>{message}</span>
           </div>
         )}
+
+        <GlassCard className="p-5 space-y-4">
+          <div className="flex items-start gap-3">
+            <span className="icon-well shrink-0">
+              <Database className="w-4 h-4" />
+            </span>
+            <div>
+              <h2 className="text-base font-semibold text-foreground-900">Database migrations</h2>
+              <p className="text-xs text-foreground-500 mt-0.5">
+                Apply any pending schema updates, including the Kissflow API credentials table.
+              </p>
+            </div>
+          </div>
+          <p className="text-sm text-foreground-600">
+            {migrationLoading
+              ? 'Checking pending migrations…'
+              : migrationStatus
+                ? `${migrationStatus.pending_count} pending · ${migrationStatus.applied_count} already applied`
+                : 'Migration status is unavailable.'}
+          </p>
+          {migrationStatus?.pending?.length ? (
+            <p className="text-xs font-mono text-foreground-500 break-all">
+              {migrationStatus.pending.map((item) => item.filename).join(', ')}
+            </p>
+          ) : null}
+          <div>
+            <Button
+              type="button"
+              onClick={() => void onRunMigrations()}
+              disabled={!isAdmin || migrationLoading || runningMigrations}
+            >
+              {runningMigrations ? 'Running…' : 'Run pending db migrations'}
+            </Button>
+          </div>
+        </GlassCard>
 
         <GlassCard className="p-5 space-y-5">
           <div className="flex items-start justify-between gap-3">
