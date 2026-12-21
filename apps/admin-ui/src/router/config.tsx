@@ -20,6 +20,7 @@ import SettingsPage from "@/pages/settings/page";
 import EmailSettingsPage from "@/pages/email-settings/page";
 import ExternalApisPage from "@/pages/external-apis/page";
 import CommentMailPage from "@/pages/comment-mail/page";
+import FollowupRemindersPage from "@/pages/followup-reminders/page";
 import RefexoneUserListPage from "@/pages/refexone-user-list/page";
 import UsersPage from "@/pages/users/page";
 import AccessPage from "@/pages/access/page";
@@ -96,6 +97,7 @@ const routes: RouteObject[] = [
   { path: "/email-settings", element: <EmailSettingsPage /> },
   { path: "/external-apis", element: <ExternalApisPage /> },
   { path: "/comment-mail", element: <CommentMailPage /> },
+  { path: "/followup-reminders", element: <FollowupRemindersPage /> },
   { path: "/refexone-user-list", element: <RefexoneUserListPage /> },
   { path: "*", element: <NotFound /> },
 ];

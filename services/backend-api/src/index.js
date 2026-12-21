@@ -29,6 +29,10 @@ async function start() {
         git_sha: process.env.GIT_SHA || 'local',
       }),
     );
+    if (isDatabaseConfigured()) {
+      const { startFollowupReminderPoller } = require('./lib/followupReminders');
+      startFollowupReminderPoller();
+    }
   });
 }
 

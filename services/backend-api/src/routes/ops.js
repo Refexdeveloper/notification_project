@@ -16,6 +16,7 @@ const {
   mailPresyncIfDirty,
   loadMirrorStatus,
 } = require('../lib/mirrorStore');
+const { runDueReminders } = require('../lib/followupReminders');
 
 const router = express.Router();
 
@@ -573,6 +574,35 @@ router.post('/mirror-presync', async (req, res) => {
     });
   } catch (err) {
     return fail(res, req.correlationId, 'MIRROR_PRESYNC_FAILED', err.message, 500, true);
+  }
+});
+
+/**
+ * POST /api/v1/ops/followup-reminders
+ * Poll due 30-minute follow-up reminders and morning digests.
+ */
+router.post('/followup-reminders', async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return fail(res, req.correlationId, 'DATABASE_NOT_CONFIGURED', 'PostgreSQL is required', 503);
+  }
+
+  const cronAuth = authorizeCronOrSession(req);
+  if (!cronAuth) {
+    try {
+      const session = await resolveSession(req);
+      if (!session) {
+        return fail(res, req.correlationId, 'UNAUTHENTICATED', 'Session or sync token required', 401);
+      }
+    } catch (err) {
+      return fail(res, req.correlationId, 'UNAUTHENTICATED', err.message, 401);
+    }
+  }
+
+  try {
+    const result = await runDueReminders();
+    return ok(res, req.correlationId, result);
+  } catch (err) {
+    return fail(res, req.correlationId, 'FOLLOWUP_REMINDERS_FAILED', err.message, 500, true);
   }
 });
 

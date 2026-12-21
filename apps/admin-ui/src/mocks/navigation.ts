@@ -15,6 +15,7 @@ import {
   Database,
   AtSign,
   Contact,
+  Bell,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -36,6 +37,7 @@ export const navigationItems: NavItem[] = [
   { id: 'templates', label: 'Report templates', hint: 'HTML emails per app', icon: Mail, path: '/templates' },
   { id: 'schedulers', label: 'Schedules', hint: 'When & who to send', icon: CalendarClock, path: '/schedulers' },
   { id: 'schedules', label: 'Schedules', hint: 'Timings, recipients, history', icon: CalendarClock, path: '/schedules' },
+  { id: 'followup-reminders', label: 'Follow-up reminders', hint: '30-minute alerts and morning digest', icon: Bell, path: '/followup-reminders' },
   { id: 'sync-logs', label: 'Sync logs', hint: 'Incremental sync by application', icon: RefreshCw, path: '/sync-logs' },
   { id: 'history', label: 'Sent history', hint: 'What went out', icon: History, path: '/history' },
   { id: 'email-settings', label: 'Settings', hint: 'Email and refresh', icon: KeyRound, path: '/email-settings' },

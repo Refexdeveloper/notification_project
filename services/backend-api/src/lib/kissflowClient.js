@@ -109,6 +109,38 @@ async function resolveKissflowCredentials(environment) {
   }
 
   if (!keyId || !secret) {
+    try {
+      const { getPool, isDatabaseConfigured } = require('./db');
+      if (isDatabaseConfigured()) {
+        const { rows } = await getPool().query(
+          `SELECT kissflow_account_id, subdomain, access_key_id, access_key_secret
+             FROM engagement_reporting.kissflow_api_credential
+            WHERE environment = $1
+            LIMIT 1`,
+          [env],
+        );
+        const stored = rows[0];
+        if (stored) {
+          accountId = accountId || stored.kissflow_account_id || '';
+          keyId = keyId || stored.access_key_id || '';
+          secret = secret || stored.access_key_secret || '';
+          if (!process.env.KISSFLOW_SUBDOMAIN && stored.subdomain) {
+            return {
+              accountId,
+              keyId,
+              secret,
+              subdomain: stored.subdomain,
+              baseUrl: process.env.KISSFLOW_BASE_URL || `https://${stored.subdomain}.kissflow.com`,
+            };
+          }
+        }
+      }
+    } catch {
+      /* credential table may be missing in a fresh local database */
+    }
+  }
+
+  if (!keyId || !secret) {
     keyId =
       keyId ||
       (await readGcpSecret('engagement-report-kissflow-key-id')) ||
@@ -139,6 +171,7 @@ async function kissflowGet({
   pageNumber = 1,
   pageSize = 1000,
   applyPreference = true,
+  applicationId = '',
   credentials,
 }) {
   const creds = credentials || (await resolveKissflowCredentials(environment));
@@ -152,13 +185,16 @@ async function kissflowGet({
   }
 
   const pref = applyPreference ? '1' : 'false';
-  const url = `${creds.baseUrl}/process/2/${encodeURIComponent(account)}/admin/${encodeURIComponent(processId)}/item?page_number=${pageNumber}&page_size=${pageSize}&apply_preference=${pref}`;
+  const appQs = applicationId ? `&_application_id=${encodeURIComponent(applicationId)}` : '';
+  const url = `${creds.baseUrl}/process/2/${encodeURIComponent(account)}/admin/${encodeURIComponent(processId)}/item?page_number=${pageNumber}&page_size=${pageSize}&apply_preference=${pref}${appQs}`;
 
   const res = await fetch(url, {
     headers: {
       'X-Access-Key-Id': creds.keyId,
       'X-Access-Key-Secret': creds.secret,
       Accept: 'application/json',
+      'Content-Type': 'application/json',
+      'User-Agent': 'Mozilla/5.0',
     },
   });
 
@@ -221,6 +257,8 @@ async function kissflowRequest({
     'X-Access-Key-Id': creds.keyId,
     'X-Access-Key-Secret': creds.secret,
     Accept: 'application/json',
+    'Content-Type': 'application/json',
+    'User-Agent': 'Mozilla/5.0',
   };
   const upper = String(method || 'GET').toUpperCase();
   const init = { method: upper, headers };
@@ -316,8 +354,33 @@ async function enrichKissflowUsersWithDetails({
   return enriched;
 }
 
-async function fetchAllProcessItems({ environment, accountId, processId, credentials }) {
-  const pageSize = 500;
+async function fetchProcessItemCount({
+  environment,
+  accountId,
+  processId,
+  applicationId = '',
+  credentials,
+}) {
+  const creds = credentials || (await resolveKissflowCredentials(environment));
+  const account = accountId || creds.accountId;
+  const appQs = applicationId ? `&_application_id=${encodeURIComponent(applicationId)}` : '';
+  const { data } = await kissflowGetUrl({
+    environment,
+    credentials: creds,
+    urlPath: `/process/2/${encodeURIComponent(account)}/admin/${encodeURIComponent(processId)}/item/appdata/count?apply_preference=false${appQs}`,
+  });
+  const count = Number(data && (data.Count ?? data.count));
+  return Number.isFinite(count) ? count : 0;
+}
+
+async function fetchAllProcessItems({
+  environment,
+  accountId,
+  processId,
+  applicationId = '',
+  credentials,
+  pageSize = 1000,
+}) {
   const all = [];
   for (let page = 1; page <= 100; page += 1) {
     const { data } = await kissflowGet({
@@ -327,6 +390,7 @@ async function fetchAllProcessItems({ environment, accountId, processId, credent
       pageNumber: page,
       pageSize,
       applyPreference: false,
+      applicationId,
       credentials,
     });
     const batch = extractArray(data);
@@ -509,6 +573,7 @@ module.exports = {
   fetchKissflowUserDetail,
   enrichKissflowUsersWithDetails,
   fetchAllProcessItems,
+  fetchProcessItemCount,
   extractArray,
   pickString,
   pickSlaMinutes,
