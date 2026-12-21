@@ -591,7 +591,7 @@ function yesNoFromRaw(value) {
 }
 
 const EMS_RAISED_KEYS = [
-  'Total_Raised_Amount', 'Final_amount', 'Final_Total_Amount', 'Total_Amount', 'Amount',
+  'Total_Raise', 'Total_Raised_Amount', 'Final_amount', 'Final_Total_Amount', 'Total_Amount', 'Amount',
 ];
 const EMS_CLAIMED_KEYS = [
   'Claimed_Amount', 'Total_Claimable_Amount', 'Total_Reimbursable_Amount_single', 'Final_Bill_Amount',
@@ -1362,6 +1362,11 @@ function overlayTravelPlacesFromItems(records, items, applicationId) {
     for (const key of keys) {
       if (key === 'expense_splits') {
         if (!Array.isArray(next[key]) || !next[key].length) next[key] = details[key];
+        continue;
+      }
+      if (key === 'raised_amount' || key === 'claimed_amount') {
+        const current = Number(next[key]);
+        if (!(current > 0) && details[key] != null) next[key] = details[key];
         continue;
       }
       if (next[key] == null || next[key] === '') next[key] = details[key];
