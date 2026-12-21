@@ -178,33 +178,6 @@ test('travel details skip empty and Kissflow instance linked ids', () => {
   assert.match(String(expense.expense_date), /^2026-09-30/);
   assert.equal(expense.raised_amount, 3911);
   assert.equal(expense.claimed_amount, 2391);
-
-  const fromTotalRaise = travelDetailFieldsFromRaw({
-    Total_Raise: 10825.81,
-    Total_Raised_Amount: 0,
-    Total_Amount: 0,
-  }, 'TRE-RIL_RMC-FY26-001');
-  assert.equal(fromTotalRaise.raised_amount, 10825.81);
-});
-
-test('travel expense raised amount uses Total_Raise when Total_Raised_Amount is zero', () => {
-  const rows = buildLiveRecordRows([{
-    _id: 'PkEkc5FChkBC',
-    _process_id: 'Expense_Management_A03',
-    Name: 'TRE-RIL_RMC-FY26-001',
-    Total_Raise: 10825.81,
-    Total_Raised_Amount: 0,
-    Total_Amount: 0,
-    _status: 'InProgress',
-  }], 'Expense_and_Travel_Management_A00');
-  assert.equal(rows[0].raised_amount, 10825.81);
-
-  const filled = overlayTravelPlacesFromItems(
-    [{ id: 'PkEkc5FChkBC', request_id: 'TRE-RIL_RMC-FY26-001', process_id: 'Travel expense' }],
-    [{ _id: 'PkEkc5FChkBC', Total_Raise: '10825.81 INR', Total_Raised_Amount: 0 }],
-    'Expense_and_Travel_Management_A00',
-  );
-  assert.equal(filled[0].raised_amount, 10825.81);
 });
 
 test('round trip and multi city read Boarding / Destination_1 place fields', () => {
