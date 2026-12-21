@@ -248,6 +248,23 @@ test('overlayTravelPlacesFromItems fills place fields from Kissflow items', () =
   assert.equal(filled[0].to_city, 'Karur');
 });
 
+test('travel expense raised amount ignores Total Raise after the mapping undo', () => {
+  const appId = 'Expense_and_Travel_Management_A00';
+  const cleared = overlayTravelPlacesFromItems(
+    [{ id: 'PkEkc5FChkBC', process_id: 'Travel expense', raised_amount: 10825.81 }],
+    [{ _id: 'PkEkc5FChkBC', Total_Raise: 10825.81, Total_Raised_Amount: 0 }],
+    appId,
+  );
+  assert.equal(cleared[0].raised_amount, undefined);
+
+  const kept = overlayTravelPlacesFromItems(
+    [{ id: 'exp1', process_id: 'Travel expense', raised_amount: 10825.81 }],
+    [{ _id: 'exp1', Total_Raised_Amount: 3911 }],
+    appId,
+  );
+  assert.equal(kept[0].raised_amount, 3911);
+});
+
 test('ems details skip empty and concatenate expense types', () => {
   const details = emsDetailFieldsFromRaw({
     Expense_Date: '2026-10-05',

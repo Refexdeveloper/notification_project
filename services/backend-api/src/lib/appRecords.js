@@ -1364,6 +1364,11 @@ function overlayTravelPlacesFromItems(records, items, applicationId) {
         if (!Array.isArray(next[key]) || !next[key].length) next[key] = details[key];
         continue;
       }
+      if (travel && key === 'raised_amount') {
+        const hasRaisedField = raw.Total_Raise != null || EMS_RAISED_KEYS.some((field) => raw[field] != null && raw[field] !== '');
+        if (hasRaisedField) next[key] = details[key];
+        continue;
+      }
       if (next[key] == null || next[key] === '') next[key] = details[key];
     }
     if (ems && (!next.expense_type || next.expense_type === '—')) {
