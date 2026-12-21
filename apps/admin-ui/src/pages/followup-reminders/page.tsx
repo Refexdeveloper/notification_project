@@ -19,6 +19,8 @@ import {
   previewFollowups,
   runFollowupReminders,
   saveFollowupConfig,
+  sendMockFollowupMail,
+  syncFollowupLeads,
   type FollowupConfig,
   type FollowupField,
   type FollowupItem,
@@ -131,10 +133,13 @@ export default function FollowupRemindersPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [leadSyncing, setLeadSyncing] = useState(false);
   const [running, setRunning] = useState(false);
+  const [mocking, setMocking] = useState(false);
   const [testRecipient, setTestRecipient] = useState(user?.email || '');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [mockPreview, setMockPreview] = useState<{ to: string; subject: string; html: string } | null>(null);
 
   const selectedApp = useMemo(
     () => apps.find((app) => app.id === selectedId) || null,
@@ -259,6 +264,58 @@ export default function FollowupRemindersPage() {
     await refresh(selectedApp, config);
   };
 
+  const handleLeadSync = async () => {
+    if (!selectedApp) return;
+    setLeadSyncing(true);
+    setError('');
+    setMessage('');
+    const result = await syncFollowupLeads(
+      toDbEnvironment(selectedApp.environment),
+      resolveBackendApplicationId(selectedApp),
+      config?.process_id || undefined,
+    );
+    setLeadSyncing(false);
+    if (!result.ok || !result.data) {
+      setError(result.error || 'RGML lead sync failed');
+      return;
+    }
+    setMessage(
+      `Synced ${result.data.rgml_count} RGML leads from ${result.data.total_count} Lead Tracker records. ${result.data.mapped_count} follow-up times updated.`,
+    );
+    await refresh(selectedApp, config || undefined);
+  };
+
+  const handleMockMail = async () => {
+    if (!selectedApp) return;
+    setMocking(true);
+    setError('');
+    setMessage('');
+    const result = await sendMockFollowupMail(
+      toDbEnvironment(selectedApp.environment),
+      resolveBackendApplicationId(selectedApp),
+      'raghul.je@refex.co.in',
+    );
+    setMocking(false);
+    if (!result.ok || !result.data) {
+      setError(result.error || 'Mock email failed');
+      return;
+    }
+    if (result.data.html) {
+      setMockPreview({
+        to: result.data.to,
+        subject: result.data.subject,
+        html: result.data.html,
+      });
+    }
+    if (result.data.status !== 'sent') {
+      setError(result.data.reason || 'Mock email failed');
+      await refresh(selectedApp, config || undefined);
+      return;
+    }
+    setMessage(`Mock follow-up email sent to ${result.data.to}.`);
+    await refresh(selectedApp, config || undefined);
+  };
+
   const handleRun = async (kind: 'upcoming' | 'digest' | 'both', test: boolean) => {
     if (!selectedApp || !config) return;
     setRunning(true);
@@ -353,9 +410,14 @@ export default function FollowupRemindersPage() {
               RGML leads are loaded from the Lead Tracker admin list, filtered to Website_and_form = Refex Mobility. Follow-up times come from Latest_Followup_Date and each Follow_Up_Date_Time row, and reminders go to Final_Sales_Person_user.
             </p>
           </div>
-          <Button variant="secondary" leftIcon={<RefreshCw className="h-4 w-4" />} onClick={handlePreview} disabled={!selectedApp || loading}>
-            Refresh preview
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" loading={leadSyncing} onClick={handleLeadSync} disabled={!selectedApp || !isAdmin || loading}>
+              Sync RGML leads
+            </Button>
+            <Button variant="secondary" leftIcon={<RefreshCw className="h-4 w-4" />} onClick={handlePreview} disabled={!selectedApp || loading}>
+              Refresh preview
+            </Button>
+          </div>
         </div>
 
         {error ? <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p> : null}
@@ -465,6 +527,12 @@ export default function FollowupRemindersPage() {
                 <Button variant="secondary" loading={running} onClick={() => handleRun('digest', true)} disabled={!isAdmin}>
                   Test morning digest
                 </Button>
+                <Button loading={running} onClick={() => handleRun('digest', false)} disabled={!isAdmin}>
+                  Send today's follow-ups
+                </Button>
+                <Button variant="secondary" loading={mocking} onClick={handleMockMail} disabled={!isAdmin}>
+                  Send mock email
+                </Button>
               </div>
             </>
           ) : null}
@@ -482,6 +550,19 @@ export default function FollowupRemindersPage() {
             empty="No remaining follow-ups scheduled for today."
           />
         </div>
+
+        {mockPreview ? (
+          <GlassCard className="p-4">
+            <h3 className="text-sm font-semibold text-slate-800">Mock email preview</h3>
+            <p className="mt-1 text-sm text-slate-600">To {mockPreview.to}</p>
+            <p className="text-sm text-slate-600">Subject: {mockPreview.subject}</p>
+            <iframe
+              title="Mock follow-up email"
+              className="mt-3 h-72 w-full rounded-xl border border-slate-200 bg-white"
+              srcDoc={mockPreview.html}
+            />
+          </GlassCard>
+        ) : null}
 
         {lastResults.length ? (
           <GlassCard className="p-4">

@@ -13,6 +13,8 @@ const {
   saveConfig,
   listFields,
   previewFollowups,
+  syncRgmlLeads,
+  sendMockFollowupMail,
   runConfig,
   listHistory,
 } = require('../lib/followupReminders');
@@ -132,6 +134,46 @@ router.put('/:environment/:applicationId', async (req, res) => {
     return ok(res, req.correlationId, { config });
   } catch (err) {
     return fail(res, req.correlationId, 'FOLLOWUP_SAVE_FAILED', err.message, 500, true);
+  }
+});
+
+router.post('/:environment/:applicationId/sync', async (req, res) => {
+  const session = await requireAdmin(req, res);
+  if (!session) return;
+  if (!dbReady(res, req.correlationId)) return;
+  const environment = normalizeEnvironment(req.params.environment);
+  try {
+    const data = await syncRgmlLeads(
+      environment,
+      req.params.applicationId,
+      req.body?.process_id || req.query.process_id,
+    );
+    return ok(res, req.correlationId, data);
+  } catch (err) {
+    const status = err.code === 'KISSFLOW_CREDENTIALS_MISSING' ? 400 : 500;
+    return fail(res, req.correlationId, err.code || 'FOLLOWUP_SYNC_FAILED', err.message, status, status === 500);
+  }
+});
+
+router.post('/:environment/:applicationId/mock-mail', async (req, res) => {
+  const session = await requireAdmin(req, res);
+  if (!session) return;
+  if (!dbReady(res, req.correlationId)) return;
+  const environment = normalizeEnvironment(req.params.environment);
+  const to = String(req.body?.to || req.body?.test_recipient || '').trim();
+  if (!to) {
+    return fail(res, req.correlationId, 'RECIPIENT_REQUIRED', 'Mock email recipient is required', 400);
+  }
+  try {
+    const data = await sendMockFollowupMail({
+      environment,
+      applicationId: req.params.applicationId,
+      to,
+      configOverride: req.body || {},
+    });
+    return ok(res, req.correlationId, data);
+  } catch (err) {
+    return fail(res, req.correlationId, 'FOLLOWUP_MOCK_MAIL_FAILED', err.message, 500, true);
   }
 });
 

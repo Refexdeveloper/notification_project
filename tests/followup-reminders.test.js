@@ -11,6 +11,7 @@ const {
   isRgmlLead,
   buildUpcomingMail,
   buildDigestMail,
+  pickMockFollowupItems,
   digestDue,
 } = require('../services/backend-api/src/lib/followupReminders');
 
@@ -111,6 +112,18 @@ assert.match(upcomingMail.text, /next 30 minutes/);
 
 const digestMail = buildDigestMail(inWindow.today, config, now);
 assert.match(digestMail.subject, /Today's follow-ups \(1\)/);
+
+const mockToday = pickMockFollowupItems({ today: inWindow.today, mapped: expanded, config }, new Date('2026-12-21T10:20:00.000Z'));
+assert.strictEqual(mockToday.source, 'today');
+assert.strictEqual(mockToday.items.length, 1);
+
+const mockUpcoming = pickMockFollowupItems({ today: [], mapped: expanded, config }, new Date('2026-12-21T11:10:00.000Z'));
+assert.strictEqual(mockUpcoming.source, 'upcoming');
+assert.match(mockUpcoming.items[0].title, /LEAD-Refex Mobility-0003/);
+
+const mockSample = pickMockFollowupItems({ today: [], mapped: [], config }, new Date('2026-12-21T11:10:00.000Z'));
+assert.strictEqual(mockSample.source, 'sample');
+assert.strictEqual(mockSample.used_sample, true);
 
 assert.strictEqual(digestDue(config, new Date('2026-12-21T02:40:00.000Z')), true); // 08:10 IST
 assert.strictEqual(digestDue(config, new Date('2026-12-21T01:00:00.000Z')), false); // 06:30 IST

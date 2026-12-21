@@ -115,6 +115,41 @@ export async function runFollowupReminders(
   }>(
     `/followup-reminders/${encodeURIComponent(environment)}/${encodeURIComponent(applicationId)}/run`,
     { method: 'POST', body: JSON.stringify(body) },
+    { timeoutMs: 180000 },
+  );
+}
+
+export async function syncFollowupLeads(environment: string, applicationId: string, processId?: string) {
+  return apiV1Fetch<{
+    source: string;
+    total_count: number;
+    rgml_count: number;
+    record_count: number;
+    mapped_count: number;
+    upcoming: FollowupItem[];
+    today: FollowupItem[];
+  }>(
+    `/followup-reminders/${encodeURIComponent(environment)}/${encodeURIComponent(applicationId)}/sync`,
+    { method: 'POST', body: JSON.stringify({ process_id: processId || '' }) },
+    { timeoutMs: 180000 },
+  );
+}
+
+export async function sendMockFollowupMail(environment: string, applicationId: string, to: string) {
+  return apiV1Fetch<{
+    to: string;
+    subject: string;
+    html?: string;
+    text?: string;
+    item_count: number;
+    used_sample?: boolean;
+    source?: string;
+    status: string;
+    reason?: string | null;
+  }>(
+    `/followup-reminders/${encodeURIComponent(environment)}/${encodeURIComponent(applicationId)}/mock-mail`,
+    { method: 'POST', body: JSON.stringify({ to }) },
+    { timeoutMs: 180000 },
   );
 }
 

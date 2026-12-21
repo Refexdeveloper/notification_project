@@ -654,6 +654,23 @@ async function persistLiveLeads(environment, applicationId, items) {
   }
 }
 
+async function markMissingRgmlLeadsDeleted(environment, applicationId, processId, liveInstanceIds) {
+  if (!liveInstanceIds.length) return;
+  await getPool().query(
+    `UPDATE kissflow_mirror.item
+     SET is_deleted = true, synced_at = now()
+     WHERE environment = $1
+       AND application_id = $2
+       AND process_id = $3
+       AND is_deleted = false
+       AND COALESCE(source_payload->>'Website_and_form', '') = $4
+       AND NOT (instance_id = ANY($5::text[]))`,
+    [environment, applicationId, processId, RGML_WEBSITE, liveInstanceIds],
+  ).catch((err) => {
+    if (err.code !== '42P01') throw err;
+  });
+}
+
 async function fetchLiveLeadRecords(environment, applicationId, processId) {
   const credentials = await resolveKissflowCredentials(environment);
   if (!credentials.keyId || !credentials.secret) return null;
@@ -710,6 +727,14 @@ async function fetchLiveLeadRecords(environment, applicationId, processId) {
   const items = detailed.filter(Boolean);
   await persistLiveLeads(environment, applicationId, items).catch((err) => {
     console.warn(JSON.stringify({ msg: 'followup live lead persist skipped', error: err.message }));
+  });
+  await markMissingRgmlLeadsDeleted(
+    environment,
+    applicationId,
+    pid,
+    items.map((item) => item.instance_id),
+  ).catch((err) => {
+    console.warn(JSON.stringify({ msg: 'followup stale lead cleanup skipped', error: err.message }));
   });
   return {
     source: 'kissflow_live',
@@ -798,7 +823,105 @@ async function previewFollowups(environment, applicationId, configOverride) {
     mapped_count: mapped.filter((row) => row.followup_at).length,
     total_count: records.total_count || records.items.length,
     rgml_count: records.rgml_count || records.items.length,
+    mapped,
     ...classified,
+  };
+}
+
+async function syncRgmlLeads(environment, applicationId, processId) {
+  const pid = processId || LEAD_PROCESS_ID;
+  const cacheKey = `${environment}:${applicationId}:${pid}`;
+  liveLeadCache.delete(cacheKey);
+  const live = await fetchLiveLeadRecords(environment, applicationId, pid);
+  if (!live) {
+    const err = new Error('Kissflow credentials are missing. Save the Access Key ID and Secret on Access.');
+    err.code = 'KISSFLOW_CREDENTIALS_MISSING';
+    throw err;
+  }
+  liveLeadCache.set(cacheKey, { at: Date.now(), value: live });
+  const preview = await previewFollowups(environment, applicationId, { process_id: pid });
+  return {
+    source: live.source,
+    total_count: live.total_count,
+    rgml_count: live.rgml_count,
+    record_count: live.items.length,
+    mapped_count: preview.mapped_count,
+    upcoming: preview.upcoming,
+    today: preview.today,
+    skipped: preview.skipped,
+  };
+}
+
+function pickMockFollowupItems(preview, now = new Date()) {
+  if (preview.today && preview.today.length) {
+    return { items: preview.today, used_sample: false, source: 'today' };
+  }
+  const futureOpen = (preview.mapped || [])
+    .filter((row) => row.followup_at && row.recipient_email && !row.closed && new Date(row.followup_at).getTime() > now.getTime())
+    .sort((a, b) => String(a.followup_at).localeCompare(String(b.followup_at)))
+    .slice(0, 5);
+  if (futureOpen.length) {
+    return { items: futureOpen, used_sample: false, source: 'upcoming' };
+  }
+  return {
+    items: [{
+      followup_label: formatIst(new Date(now.getTime() + 30 * 60 * 1000), preview.config.timezone || DEFAULT_TZ),
+      title: 'LEAD-Refex Mobility-0000 - Sample lead',
+      request_id: 'LEAD-Refex Mobility-0000',
+      status: 'Open',
+    }],
+    used_sample: true,
+    source: 'sample',
+  };
+}
+
+async function sendMockFollowupMail({ environment, applicationId, to, configOverride } = {}) {
+  const preview = await previewFollowups(environment, applicationId, configOverride);
+  const now = new Date();
+  const picked = pickMockFollowupItems(preview, now);
+  const items = picked.items;
+  const mail = buildDigestMail(items, preview.config, now);
+  const subject = `[Mock] ${mail.subject}`;
+  const banner = picked.used_sample
+    ? 'This is a mock of the today follow-up email. No remaining open RGML follow-ups were found, so this sample shows the layout. Live sends go to each lead owner.'
+    : picked.source === 'today'
+      ? 'This is a mock of the today follow-up email. Live sends go to each lead owner.'
+      : 'This is a mock of the today follow-up email. No remaining follow-ups are left today, so the next open RGML follow-ups are shown. Live sends go to each lead owner.';
+  const html = `<div style="font-family:Arial,sans-serif;color:#0f172a;line-height:1.5;">
+    <p style="margin:0 0 12px;padding:8px 10px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;">
+      ${escapeHtml(banner)}
+    </p>
+    ${mail.html}
+  </div>`;
+  const text = `${banner}\n\n${mail.text}`;
+  const sent = await sendMailSafe({ to, subject, text, html });
+  const saved = preview.config.config_id ? preview.config : await loadConfig(environment, applicationId);
+  if (saved?.config_id) {
+    await recordSend({
+      config_id: saved.config_id,
+      kind: 'test',
+      instance_id: `mock-digest:${now.toISOString()}`,
+      followup_at: now.toISOString(),
+      recipient_email: to,
+      intended_recipient: to,
+      subject,
+      status: sent.ok ? 'sent' : 'failed',
+      error_message: sent.ok ? null : sent.error,
+      trigger_source: 'test',
+      payload: { mock: true, items, used_sample: picked.used_sample, source: picked.source },
+    });
+  }
+  return {
+    to,
+    subject,
+    html,
+    text,
+    item_count: items.length,
+    used_sample: picked.used_sample,
+    source: picked.source,
+    status: sent.ok ? 'sent' : 'failed',
+    reason: sent.ok ? null : sent.error,
+    items,
   };
 }
 
@@ -1099,12 +1222,15 @@ module.exports = {
   defaultConfig,
   buildUpcomingMail,
   buildDigestMail,
+  pickMockFollowupItems,
   digestDue,
   loadConfig,
   listConfigs,
   saveConfig,
   listFields,
   previewFollowups,
+  syncRgmlLeads,
+  sendMockFollowupMail,
   runConfig,
   runDueReminders,
   listHistory,
