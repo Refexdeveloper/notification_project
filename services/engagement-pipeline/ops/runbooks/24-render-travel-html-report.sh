@@ -709,7 +709,10 @@ apply_template_branding_from_pg
 ensure_refexone_logo
 
 if [[ "${ENTITY_FILTER_NORM}" == "ril_rmc" ]]; then
-  log "RIL_RMC Travel — skip last-sign-in refresh (keeps the 17:00 send inside Cloud Run time)"
+  log "RIL_RMC Travel — budgeted 25s last-sign-in refresh"
+  for pid in ${TRAVEL_PROCESS_IDS}; do
+    LOGIN_REFRESH_BUDGET_SEC=25 refresh_user_last_sign_ins_for_process "${TRAVEL_APP_ID}" "${pid}" || true
+  done
 else
   for pid in ${TRAVEL_PROCESS_IDS}; do
     refresh_user_last_sign_ins_for_process "${TRAVEL_APP_ID}" "${pid}"

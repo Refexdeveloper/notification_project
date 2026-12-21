@@ -319,7 +319,8 @@ fi
 
 apply_template_branding_from_pg
 if [[ "${ENTITY_CODE_MODE}" == "ril_rmc" ]]; then
-  log "RIL_RMC PM — skip last-sign-in refresh (keeps the 17:00 send inside Cloud Run time)"
+  log "RIL_RMC PM — budgeted 25s last-sign-in refresh"
+  LOGIN_REFRESH_BUDGET_SEC=25 refresh_user_last_sign_ins_for_process "${PM_APP_ID}" "${PM_PROCESS_ID}" || true
 else
   refresh_user_last_sign_ins_for_process "${PM_APP_ID}" "${PM_PROCESS_ID}"
 fi

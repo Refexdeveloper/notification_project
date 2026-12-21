@@ -755,9 +755,9 @@ SELECT COALESCE(json_agg(json_build_object(
       unset merged_users
     fi
   fi
-  # Only the few roster users still missing a sign-in. A full process refresh hangs this email.
+  # Only the roster users still missing a sign-in (capped at 60, fetched in parallel).
   if [[ -n "${KISSFLOW_KEY:-}" && -n "${KISSFLOW_SECRET:-}" ]]; then
-    missing_ids="$(jq -r '[.[] | select((.last_sign_in // "") == "" or .last_sign_in == null) | .user_id // empty | select(test("^[Uu][Ss]"))] | unique | .[0:6] | .[]' <<<"${USERS_JSON}" 2>/dev/null || true)"
+    missing_ids="$(jq -r '[.[] | select((.last_sign_in // "") == "" or .last_sign_in == null) | .user_id // empty | select(test("^[Uu][Ss]"))] | unique | .[0:60] | .[]' <<<"${USERS_JSON}" 2>/dev/null || true)"
     if [[ -n "${missing_ids}" ]]; then
       signin_work="$(mktemp -d)"
       signin_i=0
@@ -1289,6 +1289,81 @@ if LIVE_KPI_TIMEOUT_SEC=480 report_live_today_kpis "${ITSM_PROCESS_ID}" "${ITSM_
   fi
 else
   log "Live Kissflow ticket KPI overlay unavailable — using PostgreSQL snapshot counts"
+fi
+
+# Backfill last_sign_in for any live assignees merged above that still have blank last_sign_in.
+if [[ -n "${KISSFLOW_KEY:-}${KISSFLOW_KEY_ID:-}" && -n "${KISSFLOW_SECRET:-}" ]]; then
+  post_missing_ids="$(jq -r '[.[] | select((.last_sign_in // "") == "" or .last_sign_in == null or .last_sign_in == "-") | .user_id // empty | select(test("^[Uu][Ss]"))] | unique | .[0:60] | .[]' <<<"${USERS_JSON}" 2>/dev/null || true)"
+  if [[ -n "${post_missing_ids}" ]]; then
+    post_work="$(mktemp -d)"
+    post_i=0
+    post_running=0
+    while IFS= read -r post_uid; do
+      [[ -z "${post_uid}" ]] && continue
+      post_i=$((post_i + 1))
+      REFRESH_CURL_MAX_TIME=8 refresh_user_last_sign_in_fetch_one "${post_uid}" "${post_work}/${post_i}.json" &
+      post_running=$((post_running + 1))
+      if [[ "${post_running}" -ge 8 ]]; then
+        wait || true
+        post_running=0
+      fi
+    done <<<"${post_missing_ids}"
+    wait || true
+    post_jsonl="${post_work}/all.jsonl"
+    cat "${post_work}"/*.json > "${post_jsonl}" 2>/dev/null || true
+    if [[ -s "${post_jsonl}" ]]; then
+      refresh_user_last_sign_in_load_jsonl "${post_jsonl}" || true
+      post_fetched="$(node -e '
+        const fs = require("fs");
+        const out = [];
+        for (const line of fs.readFileSync(process.argv[1], "utf8").split(/\n/)) {
+          if (!line.trim()) continue;
+          let row; try { row = JSON.parse(line); } catch { continue; }
+          let stamp = "";
+          if (row.last_sign_in) {
+            const when = new Date(row.last_sign_in);
+            if (!Number.isNaN(when.getTime())) {
+              stamp = new Intl.DateTimeFormat("sv-SE", {
+                timeZone: "Asia/Kolkata",
+                year: "numeric", month: "2-digit", day: "2-digit",
+                hour: "2-digit", minute: "2-digit", hour12: false,
+              }).format(when).replace("T", " ");
+            }
+          }
+          if (stamp) {
+            out.push({
+              user_id: row.user_id || "",
+              email: String(row.email || "").toLowerCase(),
+              last_sign_in: stamp,
+            });
+          }
+        }
+        process.stdout.write(JSON.stringify(out));
+      ' "${post_jsonl}" 2>/dev/null || true)"
+      if [[ "${post_fetched}" == \[* && "${post_fetched}" != "[]" ]]; then
+        post_merged="$(jq -c --argjson live "${post_fetched}" '
+          map(
+            . as $u
+            | ([ $live[] | select(
+                (.user_id // "") == ($u.user_id // "")
+                or ((.email // "") != "" and (.email == (($u.user_email // "") | ascii_downcase)))
+              ) ] | .[0]) as $hit
+            | if ($hit | type) == "object" and (($u.last_sign_in // "") == "" or $u.last_sign_in == null or $u.last_sign_in == "-") then
+                .last_sign_in = $hit.last_sign_in | .ever_logged_in = true
+              else . end
+          )
+        ' <<<"${USERS_JSON}" 2>/dev/null || true)"
+        if [[ -n "${post_merged}" && "${post_merged}" == \[* ]]; then
+          USERS_JSON="${post_merged}"
+          log "Backfilled last-sign-in for $(jq -r 'length' <<<"${post_fetched}") live ITSM assignees"
+        fi
+        unset post_merged
+      fi
+    fi
+    rm -rf "${post_work}"
+    unset post_work post_i post_running post_uid post_jsonl post_fetched
+  fi
+  unset post_missing_ids
 fi
 
 # Refex Tech Helpdesk: the user table is the IT Agents Refex role only.
