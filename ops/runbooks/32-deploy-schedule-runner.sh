@@ -26,7 +26,22 @@ PG_SECRET="${PG_SECRET:-engagement-report-pg-root-password}"
 log() { printf '[runbook-32-deploy] %s\n' "$*"; }
 die() { log "ERROR: $*"; exit 1; }
 
+require_main_branch() {
+  local cur_branch head_sha main_sha
+  cur_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
+  head_sha="$(git rev-parse HEAD 2>/dev/null || echo '')"
+  main_sha="$(git rev-parse origin/main 2>/dev/null || echo '')"
+  if [[ "${cur_branch}" != "main" && ( "${cur_branch}" != "HEAD" || -z "${head_sha}" || "${head_sha}" != "${main_sha}" ) ]]; then
+    log "BLOCKED: Deploy attempted from non-main branch '${cur_branch}'."
+    if [[ -f "${REPO_ROOT}/ops/runbooks/50-risk-deploy-notify-gowtham.sh" ]]; then
+      bash "${REPO_ROOT}/ops/runbooks/50-risk-deploy-notify-gowtham.sh" "origin/main...HEAD" || true
+    fi
+    die "Deploys are allowed ONLY from branch 'main' (current branch: '${cur_branch}'). Merge into main first."
+  fi
+}
+
 require_approval() {
+  require_main_branch
   [[ "${DEPLOY_APPROVED:-}" == "true" ]] || die "Set DEPLOY_APPROVED=true"
 }
 

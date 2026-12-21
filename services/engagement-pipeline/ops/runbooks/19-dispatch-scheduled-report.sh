@@ -326,7 +326,7 @@ dispatch_travel_usage_report() {
     export APPLICATION_NAME="Travel Desk"
     export PROCESS_NAME="Travel Request"
     export REPORT_BODY="Refex only. Travel Desk = Travel Request process. Does not include Travel Advance or Travel Expense."
-    export TRAVEL_PROCESS_IDS="${TRAVEL_PROCESS_IDS:-Travel_Management_A02}"
+    export TRAVEL_PROCESS_IDS="Travel_Management_A02"
   elif [[ "$(printf '%s' "${ENTITY_FILTER:-}" | tr '[:upper:]' '[:lower:]')" == "ril_rmc" ]]; then
     export REPORT_BODY="RIL_RMC only. Travel Request, Travel Expense, and Travel Advance whose entity code is RIL_RMC. Venwind and Refex reports exclude this entity code."
     export TRAVEL_PROCESS_IDS="${TRAVEL_PROCESS_IDS:-Advance_Payment_Request_Process_A01 Expense_Management_A03 Travel_Management_A02}"
@@ -469,7 +469,14 @@ if [[ "${APPLICATION_ID}" == "IT_Service_Management_A00" ]]; then
     ENTITY_FILTER=""
   fi
 elif [[ "${APPLICATION_ID}" == "Expense_and_Travel_Management_A00" ]]; then
-  export TRAVEL_PROCESS_IDS="${TRAVEL_PROCESS_IDS:-Advance_Payment_Request_Process_A01 Expense_Management_A03 Travel_Management_A02}"
+  case "$(printf '%s' "${SUBJECT:-} ${SCHEDULE_NAME:-} ${TEMPLATE_NAME:-}" | tr '[:upper:]' '[:lower:]')" in
+    *travel\ desk*)
+      export TRAVEL_PROCESS_IDS="Travel_Management_A02"
+      ;;
+    *)
+      export TRAVEL_PROCESS_IDS="${TRAVEL_PROCESS_IDS:-Advance_Payment_Request_Process_A01 Expense_Management_A03 Travel_Management_A02}"
+      ;;
+  esac
   local_entity="$(printf '%s' "${ENTITY_FILTER}" | tr '[:upper:]' '[:lower:]')"
   if [[ -z "${ENTITY_FILTER}" || "${local_entity}" == "all" || "${local_entity}" == "*" || "${local_entity}" == "both" ]]; then
     ENTITY_FILTER="Venwind"
