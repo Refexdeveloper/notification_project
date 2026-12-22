@@ -634,6 +634,20 @@ async function loadRecords(environment, applicationId, processId) {
     throw err;
   });
   if (applicationId === LEAD_APP_ID) {
+    const pid = processId || LEAD_PROCESS_ID;
+    const cached = liveLeadCache.get(`${environment}:${applicationId}:${pid}`);
+    if (cached && Date.now() - cached.at < LIVE_LEAD_CACHE_MS) return cached.value;
+
+    const rgmlMirror = mirror.rows.filter((row) => isRgmlLead(row.source_payload || {}));
+    if (rgmlMirror.length) {
+      return {
+        source: 'mirror',
+        items: rgmlMirror,
+        total_count: mirror.rows.length,
+        rgml_count: rgmlMirror.length,
+      };
+    }
+
     try {
       const live = await loadLiveLeadRecords(environment, applicationId, processId);
       if (live) return live;

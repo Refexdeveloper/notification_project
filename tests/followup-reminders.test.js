@@ -190,4 +190,11 @@ assert.strictEqual(normalized.datetime_field, 'Latest_Followup_Date');
 assert.strictEqual(normalized.recipient_field, 'Final_Sales_Person_user');
 assert.strictEqual(normalized.status_field, 'Lead_Status');
 
+const reminderSource = require('fs').readFileSync(
+  require('path').join(__dirname, '../services/backend-api/src/lib/followupReminders.js'),
+  'utf8',
+);
+assert.match(reminderSource, /const rgmlMirror = mirror\.rows\.filter/);
+assert.match(reminderSource, /source: 'mirror'/);
+
 console.log('followup-reminders.test.js passed');
