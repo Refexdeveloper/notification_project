@@ -163,7 +163,14 @@ export default function FollowupRemindersPage() {
   const loadApps = useCallback(async () => {
     const result = await loadApplicationsFromBackend();
     setApps(result.applications);
-    if (!selectedId && result.applications[0]) setSelectedId(result.applications[0].id);
+    const leadTracker = result.applications.find((app) => resolveBackendApplicationId(app) === 'Lead_Trcaker_A00');
+    if (!selectedId && (leadTracker || result.applications[0])) {
+      setSelectedId((leadTracker || result.applications[0]).id);
+    }
+    if (!result.applications.length) {
+      throw new Error(result.error || 'Could not load applications');
+    }
+    if (result.error) setError(result.error);
   }, [selectedId]);
 
   const refresh = useCallback(async (app: KissflowApplication, nextConfig?: FollowupConfig) => {

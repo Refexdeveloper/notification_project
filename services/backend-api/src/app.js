@@ -8,7 +8,8 @@ require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
 const { correlationMiddleware } = require('./middleware/correlation');
 const { resolveCorsOptions } = require('./lib/cors');
-const { ok } = require('./lib/envelope');
+const { ok, fail } = require('./lib/envelope');
+const { initDatabase, isDatabaseConfigured } = require('./lib/db');
 const healthRoutes = require('./routes/health');
 const authRoutes = require('./routes/auth');
 const applicationsRoutes = require('./routes/applications');
@@ -38,6 +39,16 @@ function createApp() {
   app.use(cors(resolveCorsOptions()));
   app.use(express.json({ limit: '2mb' }));
   app.use(correlationMiddleware);
+  app.use(async (req, res, next) => {
+    if (!isDatabaseConfigured()) return next();
+    if (req.path === '/api/v1/health' || req.path === '/') return next();
+    try {
+      await initDatabase();
+      return next();
+    } catch (err) {
+      return fail(res, req.correlationId, 'DATABASE_UNAVAILABLE', err.message, 503, true);
+    }
+  });
 
   const api = express.Router();
   api.use(healthRoutes);
