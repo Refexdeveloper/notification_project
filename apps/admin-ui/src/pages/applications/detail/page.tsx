@@ -40,8 +40,11 @@ import { useAuth } from '@/hooks/AuthContext';
 
 type TabId = AppDetailTabId;
 
-export default function ApplicationDetail() {
-  const { id } = useParams<{ id: string }>();
+/** CEO short paths pass forcedAppId so /techhelpdesk stays in the address bar. */
+export default function ApplicationDetail(props: { forcedAppId?: string } = {}) {
+  const { forcedAppId } = props;
+  const { id: paramId } = useParams<{ id: string }>();
+  const id = forcedAppId || paramId;
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();

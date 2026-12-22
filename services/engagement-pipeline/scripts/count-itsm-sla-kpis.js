@@ -211,14 +211,26 @@ function classify(item, profileKey, now = Date.now()) {
       liveStage = token(processStage) === 'inprogress' || token(ticketStage) === 'inprogress';
       slaMinutes = parseSlaMinutes(item?.[c.closure]) ?? parseSlaMinutes(item?.[c.tat]);
     } else {
-      pipeline = stepLc.includes('it tech') || stepLc.includes('tech support') || stepLc.includes('pickup')
-        || stepLc.includes('pick up') || stepLc.includes('dependency') || stepLc.includes('it agent');
+      // Cache/API sometimes stores process_status (InProgress/Open) as current_step.
+      // aasik Admin still clocks Closure_Time for open IC/SR — treat as pipeline.
+      const stepTok = token(step);
+      const processStatusAsStep = !stepTok
+        || stepTok === 'inprogress' || stepTok === 'completed' || stepTok === 'complete'
+        || stepTok === 'open';
+      pipeline = processStatusAsStep
+        || stepLc.includes('it tech') || stepLc.includes('tech support') || stepLc.includes('pickup')
+        || stepLc.includes('pick up') || stepLc.includes('dependency') || stepLc.includes('it agent')
+        || stepLc.includes('solution');
       const processStage = firstText(item, p.processStagesKeys);
       if (processStage) {
         liveStage = token(processStage) === 'inprogress';
+      } else if (stepTok === 'hold' || stepTok === 'onhold') {
+        liveStage = false;
       } else {
         const reportStage = firstText(item, p.reportStagesKeys);
-        liveStage = reportStage ? token(reportStage) === 'inprogress' : true;
+        const rs = token(reportStage);
+        // aasik: blank/Open Ticket Status displays as InProgress and clocks; Hold does not.
+        liveStage = !rs || rs === 'inprogress' || rs === 'open';
       }
       slaMinutes = parseSlaMinutes(item?.[c.closure]) ?? parseSlaMinutes(item?.[c.tat]);
     }
