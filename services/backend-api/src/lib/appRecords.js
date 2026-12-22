@@ -573,6 +573,25 @@ function pickAmountFromRaw(raw) {
   return fallback;
 }
 
+/** Kissflow Travel Request booking amount. Total fare is a different field. */
+const TRAVEL_BOOKING_AMOUNT_KEYS = [
+  'Booking_Amount_1',
+  'Booking_Amount',
+  'FS_Booking_Amount_1',
+  'FS_Booking_Amount',
+  'MC_Total_Booking_Amount',
+];
+
+function travelBookingAmountFromRaw(raw) {
+  return pickFirstPositiveAmount(raw, TRAVEL_BOOKING_AMOUNT_KEYS);
+}
+
+function travelRequestAmount(raw, processId) {
+  if (travelProcessTitle(processId) !== 'Travel request') return pickAmountFromRaw(raw);
+  const booking = travelBookingAmountFromRaw(raw);
+  return booking == null ? null : booking;
+}
+
 function travelProcessTitle(processId) {
   const pid = String(processId || '').toLowerCase();
   if (pid.includes('travel_management')) return 'Travel request';
@@ -1388,10 +1407,20 @@ function overlayTravelPlacesFromItems(records, items, applicationId) {
         if (!Array.isArray(next[key]) || !next[key].length) next[key] = details[key];
         continue;
       }
+      if (travel && key === 'raised_amount') {
+        const hasRaisedField = raw.Total_Raise != null || EMS_RAISED_KEYS.some((field) => raw[field] != null && raw[field] !== '');
+        if (hasRaisedField) next[key] = details[key];
+        continue;
+      }
       if (next[key] == null || next[key] === '') next[key] = details[key];
     }
     if (ems && (!next.expense_type || next.expense_type === '—')) {
       next.expense_type = pickTravelExpenseType(raw) || next.expense_type;
+    }
+    if (travel && travelProcessTitle(String(next.process_id || raw._process_id || '')) === 'Travel request') {
+      const hasBookingField = TRAVEL_BOOKING_AMOUNT_KEYS.some((field) => raw[field] != null && raw[field] !== '')
+        || raw.FS_Total_Fare_1 != null;
+      if (hasBookingField) next.amount = travelBookingAmountFromRaw(raw) ?? null;
     }
     if (travel && /^\d+$/.test(String(next.request_id || '').trim())) {
       const docId = travelDocumentNumber(raw);
@@ -3461,7 +3490,7 @@ function buildLiveRecordRows(allItems, applicationId) {
       current_step: (solar ? pickSolarStep(raw, pickCurrentStep(raw)) : pickCurrentStep(raw))
         || (solar ? '' : String(raw?._status || '')),
       created_at: created,
-      amount: (travel || ems) ? pickAmountFromRaw(raw) : undefined,
+      amount: travel ? travelRequestAmount(raw, processId) : (ems ? pickAmountFromRaw(raw) : undefined),
       trip_type: tripType,
       from_city: fromCity,
       to_city: toCity,
@@ -4621,4 +4650,5 @@ module.exports = {
   isPmApp,
   buildPmPortfolioFromRecords,
   pickAmountFromRaw,
+  travelBookingAmountFromRaw,
 };
