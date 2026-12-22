@@ -45,6 +45,38 @@ test('pickAmountFromRaw parses INR strings and nested v', () => {
   assert.equal(pickAmountFromRaw({ FS_Booking_Amount: 45312 }), 45312);
 });
 
+test('travel request booking amount uses Booking Amount, not total fare', () => {
+  const rows = buildLiveRecordRows([{
+    _id: 'PkEjrL6Mj96S',
+    _process_id: 'Travel_Management_A02',
+    Name: 'TRB-RIL_RMC-FY26-009',
+    Booking_Amount_1: '10820 INR',
+    FS_Booking_Amount_1: 19783,
+    FS_Total_Fare_1: 11957,
+    _status: 'InProgress',
+  }, {
+    _id: 'ash1',
+    _process_id: 'Travel_Management_A02',
+    Name: 'TRB-RIL_Ash Handling-FY26-009',
+    Booking_Amount_1: '10820 INR',
+    _status: 'Completed',
+  }], 'Expense_and_Travel_Management_A00');
+  assert.equal(rows[0].amount, 10820);
+  assert.equal(rows[1].amount, 10820);
+
+  const overlay = overlayTravelPlacesFromItems(
+    [{ id: 'PkEjrL6Mj96S', process_id: 'Travel request', amount: 11957 }],
+    [{
+      _id: 'PkEjrL6Mj96S',
+      Booking_Amount_1: '10820 INR',
+      FS_Booking_Amount_1: 19783,
+      FS_Total_Fare_1: 11957,
+    }],
+    'Expense_and_Travel_Management_A00',
+  );
+  assert.equal(overlay[0].amount, 10820);
+});
+
 test('pickAmountFromRaw returns null when no amount field exists', () => {
   assert.equal(pickAmountFromRaw({ Title: 'Trip' }), null);
   assert.equal(pickAmountFromRaw(null), null);
