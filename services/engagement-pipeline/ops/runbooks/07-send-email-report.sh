@@ -276,6 +276,9 @@ for attempt in 1 2 3; do
 done
 if [[ "${STATUS}" != "SENT" ]]; then
   log "Email send FAILED"
+  export ERROR_MESSAGE="SMTP delivery failed (smtp ${curl_status})${ERROR_MESSAGE:+. ${ERROR_MESSAGE}}"
+elif [[ -n "${DISPATCH_STATE_DIR:-}" && -d "${DISPATCH_STATE_DIR}" ]]; then
+  touch "${DISPATCH_STATE_DIR}/sent"
 fi
 
 jq -n \
@@ -328,11 +331,15 @@ if [[ -f "${REPO_ROOT}/ops/runbooks/record-report-delivery.sh" ]]; then
   fi
   bash "${REPO_ROOT}/ops/runbooks/record-report-delivery.sh" \
     || log "Warning: failed to record delivery history (non-fatal)"
+  if [[ -n "${DISPATCH_STATE_DIR:-}" && -d "${DISPATCH_STATE_DIR}" ]]; then
+    touch "${DISPATCH_STATE_DIR}/recorded"
+  fi
 fi
 
 [[ "${STATUS}" == "SENT" ]] || stop "Delivery failed. See audit record: ${AUDIT_FILE}"
 
-if [[ "${STATUS}" == "SENT" && -f "${REPO_ROOT}/ops/runbooks/cache-report-html.sh" ]]; then
+# Last-snapshot sends carry a "Data as of" note; keep the cached copy clean.
+if [[ "${STATUS}" == "SENT" && "${SKIP_REPORT_CACHE:-}" != "true" && -f "${REPO_ROOT}/ops/runbooks/cache-report-html.sh" ]]; then
   if [[ -z "${REPORT_CACHE_KEY:-}" ]]; then
     case "${APPLICATION_ID:-}" in
       Lead_Trcaker_A00) export REPORT_CACHE_KEY="lead-tracker:${GROUP_SLUG:-modepro}" ;;

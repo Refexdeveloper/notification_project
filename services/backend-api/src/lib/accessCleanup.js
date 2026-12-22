@@ -96,18 +96,28 @@ async function buildCleanupSuggestions({
 
     try {
       const { rows } = await pool.query(
-        `SELECT lower(trim(coalesce(
+        `WITH latest AS (
+           SELECT DISTINCT ON (process_id, instance_id)
+             requester_email, source_payload, snapshot_at
+           FROM engagement_reporting.item
+           WHERE environment = $1
+           ORDER BY process_id, instance_id, snapshot_at DESC
+         )
+         SELECT lower(trim(coalesce(
             source_payload->>'_created_by_email',
             source_payload->>'CreatedByEmail',
             source_payload->'_created_by'->>'Email',
             source_payload->'_created_by'->>'email',
-            source_payload->>'Requester_Email'
+            source_payload->>'Requester_Email',
+            requester_email
           ))) AS email,
           count(*)::int AS item_count,
-          max(coalesce(modified_at, synced_at)) AS last_activity
-         FROM kissflow_mirror.item
-         WHERE environment = $1
-           AND is_deleted = false
+          max(CASE
+            WHEN source_payload->>'_modified_at' ~ '^\\d{4}-\\d{2}-\\d{2}'
+              THEN (source_payload->>'_modified_at')::timestamptz
+            ELSE snapshot_at
+          END) AS last_activity
+         FROM latest
          GROUP BY 1`,
         [environment],
       );

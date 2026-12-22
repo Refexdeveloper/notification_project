@@ -51,7 +51,9 @@ plan() {
   log "Image:     ${IMAGE}"
   log "Cloud SQL: ${CLOUD_SQL_CONNECTION}"
   log "Runbook:   19-dispatch-scheduled-report.sh (ingest → render → send)"
-  log "Trigger:   GET /?schedule_id=<report_schedule_id>"
+  log "Trigger:   GET /?schedule_id=<report_schedule_id> → 202, queued and sent one at a time"
+  log "Status:    GET /status (running + queued schedule ids)"
+  log "Instances: exactly 1, CPU always allocated (background queue + shared staging tables)"
   log ""
   log "After deploy:"
   log "  SCHEDULE_RUNNER_URL=<service-url> bash ops/runbooks/32-provision-schedulers-from-postgresql.sh plan"
@@ -94,8 +96,9 @@ deploy_service() {
     --memory=1Gi \
     --cpu=1 \
     --timeout=1800 \
-    --min-instances=0 \
-    --max-instances=3
+    --no-cpu-throttling \
+    --min-instances=1 \
+    --max-instances=1
 
   log "Routing 100% live traffic to latest ${SERVICE} revision"
   gcloud run services update-traffic "${SERVICE}" \

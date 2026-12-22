@@ -12,6 +12,7 @@ const {
 const { extractFieldsFromItems, readFieldDiscovery } = require('./fieldDiscovery');
 const { sendTransactionalMail } = require('./smtpTransactional');
 const { extraProcessIdsForApplication, LEAD_APP_ID, LEAD_PROCESS_ID } = require('./leadScope');
+const { mirrorEnabled } = require('./mirrorStore');
 
 const DEFAULT_TZ = 'Asia/Kolkata';
 const MAIL_FONT = 'Arial, Helvetica, sans-serif';
@@ -621,7 +622,7 @@ async function loadRecords(environment, applicationId, processId) {
   }
   if (!processIds.length) processIds.push(applicationId);
 
-  const mirror = await getPool().query(
+  const mirror = !mirrorEnabled() ? { rows: [] } : await getPool().query(
     `SELECT process_id, instance_id, process_status, request_id, source_payload
      FROM kissflow_mirror.item
      WHERE environment = $1
@@ -739,7 +740,7 @@ async function fetchLeadDetail({ environment, processId, instanceId, credentials
 }
 
 async function persistLiveLeads(environment, applicationId, items) {
-  if (!items.length) return;
+  if (!items.length || !mirrorEnabled()) return;
   const pool = getPool();
   for (let i = 0; i < items.length; i += 50) {
     const chunk = items.slice(i, i + 50);
@@ -780,7 +781,7 @@ async function persistLiveLeads(environment, applicationId, items) {
 }
 
 async function markMissingRgmlLeadsDeleted(environment, applicationId, processId, liveInstanceIds) {
-  if (!liveInstanceIds.length) return;
+  if (!liveInstanceIds.length || !mirrorEnabled()) return;
   await getPool().query(
     `UPDATE kissflow_mirror.item
      SET is_deleted = true, synced_at = now()
