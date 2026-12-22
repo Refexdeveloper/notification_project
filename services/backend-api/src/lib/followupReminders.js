@@ -135,6 +135,19 @@ function readPayloadField(payload, fieldName) {
   return undefined;
 }
 
+function leadCustomer(payload) {
+  return asText(readPayloadField(payload, 'Untitled_Field'))
+    || asText(payload.Customer)
+    || asText(payload.Customer_Name)
+    || asText(payload.Company_Name);
+}
+
+function leadStage(payload) {
+  return asText(readPayloadField(payload, 'RGML_Lead_Stages'))
+    || asText(payload.Lead_Stage)
+    || asText(payload.Stage);
+}
+
 function leadTitle(payload, titleField) {
   return asText(readPayloadField(payload, titleField))
     || asText(payload.Name)
@@ -273,6 +286,8 @@ function expandLeadFollowups(row, config, userDirectory = new Map()) {
   const base = {
     process_id: row.process_id,
     title: leadTitle(payload, config.title_field) || asText(payload.Lead_Number),
+    customer: leadCustomer(payload),
+    lead_stage: leadStage(payload),
     request_id: asText(payload.Lead_Number) || asText(payload.Lead_ID) || asText(payload._request_number) || asText(row.request_id) || leadId,
     status,
     recipient_email: recipient,
@@ -354,15 +369,76 @@ function escapeHtml(value) {
     .replace(/"/g, '&quot;');
 }
 
+function statusPill(status) {
+  const label = String(status || 'Open').trim() || 'Open';
+  const closed = /closed|close|completed|complete|done|rejected|withdrawn|cancelled|canceled/i.test(label);
+  const bg = closed ? '#f1f5f9' : '#e8f7ee';
+  const color = closed ? '#475569' : '#146c43';
+  const border = closed ? '#e2e8f0' : '#b7e4c7';
+  return `<span style="display:inline-block;padding:3px 9px;border-radius:999px;background:${bg};border:1px solid ${border};color:${color};font-size:11px;font-weight:bold;letter-spacing:0.2px;">${escapeHtml(label)}</span>`;
+}
+
 function renderFollowupList(items) {
-  return items.map((item) => (
-    `<tr>
-      <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;">${escapeHtml(item.followup_label)}</td>
-      <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;">${escapeHtml(item.title)}</td>
-      <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;">${escapeHtml(item.request_id)}</td>
-      <td style="padding:8px 10px;border-bottom:1px solid #e2e8f0;">${escapeHtml(item.status || '—')}</td>
-    </tr>`
-  )).join('');
+  return items.map((item, index) => {
+    const bg = index % 2 === 0 ? '#ffffff' : '#f8fafc';
+    return `<tr>
+      <td style="padding:12px 12px;border-bottom:1px solid #e8eef5;background:${bg};color:#1e4f8a;font-size:12.5px;white-space:nowrap;">${escapeHtml(item.followup_label)}</td>
+      <td style="padding:12px 12px;border-bottom:1px solid #e8eef5;background:${bg};color:#0f172a;font-size:13px;font-weight:bold;">${escapeHtml(item.customer || '—')}</td>
+      <td style="padding:12px 12px;border-bottom:1px solid #e8eef5;background:${bg};color:#1e4f8a;font-size:12.5px;font-weight:bold;">${escapeHtml(item.lead_stage || '—')}</td>
+      <td style="padding:12px 12px;border-bottom:1px solid #e8eef5;background:${bg};color:#334155;font-size:12.5px;">${escapeHtml(item.title)}</td>
+      <td style="padding:12px 12px;border-bottom:1px solid #e8eef5;background:${bg};color:#64748b;font-size:12px;">${escapeHtml(item.request_id)}</td>
+      <td style="padding:12px 12px;border-bottom:1px solid #e8eef5;background:${bg};">${statusPill(item.status)}</td>
+    </tr>`;
+  }).join('');
+}
+
+function wrapFollowupMail({ eyebrow, title, intro, items, accent, accentSoft, footer }) {
+  const countLabel = items.length === 1 ? '1 follow-up' : `${items.length} follow-ups`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef2f6;margin:0;padding:0;">
+  <tr><td align="center" style="padding:28px 12px;">
+    <table role="presentation" width="680" cellpadding="0" cellspacing="0" style="width:100%;max-width:680px;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e2e8f0;">
+      <tr><td style="padding:22px 28px 16px 28px;background:#ffffff;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+          <td valign="middle" width="168">
+            <img src="https://storage.googleapis.com/aasik-refex-report-assets/refexone-logo.png" alt="refexOne" width="148" style="display:block;max-width:148px;height:auto;border:0;">
+          </td>
+          <td valign="middle" style="padding-left:16px;border-left:1px solid #e5e7eb;">
+            <div style="font-family:Arial,sans-serif;font-size:11px;font-weight:bold;letter-spacing:0.8px;text-transform:uppercase;color:${accent};">${escapeHtml(eyebrow)}</div>
+            <div style="font-family:Arial,sans-serif;font-size:20px;font-weight:bold;color:#0f172a;margin-top:4px;">${escapeHtml(title)}</div>
+            <div style="font-family:Arial,sans-serif;font-size:12px;color:#64748b;margin-top:4px;">Lead Tracker &middot; Refex Mobility</div>
+          </td>
+        </tr></table>
+      </td></tr>
+      <tr><td style="height:6px;background:${accent};line-height:6px;font-size:0;">&nbsp;</td></tr>
+      <tr><td style="padding:22px 28px 8px 28px;font-family:Arial,sans-serif;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+          <tr>
+            <td style="background:${accentSoft};border:1px solid ${accent}33;border-radius:10px;padding:14px 16px;">
+              <div style="font-size:14px;color:#0f172a;line-height:1.5;">${escapeHtml(intro)}</div>
+              <div style="font-size:12px;color:#64748b;margin-top:6px;">${escapeHtml(countLabel)} &middot; times shown in IST</div>
+            </td>
+          </tr>
+        </table>
+      </td></tr>
+      <tr><td style="padding:16px 28px 8px 28px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+          <tr>
+            <th align="left" style="padding:11px 12px;background:${accent};color:#ffffff;font-family:Arial,sans-serif;font-size:11px;letter-spacing:0.4px;text-transform:uppercase;">When</th>
+            <th align="left" style="padding:11px 12px;background:${accent};color:#ffffff;font-family:Arial,sans-serif;font-size:11px;letter-spacing:0.4px;text-transform:uppercase;">Customer</th>
+            <th align="left" style="padding:11px 12px;background:${accent};color:#ffffff;font-family:Arial,sans-serif;font-size:11px;letter-spacing:0.4px;text-transform:uppercase;">Lead Stage</th>
+            <th align="left" style="padding:11px 12px;background:${accent};color:#ffffff;font-family:Arial,sans-serif;font-size:11px;letter-spacing:0.4px;text-transform:uppercase;">Lead</th>
+            <th align="left" style="padding:11px 12px;background:${accent};color:#ffffff;font-family:Arial,sans-serif;font-size:11px;letter-spacing:0.4px;text-transform:uppercase;">ID</th>
+            <th align="left" style="padding:11px 12px;background:${accent};color:#ffffff;font-family:Arial,sans-serif;font-size:11px;letter-spacing:0.4px;text-transform:uppercase;">Status</th>
+          </tr>
+          ${renderFollowupList(items)}
+        </table>
+      </td></tr>
+      <tr><td style="padding:16px 28px 24px 28px;font-family:Arial,sans-serif;font-size:12px;color:#64748b;line-height:1.5;">
+        ${escapeHtml(footer)}
+      </td></tr>
+    </table>
+  </td></tr>
+</table>`;
 }
 
 function buildUpcomingMail(items, config) {
@@ -374,19 +450,16 @@ function buildUpcomingMail(items, config) {
   const intro = items.length === 1
     ? `In the next ${minutes} minutes you have this follow-up scheduled.`
     : `In the next ${minutes} minutes you have ${items.length} follow-ups scheduled.`;
-  const html = `<div style="font-family:Arial,sans-serif;color:#0f172a;line-height:1.5;">
-    <p>${escapeHtml(intro)}</p>
-    <table style="border-collapse:collapse;width:100%;max-width:720px;">
-      <thead><tr>
-        <th align="left" style="padding:8px 10px;border-bottom:2px solid #cbd5e1;">When</th>
-        <th align="left" style="padding:8px 10px;border-bottom:2px solid #cbd5e1;">Lead</th>
-        <th align="left" style="padding:8px 10px;border-bottom:2px solid #cbd5e1;">ID</th>
-        <th align="left" style="padding:8px 10px;border-bottom:2px solid #cbd5e1;">Status</th>
-      </tr></thead>
-      <tbody>${renderFollowupList(items)}</tbody>
-    </table>
-  </div>`;
-  const text = `${intro}\n\n${items.map((item) => `- ${item.followup_label} · ${item.title} (${item.request_id})`).join('\n')}`;
+  const html = wrapFollowupMail({
+    eyebrow: 'Upcoming reminder',
+    title: `Follow-up in ${minutes} minutes`,
+    intro,
+    items,
+    accent: '#c2410c',
+    accentSoft: '#fff7ed',
+    footer: 'Please contact the customer at the scheduled time. This reminder was sent by Notification Engine.',
+  });
+  const text = `${intro}\n\n${items.map((item) => `- ${item.followup_label} · ${item.customer || '—'} · ${item.lead_stage || '—'} · ${item.title} (${item.request_id})`).join('\n')}`;
   return { subject, html, text };
 }
 
@@ -397,19 +470,16 @@ function buildDigestMail(items, config, now = new Date()) {
   const intro = items.length === 1
     ? 'You have 1 follow-up today.'
     : `You have ${items.length} follow-ups today.`;
-  const html = `<div style="font-family:Arial,sans-serif;color:#0f172a;line-height:1.5;">
-    <p>${escapeHtml(intro)}</p>
-    <table style="border-collapse:collapse;width:100%;max-width:720px;">
-      <thead><tr>
-        <th align="left" style="padding:8px 10px;border-bottom:2px solid #cbd5e1;">When</th>
-        <th align="left" style="padding:8px 10px;border-bottom:2px solid #cbd5e1;">Lead</th>
-        <th align="left" style="padding:8px 10px;border-bottom:2px solid #cbd5e1;">ID</th>
-        <th align="left" style="padding:8px 10px;border-bottom:2px solid #cbd5e1;">Status</th>
-      </tr></thead>
-      <tbody>${renderFollowupList(items)}</tbody>
-    </table>
-  </div>`;
-  const text = `${intro}\n\n${items.map((item) => `- ${item.followup_label} · ${item.title} (${item.request_id})`).join('\n')}`;
+  const html = wrapFollowupMail({
+    eyebrow: 'Morning digest',
+    title: "Today's follow-ups",
+    intro,
+    items,
+    accent: '#1e4f8a',
+    accentSoft: '#f2f6fb',
+    footer: `Digest for ${day}. Please complete each follow-up and update Lead Tracker afterwards.`,
+  });
+  const text = `${intro}\n\n${items.map((item) => `- ${item.followup_label} · ${item.customer || '—'} · ${item.lead_stage || '—'} · ${item.title} (${item.request_id})`).join('\n')}`;
   return { subject, html, text, day };
 }
 
@@ -867,6 +937,8 @@ function pickMockFollowupItems(preview, now = new Date()) {
     items: [{
       followup_label: formatIst(new Date(now.getTime() + 30 * 60 * 1000), preview.config.timezone || DEFAULT_TZ),
       title: 'LEAD-Refex Mobility-0000 - Sample lead',
+      customer: 'Sample customer',
+      lead_stage: 'Identified',
       request_id: 'LEAD-Refex Mobility-0000',
       status: 'Open',
     }],
@@ -887,12 +959,16 @@ async function sendMockFollowupMail({ environment, applicationId, to, configOver
     : picked.source === 'today'
       ? 'This is a mock of the today follow-up email. Live sends go to each lead owner.'
       : 'This is a mock of the today follow-up email. No remaining follow-ups are left today, so the next open RGML follow-ups are shown. Live sends go to each lead owner.';
-  const html = `<div style="font-family:Arial,sans-serif;color:#0f172a;line-height:1.5;">
-    <p style="margin:0 0 12px;padding:8px 10px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;">
-      ${escapeHtml(banner)}
-    </p>
-    ${mail.html}
-  </div>`;
+  const html = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef2f6;">
+    <tr><td align="center" style="padding:16px 12px 0 12px;">
+      <table role="presentation" width="680" cellpadding="0" cellspacing="0" style="width:100%;max-width:680px;">
+        <tr><td style="padding:10px 14px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;font-family:Arial,sans-serif;font-size:12.5px;color:#1e3a8a;line-height:1.45;">
+          ${escapeHtml(banner)}
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+  ${mail.html}`;
   const text = `${banner}\n\n${mail.text}`;
   const sent = await sendMailSafe({ to, subject, text, html });
   const saved = preview.config.config_id ? preview.config : await loadConfig(environment, applicationId);

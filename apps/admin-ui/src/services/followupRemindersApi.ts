@@ -30,6 +30,8 @@ export type FollowupConfig = {
 export type FollowupItem = {
   instance_id: string;
   title: string;
+  customer?: string;
+  lead_stage?: string;
   request_id: string;
   status: string;
   recipient_email: string;

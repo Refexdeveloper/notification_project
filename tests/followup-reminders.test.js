@@ -37,6 +37,8 @@ assert.strictEqual(parsed.toISOString(), '2026-12-21T10:45:00.000Z');
 const sampleLead = {
   _id: 'PkEkeWxk7CJZ',
   Name: 'LEAD-Refex Mobility-0003 - testing',
+  Untitled_Field: 'testing',
+  RGML_Lead_Stages: 'Identified',
   Lead_Number: 'LEAD-Refex Mobility-0003',
   Website_and_form: 'Refex Mobility',
   Lead_Status: 'Open',
@@ -87,6 +89,8 @@ const expanded = expandLeadFollowups({
 }, config);
 assert.strictEqual(expanded.length, 2);
 assert.strictEqual(expanded[0].recipient_email, 'raghul.je@refex.co.in');
+assert.strictEqual(expanded[0].customer, 'testing');
+assert.strictEqual(expanded[0].lead_stage, 'Identified');
 assert.strictEqual(expanded[0].followup_at, '2026-12-21T10:45:00.000Z');
 assert.strictEqual(expanded[1].followup_at, '2026-12-23T10:30:00.000Z');
 
@@ -109,9 +113,21 @@ assert.strictEqual(afterSlot.skipped[0].followup_at, '2026-12-21T10:45:00.000Z')
 const upcomingMail = buildUpcomingMail(inWindow.upcoming, config);
 assert.match(upcomingMail.subject, /Follow-up in 30 minutes/);
 assert.match(upcomingMail.text, /next 30 minutes/);
+assert.match(upcomingMail.html, /Customer/);
+assert.match(upcomingMail.html, /testing/);
+assert.match(upcomingMail.html, /Lead Stage/);
+assert.match(upcomingMail.html, /Identified/);
+assert.match(upcomingMail.text, /Identified/);
+assert.match(upcomingMail.html, /refexOne/);
+assert.match(upcomingMail.html, /Upcoming reminder/);
+assert.match(upcomingMail.text, /testing/);
 
 const digestMail = buildDigestMail(inWindow.today, config, now);
 assert.match(digestMail.subject, /Today's follow-ups \(1\)/);
+assert.match(digestMail.html, /Customer/);
+assert.match(digestMail.html, /testing/);
+assert.match(digestMail.html, /Identified/);
+assert.match(digestMail.html, /Morning digest/);
 
 const mockToday = pickMockFollowupItems({ today: inWindow.today, mapped: expanded, config }, new Date('2026-12-21T10:20:00.000Z'));
 assert.strictEqual(mockToday.source, 'today');

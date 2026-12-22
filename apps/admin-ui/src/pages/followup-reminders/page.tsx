@@ -98,6 +98,8 @@ function FollowupTable({ title, rows, empty }: { title: string; rows: FollowupIt
             <thead className="text-xs uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="py-2 pr-3">When</th>
+                <th className="py-2 pr-3">Customer</th>
+                <th className="py-2 pr-3">Lead Stage</th>
                 <th className="py-2 pr-3">Lead</th>
                 <th className="py-2 pr-3">Owner email</th>
                 <th className="py-2">Status</th>
@@ -107,6 +109,8 @@ function FollowupTable({ title, rows, empty }: { title: string; rows: FollowupIt
               {rows.map((row) => (
                 <tr key={`${row.instance_id}-${row.followup_at}`} className="border-t border-slate-100">
                   <td className="py-2 pr-3 whitespace-nowrap">{row.followup_label || '—'}</td>
+                  <td className="py-2 pr-3">{row.customer || '—'}</td>
+                  <td className="py-2 pr-3">{row.lead_stage || '—'}</td>
                   <td className="py-2 pr-3">{row.title}</td>
                   <td className="py-2 pr-3">{row.recipient_email || '—'}</td>
                   <td className="py-2">{row.status || '—'}</td>
@@ -646,7 +650,7 @@ export default function FollowupRemindersPage() {
             <p className="text-sm text-slate-600">Subject: {mockPreview.subject}</p>
             <iframe
               title="Mock follow-up email"
-              className="mt-3 h-72 w-full rounded-xl border border-slate-200 bg-white"
+              className="mt-3 h-[34rem] w-full rounded-xl border border-slate-200 bg-slate-50"
               srcDoc={mockPreview.html}
             />
           </GlassCard>
