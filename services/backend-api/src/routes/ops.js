@@ -16,7 +16,7 @@ const {
   mailPresyncIfDirty,
   loadMirrorStatus,
 } = require('../lib/mirrorStore');
-const { runDueReminders } = require('../lib/followupReminders');
+const { runDueReminders, syncScheduledRgmlLeads } = require('../lib/followupReminders');
 
 const router = express.Router();
 
@@ -603,6 +603,45 @@ router.post('/followup-reminders', async (req, res) => {
     return ok(res, req.correlationId, result);
   } catch (err) {
     return fail(res, req.correlationId, 'FOLLOWUP_REMINDERS_FAILED', err.message, 500, true);
+  }
+});
+
+/**
+ * POST /api/v1/ops/followup-rgml-sync
+ * Daily 05:30 IST RGML lead sync for Follow-up reminders. Manual Sync RGML leads stays available.
+ */
+router.post('/followup-rgml-sync', async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return fail(res, req.correlationId, 'DATABASE_NOT_CONFIGURED', 'PostgreSQL is required', 503);
+  }
+
+  const cronAuth = authorizeCronOrSession(req);
+  if (!cronAuth) {
+    try {
+      const session = await resolveSession(req);
+      if (!session) {
+        return fail(res, req.correlationId, 'UNAUTHENTICATED', 'Session or sync token required', 401);
+      }
+    } catch (err) {
+      return fail(res, req.correlationId, 'UNAUTHENTICATED', err.message, 401);
+    }
+  }
+
+  const environment = normalizeEnvironment(
+    req.query.environment || req.body?.environment || 'production',
+  );
+
+  try {
+    const result = await syncScheduledRgmlLeads({ environment });
+    console.log('[followup-rgml-sync]', JSON.stringify(result));
+    return ok(res, req.correlationId, result);
+  } catch (err) {
+    const status = err.code === 'KISSFLOW_CREDENTIALS_MISSING'
+      ? 400
+      : err.code === 'KISSFLOW_RATE_LIMITED' || err.status === 429
+        ? 429
+        : 500;
+    return fail(res, req.correlationId, err.code || 'FOLLOWUP_RGML_SYNC_FAILED', err.message, status, status !== 400);
   }
 });
 

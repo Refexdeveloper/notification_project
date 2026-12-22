@@ -14,10 +14,15 @@ const { sendTransactionalMail } = require('./smtpTransactional');
 const { extraProcessIdsForApplication, LEAD_APP_ID, LEAD_PROCESS_ID } = require('./leadScope');
 
 const DEFAULT_TZ = 'Asia/Kolkata';
+const MAIL_FONT = 'Arial, Helvetica, sans-serif';
 const CLOSED_RE = /closed|close|completed|complete|done|rejected|withdrawn|cancelled|canceled/i;
 const DRAFT_RE = /draft/i;
 const RGML_WEBSITE = 'Refex Mobility';
 const LIVE_LEAD_CACHE_MS = 5 * 60 * 1000;
+const FOLLOWUP_DATETIME_FIELD = 'Latest_Followup_Date';
+const FOLLOWUP_RECIPIENT_FIELD = 'Final_Sales_Person_user';
+const FOLLOWUP_TITLE_FIELD = 'Name';
+const FOLLOWUP_STATUS_FIELD = 'Lead_Status';
 const liveLeadCache = new Map();
 const liveLeadInflight = new Map();
 
@@ -166,23 +171,43 @@ function leadStatus(payload, statusField, processStatus) {
     || asText(processStatus);
 }
 
+function isFollowupDatetimeField(name) {
+  const value = String(name || '').trim();
+  if (!value) return false;
+  if (/deadline/i.test(value)) return false;
+  return /follow[_ ]?up/i.test(value) || value === FOLLOWUP_DATETIME_FIELD || value === 'latest_followup_date';
+}
+
+function leadTrackerFieldMap() {
+  return {
+    datetime_field: FOLLOWUP_DATETIME_FIELD,
+    recipient_field: FOLLOWUP_RECIPIENT_FIELD,
+    title_field: FOLLOWUP_TITLE_FIELD,
+    status_field: FOLLOWUP_STATUS_FIELD,
+  };
+}
+
+function normalizeFollowupConfig(config) {
+  if (!config) return config;
+  if (config.application_id === LEAD_APP_ID || !config.application_id) {
+    return { ...config, ...leadTrackerFieldMap() };
+  }
+  if (!isFollowupDatetimeField(config.datetime_field)) {
+    return { ...config, datetime_field: FOLLOWUP_DATETIME_FIELD };
+  }
+  return config;
+}
+
 function suggestFieldMap(fields, applicationId) {
   const names = (fields || []).map((f) => f.name || f.id).filter(Boolean);
   const find = (candidates) => candidates.find((name) => names.includes(name)) || '';
-  const datetime = find(['Latest_Followup_Date', 'latest_followup_date', 'Follow_Up_Date_Time', 'Notification_date', 'Deadline', 'Followup_Date', 'Follow_up_Date', 'Next_Followup']);
+  if (applicationId === LEAD_APP_ID) return leadTrackerFieldMap();
+  const datetime = find(['Latest_Followup_Date', 'latest_followup_date', 'Follow_Up_Date_Time', 'Followup_Date', 'Follow_up_Date', 'Next_Followup']);
   const recipient = find(['Final_Sales_Person_user', 'Final_sales_person_email', 'Final', 'Sales_Person_1', 'Sales_Person', 'Assigned_To', '_current_assigned_to', 'Owner']);
   const title = find(['Name', 'Lead_Number', 'Lead_Name', 'Subject', 'Title']);
   const status = find(['Lead_Status', 'Status', '_status']);
-  if (applicationId === LEAD_APP_ID) {
-    return {
-      datetime_field: datetime || 'Latest_Followup_Date',
-      recipient_field: recipient || 'Final_Sales_Person_user',
-      title_field: title || 'Name',
-      status_field: status || 'Lead_Status',
-    };
-  }
   return {
-    datetime_field: datetime,
+    datetime_field: datetime || FOLLOWUP_DATETIME_FIELD,
     recipient_field: recipient,
     title_field: title,
     status_field: status,
@@ -195,10 +220,10 @@ function defaultConfig(environment, applicationId) {
     application_id: applicationId,
     process_id: '',
     enabled: false,
-    datetime_field: '',
-    recipient_field: '',
-    title_field: '',
-    status_field: '',
+    datetime_field: FOLLOWUP_DATETIME_FIELD,
+    recipient_field: FOLLOWUP_RECIPIENT_FIELD,
+    title_field: FOLLOWUP_TITLE_FIELD,
+    status_field: FOLLOWUP_STATUS_FIELD,
     reminder_minutes: 30,
     upcoming_enabled: true,
     digest_enabled: true,
@@ -261,10 +286,11 @@ function collectFollowupEvents(payload, config) {
   if (events.length) return events;
 
   const fallback = parseFollowupAt(
-    readPayloadField(payload, config.datetime_field)
-      || payload.Latest_Followup_Date
+    payload.Latest_Followup_Date
       || payload.latest_followup_date
-      || payload.Notification_date,
+      || (isFollowupDatetimeField(config && config.datetime_field)
+        ? readPayloadField(payload, config.datetime_field)
+        : null),
   );
   if (!fallback) return [];
   return [{
@@ -375,65 +401,67 @@ function statusPill(status) {
   const bg = closed ? '#f1f5f9' : '#e8f7ee';
   const color = closed ? '#475569' : '#146c43';
   const border = closed ? '#e2e8f0' : '#b7e4c7';
-  return `<span style="display:inline-block;padding:3px 9px;border-radius:999px;background:${bg};border:1px solid ${border};color:${color};font-size:11px;font-weight:bold;letter-spacing:0.2px;">${escapeHtml(label)}</span>`;
+  return `<span style="display:inline-block;padding:3px 9px;border-radius:999px;background:${bg};border:1px solid ${border};color:${color};font-family:${MAIL_FONT};font-size:11px;font-weight:bold;letter-spacing:0.2px;">${escapeHtml(label)}</span>`;
 }
 
 function renderFollowupList(items) {
   return items.map((item, index) => {
     const bg = index % 2 === 0 ? '#ffffff' : '#f8fafc';
+    const cell = `padding:12px 12px;border-bottom:1px solid #e8eef5;background:${bg};font-family:${MAIL_FONT};`;
     return `<tr>
-      <td style="padding:12px 12px;border-bottom:1px solid #e8eef5;background:${bg};color:#1e4f8a;font-size:12.5px;white-space:nowrap;">${escapeHtml(item.followup_label)}</td>
-      <td style="padding:12px 12px;border-bottom:1px solid #e8eef5;background:${bg};color:#0f172a;font-size:13px;font-weight:bold;">${escapeHtml(item.customer || '—')}</td>
-      <td style="padding:12px 12px;border-bottom:1px solid #e8eef5;background:${bg};color:#1e4f8a;font-size:12.5px;font-weight:bold;">${escapeHtml(item.lead_stage || '—')}</td>
-      <td style="padding:12px 12px;border-bottom:1px solid #e8eef5;background:${bg};color:#334155;font-size:12.5px;">${escapeHtml(item.title)}</td>
-      <td style="padding:12px 12px;border-bottom:1px solid #e8eef5;background:${bg};color:#64748b;font-size:12px;">${escapeHtml(item.request_id)}</td>
-      <td style="padding:12px 12px;border-bottom:1px solid #e8eef5;background:${bg};">${statusPill(item.status)}</td>
+      <td style="${cell}color:#1e4f8a;font-size:12.5px;white-space:nowrap;">${escapeHtml(item.followup_label)}</td>
+      <td style="${cell}color:#0f172a;font-size:13px;font-weight:bold;">${escapeHtml(item.customer || '—')}</td>
+      <td style="${cell}color:#1e4f8a;font-size:12.5px;font-weight:bold;">${escapeHtml(item.lead_stage || '—')}</td>
+      <td style="${cell}color:#334155;font-size:12.5px;">${escapeHtml(item.title)}</td>
+      <td style="${cell}color:#64748b;font-size:12px;">${escapeHtml(item.request_id)}</td>
+      <td style="${cell}">${statusPill(item.status)}</td>
     </tr>`;
   }).join('');
 }
 
 function wrapFollowupMail({ eyebrow, title, intro, items, accent, accentSoft, footer }) {
   const countLabel = items.length === 1 ? '1 follow-up' : `${items.length} follow-ups`;
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef2f6;margin:0;padding:0;">
-  <tr><td align="center" style="padding:28px 12px;">
-    <table role="presentation" width="680" cellpadding="0" cellspacing="0" style="width:100%;max-width:680px;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e2e8f0;">
-      <tr><td style="padding:22px 28px 16px 28px;background:#ffffff;">
+  const th = `padding:11px 12px;background:${accent};color:#ffffff;font-family:${MAIL_FONT};font-size:11px;letter-spacing:0.4px;text-transform:uppercase;`;
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef2f6;margin:0;padding:0;font-family:${MAIL_FONT};">
+  <tr><td align="center" style="padding:28px 12px;font-family:${MAIL_FONT};">
+    <table role="presentation" width="680" cellpadding="0" cellspacing="0" style="width:100%;max-width:680px;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #e2e8f0;font-family:${MAIL_FONT};">
+      <tr><td style="padding:22px 28px 16px 28px;background:#ffffff;font-family:${MAIL_FONT};">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-          <td valign="middle" width="168">
+          <td valign="middle" width="168" style="font-family:${MAIL_FONT};">
             <img src="https://storage.googleapis.com/aasik-refex-report-assets/refexone-logo.png" alt="refexOne" width="148" style="display:block;max-width:148px;height:auto;border:0;">
           </td>
-          <td valign="middle" style="padding-left:16px;border-left:1px solid #e5e7eb;">
-            <div style="font-family:Arial,sans-serif;font-size:11px;font-weight:bold;letter-spacing:0.8px;text-transform:uppercase;color:${accent};">${escapeHtml(eyebrow)}</div>
-            <div style="font-family:Arial,sans-serif;font-size:20px;font-weight:bold;color:#0f172a;margin-top:4px;">${escapeHtml(title)}</div>
-            <div style="font-family:Arial,sans-serif;font-size:12px;color:#64748b;margin-top:4px;">Lead Tracker &middot; Refex Mobility</div>
+          <td valign="middle" style="padding-left:16px;border-left:1px solid #e5e7eb;font-family:${MAIL_FONT};">
+            <div style="font-family:${MAIL_FONT};font-size:11px;font-weight:bold;letter-spacing:0.8px;text-transform:uppercase;color:${accent};">${escapeHtml(eyebrow)}</div>
+            <div style="font-family:${MAIL_FONT};font-size:20px;font-weight:bold;color:#0f172a;margin-top:4px;">${escapeHtml(title)}</div>
+            <div style="font-family:${MAIL_FONT};font-size:12px;color:#64748b;margin-top:4px;">Lead Tracker &middot; Refex Mobility</div>
           </td>
         </tr></table>
       </td></tr>
-      <tr><td style="height:6px;background:${accent};line-height:6px;font-size:0;">&nbsp;</td></tr>
-      <tr><td style="padding:22px 28px 8px 28px;font-family:Arial,sans-serif;">
+      <tr><td style="height:6px;background:${accent};line-height:6px;font-size:0;font-family:${MAIL_FONT};">&nbsp;</td></tr>
+      <tr><td style="padding:22px 28px 8px 28px;font-family:${MAIL_FONT};">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
           <tr>
-            <td style="background:${accentSoft};border:1px solid ${accent}33;border-radius:10px;padding:14px 16px;">
-              <div style="font-size:14px;color:#0f172a;line-height:1.5;">${escapeHtml(intro)}</div>
-              <div style="font-size:12px;color:#64748b;margin-top:6px;">${escapeHtml(countLabel)} &middot; times shown in IST</div>
+            <td style="background:${accentSoft};border:1px solid ${accent}33;border-radius:10px;padding:14px 16px;font-family:${MAIL_FONT};">
+              <div style="font-family:${MAIL_FONT};font-size:14px;color:#0f172a;line-height:1.5;">${escapeHtml(intro)}</div>
+              <div style="font-family:${MAIL_FONT};font-size:12px;color:#64748b;margin-top:6px;">${escapeHtml(countLabel)} &middot; times shown in IST</div>
             </td>
           </tr>
         </table>
       </td></tr>
-      <tr><td style="padding:16px 28px 8px 28px;">
-        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+      <tr><td style="padding:16px 28px 8px 28px;font-family:${MAIL_FONT};">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;font-family:${MAIL_FONT};">
           <tr>
-            <th align="left" style="padding:11px 12px;background:${accent};color:#ffffff;font-family:Arial,sans-serif;font-size:11px;letter-spacing:0.4px;text-transform:uppercase;">When</th>
-            <th align="left" style="padding:11px 12px;background:${accent};color:#ffffff;font-family:Arial,sans-serif;font-size:11px;letter-spacing:0.4px;text-transform:uppercase;">Customer</th>
-            <th align="left" style="padding:11px 12px;background:${accent};color:#ffffff;font-family:Arial,sans-serif;font-size:11px;letter-spacing:0.4px;text-transform:uppercase;">Lead Stage</th>
-            <th align="left" style="padding:11px 12px;background:${accent};color:#ffffff;font-family:Arial,sans-serif;font-size:11px;letter-spacing:0.4px;text-transform:uppercase;">Lead</th>
-            <th align="left" style="padding:11px 12px;background:${accent};color:#ffffff;font-family:Arial,sans-serif;font-size:11px;letter-spacing:0.4px;text-transform:uppercase;">ID</th>
-            <th align="left" style="padding:11px 12px;background:${accent};color:#ffffff;font-family:Arial,sans-serif;font-size:11px;letter-spacing:0.4px;text-transform:uppercase;">Status</th>
+            <th align="left" style="${th}">When</th>
+            <th align="left" style="${th}">Customer</th>
+            <th align="left" style="${th}">Lead Stage</th>
+            <th align="left" style="${th}">Lead</th>
+            <th align="left" style="${th}">ID</th>
+            <th align="left" style="${th}">Status</th>
           </tr>
           ${renderFollowupList(items)}
         </table>
       </td></tr>
-      <tr><td style="padding:16px 28px 24px 28px;font-family:Arial,sans-serif;font-size:12px;color:#64748b;line-height:1.5;">
+      <tr><td style="padding:16px 28px 24px 28px;font-family:${MAIL_FONT};font-size:12px;color:#64748b;line-height:1.5;">
         ${escapeHtml(footer)}
       </td></tr>
     </table>
@@ -498,7 +526,7 @@ async function loadConfig(environment, applicationId) {
      LIMIT 1`,
     [environment, applicationId],
   );
-  return rows[0] || null;
+  return rows[0] ? normalizeFollowupConfig(rows[0]) : null;
 }
 
 async function listConfigs() {
@@ -509,18 +537,26 @@ async function listConfigs() {
        ON a.environment = c.environment AND a.application_id = c.application_id AND a.is_current = true
      ORDER BY COALESCE(a.application_name, c.application_id)`,
   );
-  return rows;
+  return rows.map((row) => normalizeFollowupConfig(row));
 }
 
 async function saveConfig(environment, applicationId, body, updatedBy) {
   const current = (await loadConfig(environment, applicationId)) || defaultConfig(environment, applicationId);
-  const next = {
-    process_id: body.process_id != null ? String(body.process_id).trim() : current.process_id,
-    enabled: body.enabled != null ? Boolean(body.enabled) : current.enabled,
+  const mapped = normalizeFollowupConfig({
+    ...current,
+    application_id: applicationId,
     datetime_field: body.datetime_field != null ? String(body.datetime_field).trim() : current.datetime_field,
     recipient_field: body.recipient_field != null ? String(body.recipient_field).trim() : current.recipient_field,
     title_field: body.title_field != null ? String(body.title_field).trim() : current.title_field,
     status_field: body.status_field != null ? String(body.status_field).trim() : current.status_field,
+  });
+  const next = {
+    process_id: body.process_id != null ? String(body.process_id).trim() : current.process_id,
+    enabled: body.enabled != null ? Boolean(body.enabled) : current.enabled,
+    datetime_field: mapped.datetime_field,
+    recipient_field: mapped.recipient_field,
+    title_field: mapped.title_field,
+    status_field: mapped.status_field,
     reminder_minutes: body.reminder_minutes != null ? Number(body.reminder_minutes) : current.reminder_minutes,
     upcoming_enabled: body.upcoming_enabled != null ? Boolean(body.upcoming_enabled) : current.upcoming_enabled,
     digest_enabled: body.digest_enabled != null ? Boolean(body.digest_enabled) : current.digest_enabled,
@@ -559,7 +595,7 @@ async function saveConfig(environment, applicationId, body, updatedBy) {
       next.timezone, next.skip_closed, updatedBy || null,
     ],
   );
-  return rows[0];
+  return normalizeFollowupConfig(rows[0]);
 }
 
 async function listProcesses(environment, applicationId) {
@@ -663,11 +699,16 @@ function isRgmlLead(payload) {
   return websiteOf(payload).toLowerCase() === RGML_WEBSITE.toLowerCase();
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function mapPool(items, concurrency, mapper) {
   const out = [];
   for (let i = 0; i < items.length; i += concurrency) {
     const chunk = items.slice(i, i + concurrency);
     out.push(...await Promise.all(chunk.map(mapper)));
+    if (i + concurrency < items.length) await sleep(250);
   }
   return out;
 }
@@ -768,7 +809,7 @@ async function fetchLiveLeadRecords(environment, applicationId, processId) {
     return !site || isRgmlLead(item);
   });
 
-  const detailed = await mapPool(candidates, 12, async (item) => {
+  const detailed = await mapPool(candidates, 3, async (item) => {
     const instanceId = String(item._id || item.Instance_ID || '').trim();
     if (!instanceId) return null;
     let payload = item;
@@ -881,7 +922,7 @@ async function previewFollowups(environment, applicationId, configOverride) {
   for (const [key, value] of Object.entries(configOverride || {})) {
     if (value != null && String(value).trim() !== '') cleanOverride[key] = value;
   }
-  const config = { ...saved, ...cleanOverride };
+  const config = normalizeFollowupConfig({ ...saved, ...cleanOverride, application_id: applicationId });
   const records = await loadRecords(environment, applicationId, config.process_id);
   const userDirectory = await loadUserDirectory(environment);
   const mapped = records.items.flatMap((row) => expandLeadFollowups(row, config, userDirectory));
@@ -922,6 +963,34 @@ async function syncRgmlLeads(environment, applicationId, processId) {
   };
 }
 
+async function syncScheduledRgmlLeads({ environment = 'production' } = {}) {
+  const env = environment || 'production';
+  const configs = isDatabaseConfigured() ? await listConfigs().catch(() => []) : [];
+  const targets = configs.filter((row) => row.application_id === LEAD_APP_ID && row.environment === env);
+  if (!targets.length) {
+    targets.push({
+      environment: env,
+      application_id: LEAD_APP_ID,
+      process_id: LEAD_PROCESS_ID,
+    });
+  }
+  const results = [];
+  for (const config of targets) {
+    const live = await syncRgmlLeads(config.environment, config.application_id, config.process_id || LEAD_PROCESS_ID);
+    results.push({
+      environment: config.environment,
+      application_id: config.application_id,
+      process_id: config.process_id || LEAD_PROCESS_ID,
+      source: live.source,
+      total_count: live.total_count,
+      rgml_count: live.rgml_count,
+      record_count: live.record_count,
+      mapped_count: live.mapped_count,
+    });
+  }
+  return { ran: results.length, results };
+}
+
 function pickMockFollowupItems(preview, now = new Date()) {
   if (preview.today && preview.today.length) {
     return { items: preview.today, used_sample: false, source: 'today' };
@@ -959,10 +1028,10 @@ async function sendMockFollowupMail({ environment, applicationId, to, configOver
     : picked.source === 'today'
       ? 'This is a mock of the today follow-up email. Live sends go to each lead owner.'
       : 'This is a mock of the today follow-up email. No remaining follow-ups are left today, so the next open RGML follow-ups are shown. Live sends go to each lead owner.';
-  const html = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef2f6;">
-    <tr><td align="center" style="padding:16px 12px 0 12px;">
-      <table role="presentation" width="680" cellpadding="0" cellspacing="0" style="width:100%;max-width:680px;">
-        <tr><td style="padding:10px 14px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;font-family:Arial,sans-serif;font-size:12.5px;color:#1e3a8a;line-height:1.45;">
+  const html = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef2f6;font-family:${MAIL_FONT};">
+    <tr><td align="center" style="padding:16px 12px 0 12px;font-family:${MAIL_FONT};">
+      <table role="presentation" width="680" cellpadding="0" cellspacing="0" style="width:100%;max-width:680px;font-family:${MAIL_FONT};">
+        <tr><td style="padding:10px 14px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;font-family:${MAIL_FONT};font-size:12.5px;color:#1e3a8a;line-height:1.45;">
           ${escapeHtml(banner)}
         </td></tr>
       </table>
@@ -1233,7 +1302,8 @@ async function runDueReminders({ now = new Date() } = {}) {
     `SELECT * FROM engagement_reporting.followup_reminder_config WHERE enabled = true`,
   );
   const out = [];
-  for (const config of rows) {
+  for (const raw of rows) {
+    const config = normalizeFollowupConfig(raw);
     const kinds = [];
     if (config.upcoming_enabled) kinds.push('upcoming');
     if (config.digest_enabled && digestDue(config, now)) kinds.push('digest');
@@ -1294,6 +1364,8 @@ module.exports = {
   collectFollowupEvents,
   resolveRecipientEmail,
   isRgmlLead,
+  isFollowupDatetimeField,
+  normalizeFollowupConfig,
   suggestFieldMap,
   defaultConfig,
   buildUpcomingMail,
@@ -1306,6 +1378,7 @@ module.exports = {
   listFields,
   previewFollowups,
   syncRgmlLeads,
+  syncScheduledRgmlLeads,
   sendMockFollowupMail,
   runConfig,
   runDueReminders,

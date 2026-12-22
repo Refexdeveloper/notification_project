@@ -9,6 +9,8 @@ const {
   expandLeadFollowups,
   resolveRecipientEmail,
   isRgmlLead,
+  suggestFieldMap,
+  normalizeFollowupConfig,
   buildUpcomingMail,
   buildDigestMail,
   pickMockFollowupItems,
@@ -120,6 +122,8 @@ assert.match(upcomingMail.html, /Identified/);
 assert.match(upcomingMail.text, /Identified/);
 assert.match(upcomingMail.html, /refexOne/);
 assert.match(upcomingMail.html, /Upcoming reminder/);
+assert.match(upcomingMail.html, /font-family:Arial, Helvetica, sans-serif/);
+assert.match(upcomingMail.html, /padding:12px 12px;border-bottom:1px solid #e8eef5;background:#ffffff;font-family:Arial, Helvetica, sans-serif;/);
 assert.match(upcomingMail.text, /testing/);
 
 const digestMail = buildDigestMail(inWindow.today, config, now);
@@ -154,5 +158,36 @@ const fallback = mapFollowupRow({
   },
 }, config);
 assert.strictEqual(fallback.followup_at, '2026-12-21T10:30:00.000Z');
+
+const deadlineOnly = mapFollowupRow({
+  instance_id: 'PkEk_zv6Ae8Y',
+  source_payload: {
+    Name: 'LEAD-Refex Mobility-1265 - Amal Raj',
+    Lead_Number: 'LEAD-Refex Mobility-1265',
+    Lead_Status: 'Open',
+    Deadline: '2026-12-22T05:58:54Z',
+    Notification_date: '2026-12-22',
+    Final_Sales_Person_user: { Email: 'shraddha.pandey@refex.co.in' },
+  },
+}, { ...config, datetime_field: 'Deadline' });
+assert.strictEqual(deadlineOnly.followup_at, null);
+
+const suggested = suggestFieldMap(
+  [{ name: 'Deadline' }, { name: 'Notification_date' }, { name: 'Latest_Followup_Date' }],
+  'Lead_Trcaker_A00',
+);
+assert.strictEqual(suggested.datetime_field, 'Latest_Followup_Date');
+assert.strictEqual(suggested.recipient_field, 'Final_Sales_Person_user');
+assert.strictEqual(suggested.status_field, 'Lead_Status');
+
+const normalized = normalizeFollowupConfig({
+  application_id: 'Lead_Trcaker_A00',
+  datetime_field: 'Deadline',
+  recipient_field: '_current_assigned_to',
+  status_field: '_status',
+});
+assert.strictEqual(normalized.datetime_field, 'Latest_Followup_Date');
+assert.strictEqual(normalized.recipient_field, 'Final_Sales_Person_user');
+assert.strictEqual(normalized.status_field, 'Lead_Status');
 
 console.log('followup-reminders.test.js passed');

@@ -37,10 +37,10 @@ const emptyConfig = (environment: string, applicationId: string): FollowupConfig
   application_id: applicationId,
   process_id: '',
   enabled: false,
-  datetime_field: '',
-  recipient_field: '',
-  title_field: '',
-  status_field: '',
+  datetime_field: 'Latest_Followup_Date',
+  recipient_field: 'Final_Sales_Person_user',
+  title_field: 'Name',
+  status_field: 'Lead_Status',
   reminder_minutes: 30,
   upcoming_enabled: true,
   digest_enabled: true,
@@ -177,13 +177,15 @@ export default function FollowupRemindersPage() {
       throw new Error(configRes.error || 'Could not load reminder settings');
     }
     const loaded = { ...emptyConfig(environment, applicationId), ...configRes.data.config };
-    const suggested = fieldsRes.data?.suggested || {};
-    if (!loaded.datetime_field && suggested.datetime_field) loaded.datetime_field = String(suggested.datetime_field);
-    if (!loaded.recipient_field && suggested.recipient_field) loaded.recipient_field = String(suggested.recipient_field);
-    if (!loaded.title_field && suggested.title_field) loaded.title_field = String(suggested.title_field);
-    if (!loaded.status_field && suggested.status_field) loaded.status_field = String(suggested.status_field);
+    loaded.datetime_field = 'Latest_Followup_Date';
+    loaded.recipient_field = 'Final_Sales_Person_user';
+    loaded.title_field = loaded.title_field || 'Name';
+    loaded.status_field = 'Lead_Status';
     if (!loaded.process_id && fieldsRes.data?.process_id) loaded.process_id = fieldsRes.data.process_id;
     const merged = nextConfig ? { ...loaded, ...nextConfig } : loaded;
+    merged.datetime_field = 'Latest_Followup_Date';
+    merged.recipient_field = 'Final_Sales_Person_user';
+    merged.status_field = 'Lead_Status';
     setConfig(merged);
     setFields(fieldsRes.data?.fields || []);
     setProcesses(fieldsRes.data?.processes || []);
@@ -463,7 +465,7 @@ export default function FollowupRemindersPage() {
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Calendar reminders</p>
             <h1 className="mt-1 text-2xl font-bold text-slate-900">Follow-up reminders</h1>
             <p className="mt-1 max-w-2xl text-sm text-slate-600">
-              RGML leads are loaded from the Lead Tracker admin list, filtered to Website_and_form = Refex Mobility. Follow-up times come from Latest_Followup_Date and each Follow_Up_Date_Time row, and reminders go to Final_Sales_Person_user.
+              RGML leads are loaded from the Lead Tracker admin list, filtered to Website_and_form = Refex Mobility. This module uses follow-up dates only: Latest_Followup_Date and each Follow_Up_Date_Time row. Reminders go to Final_Sales_Person_user. Leads sync automatically every day at 5:30 AM IST, and you can also click Sync RGML leads.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -559,10 +561,10 @@ export default function FollowupRemindersPage() {
           {config ? (
             <>
               <div className="grid gap-4 md:grid-cols-2">
-                <FieldSelect label="Follow-up date and time" value={config.datetime_field} fields={fields} disabled={!isAdmin} onChange={(datetime_field) => updateConfig({ datetime_field })} />
-                <FieldSelect label="Reminder recipient" value={config.recipient_field} fields={fields} disabled={!isAdmin} onChange={(recipient_field) => updateConfig({ recipient_field })} />
-                <FieldSelect label="Lead / record name" value={config.title_field} fields={fields} disabled={!isAdmin} onChange={(title_field) => updateConfig({ title_field })} />
-                <FieldSelect label="Status" value={config.status_field} fields={fields} disabled={!isAdmin} onChange={(status_field) => updateConfig({ status_field })} />
+                <FieldSelect label="Follow-up date and time" value="Latest_Followup_Date" fields={fields} disabled onChange={() => undefined} />
+                <FieldSelect label="Reminder recipient" value="Final_Sales_Person_user" fields={fields} disabled onChange={() => undefined} />
+                <FieldSelect label="Lead / record name" value={config.title_field || 'Name'} fields={fields} disabled={!isAdmin} onChange={(title_field) => updateConfig({ title_field })} />
+                <FieldSelect label="Status" value="Lead_Status" fields={fields} disabled onChange={() => undefined} />
               </div>
 
               <div className="grid gap-4 md:grid-cols-3">

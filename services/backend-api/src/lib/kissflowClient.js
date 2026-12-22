@@ -24,6 +24,59 @@ function readEnvFileVar(key, filePath) {
   return '';
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function retryWaitMs(res, attempt) {
+  const retryAfter = res && res.headers && typeof res.headers.get === 'function'
+    ? res.headers.get('retry-after')
+    : '';
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds >= 0) return Math.min(Math.max(seconds * 1000, 500), 12000);
+    const dateMs = Date.parse(retryAfter);
+    if (Number.isFinite(dateMs)) return Math.min(Math.max(dateMs - Date.now(), 500), 12000);
+  }
+  return Math.min(800 * (2 ** attempt), 8000);
+}
+
+async function fetchKissflow(url, init, retries = 4) {
+  let res;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    res = await fetch(url, init);
+    if (res.status !== 429 && res.status !== 503) return res;
+    if (attempt === retries) return res;
+    await res.text().catch(() => '');
+    await sleep(retryWaitMs(res, attempt));
+  }
+  return res;
+}
+
+function kissflowHttpError(status, data) {
+  if (status === 429) {
+    const err = new Error('Kissflow is rate-limiting requests. Wait a minute, then click Sync RGML leads again.');
+    err.status = 429;
+    err.code = 'KISSFLOW_RATE_LIMITED';
+    return err;
+  }
+  const detail =
+    (data && typeof data === 'object' && (data.message || data.error || data.Error))
+    || (typeof data === 'string' ? data.slice(0, 200) : '');
+  const err = new Error(
+    status === 403
+      ? '403 Forbidden: Admin Access Key required for Get all items.'
+      : status === 401
+        ? '401 Unauthorized: check Access Key ID / Secret.'
+        : detail
+          ? `Kissflow request failed: HTTP ${status} — ${detail}`
+          : `Kissflow request failed: HTTP ${status}`,
+  );
+  err.status = status;
+  err.code = 'KISSFLOW_REQUEST_FAILED';
+  return err;
+}
+
 function normalizeEnvironment(value) {
   const lower = String(value || '').trim().toLowerCase();
   if (lower === 'production' || lower === 'prod') return 'production';
@@ -187,7 +240,7 @@ async function kissflowGet({
   const appQs = applicationId ? `&_application_id=${encodeURIComponent(applicationId)}` : '';
   const url = `${creds.baseUrl}/process/2/${encodeURIComponent(account)}/admin/${encodeURIComponent(processId)}/item?page_number=${pageNumber}&page_size=${pageSize}&apply_preference=${pref}${appQs}`;
 
-  const res = await fetch(url, {
+  const res = await fetchKissflow(url, {
     headers: {
       'X-Access-Key-Id': creds.keyId,
       'X-Access-Key-Secret': creds.secret,
@@ -206,15 +259,7 @@ async function kissflowGet({
   }
 
   if (!res.ok) {
-    const err = new Error(
-      res.status === 403
-        ? '403 Forbidden: Admin Access Key required for Get all items.'
-        : res.status === 401
-          ? '401 Unauthorized: check Access Key ID / Secret.'
-          : `Kissflow request failed: HTTP ${res.status}`,
-    );
-    err.status = res.status;
-    throw err;
+    throw kissflowHttpError(res.status, data);
   }
 
   return { data, accountId: account, subdomain: creds.subdomain };
@@ -265,7 +310,7 @@ async function kissflowRequest({
     headers['Content-Type'] = 'application/json';
     init.body = typeof body === 'string' ? body : JSON.stringify(body);
   }
-  const res = await fetch(url, init);
+  const res = await fetchKissflow(url, init);
   const text = await res.text();
   let data;
   try {
@@ -274,17 +319,7 @@ async function kissflowRequest({
     data = text;
   }
   if (!res.ok) {
-    const detail =
-      (data && typeof data === 'object' && (data.message || data.error || data.Error))
-      || (typeof data === 'string' ? data.slice(0, 200) : '');
-    const err = new Error(
-      detail
-        ? `Kissflow request failed: HTTP ${res.status} — ${detail}`
-        : `Kissflow request failed: HTTP ${res.status}`,
-    );
-    err.status = res.status;
-    err.code = 'KISSFLOW_REQUEST_FAILED';
-    throw err;
+    throw kissflowHttpError(res.status, data);
   }
   return { data, credentials: creds, status: res.status };
 }
@@ -568,6 +603,7 @@ module.exports = {
   kissflowGet,
   kissflowGetUrl,
   kissflowRequest,
+  fetchKissflow,
   fetchAllKissflowUsers,
   fetchKissflowUserDetail,
   enrichKissflowUsersWithDetails,

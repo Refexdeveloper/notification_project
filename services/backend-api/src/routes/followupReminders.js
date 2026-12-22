@@ -150,8 +150,12 @@ router.post('/:environment/:applicationId/sync', async (req, res) => {
     );
     return ok(res, req.correlationId, data);
   } catch (err) {
-    const status = err.code === 'KISSFLOW_CREDENTIALS_MISSING' ? 400 : 500;
-    return fail(res, req.correlationId, err.code || 'FOLLOWUP_SYNC_FAILED', err.message, status, status === 500);
+    const status = err.code === 'KISSFLOW_CREDENTIALS_MISSING'
+      ? 400
+      : err.code === 'KISSFLOW_RATE_LIMITED' || err.status === 429
+        ? 429
+        : 500;
+    return fail(res, req.correlationId, err.code || 'FOLLOWUP_SYNC_FAILED', err.message, status, status !== 400);
   }
 });
 
