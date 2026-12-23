@@ -307,8 +307,7 @@ export async function loadApplicationDashboard(opts: {
 
   const params = new URLSearchParams();
   params.set('environment', opts.environment || 'production');
-  // All dashboard GETs read kissflow_mirror (Admin + Analytics + CEO). Live is POST /refresh only.
-  params.set('mirror', '1');
+  // Dashboard GETs land on the saved engagement data (Admin + Analytics + CEO). Live is POST /refresh only.
   try {
     if (typeof window !== 'undefined') {
       const sp = new URLSearchParams(window.location.search);

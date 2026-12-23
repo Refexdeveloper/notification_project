@@ -1,5 +1,7 @@
 'use strict';
 
+const { mirrorEnabled } = require('./mirrorStore');
+
 const GCP_PROJECT = process.env.GCP_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || 'master-diorama-489103-u2';
 const GCP_REGION = process.env.GCP_REGION || 'asia-south1';
 const SCHEDULE_RUNNER_URL = String(process.env.SCHEDULE_RUNNER_URL || '').trim().replace(/\/$/, '');
@@ -234,7 +236,15 @@ async function syncScheduleCloudJob(row) {
 
   let presync = null;
   const presyncCron = shiftCronHoursBack(cron, 2);
-  if (presyncCron && BACKEND_API_URL) {
+  if (!mirrorEnabled()) {
+    const presyncResource = `${parent}/jobs/${presyncJobNameFor(scheduleId)}`;
+    try {
+      await schedulerFetch(`${presyncResource}:pause`, { method: 'POST', body: {}, token });
+      presync = { job_name: presyncJobNameFor(scheduleId), action: 'paused', state: 'PAUSED' };
+    } catch (err) {
+      if (err.status !== 404) throw err;
+    }
+  } else if (presyncCron && BACKEND_API_URL) {
     const presyncName = presyncJobNameFor(scheduleId);
     const presyncResource = `${parent}/jobs/${presyncName}`;
     const presyncUri =

@@ -50,6 +50,7 @@ import {
   itsmIssueOccurrenceKey,
   itsmRecordCellText,
   itsmReopenedStamp,
+  itsmPostAssignmentDisplay,
   itsmSlaDisplay,
   stampItsmOccurrenceCounts,
 } from '@/lib/itsmRecordDisplay';
@@ -932,6 +933,14 @@ export default function RecordsTab({ app, embed = false }: Props) {
                                 </span>
                                 {sla.sub ? <p className="mt-1 text-[11px] font-medium tabular-nums text-slate-500">{sla.sub}</p> : null}
                               </div>
+                            </td>
+                          );
+                        }
+                        if (itsmCompanyMode && col.id === 'post_assignment') {
+                          const elapsed = itsmPostAssignmentDisplay(row);
+                          return (
+                            <td key={col.id} className={`${cellPad} align-top whitespace-nowrap tabular-nums font-semibold text-slate-800`}>
+                              {elapsed.primary && elapsed.primary !== '—' ? elapsed.primary : '—'}
                             </td>
                           );
                         }

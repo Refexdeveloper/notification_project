@@ -4,7 +4,7 @@ const { getPool } = require('./db');
 const { persistHourlyIncrementalSyncLog } = require('./incrementalSyncLog');
 const { syncAllProcessFields } = require('./fieldSyncService');
 const { fetchLiveAppMetrics } = require('./kissflowLiveMetrics');
-const { mirrorFreshness } = require('./mirrorStore');
+const { mirrorEnabled, mirrorFreshness } = require('./mirrorStore');
 const {
   ENGAGEMENT_CACHE_TTL_MS,
   ENGAGEMENT_RECORDS_SCHEMA_VERSION,
@@ -102,23 +102,25 @@ async function runIncrementalSyncAll({
 
         let mirrorBehind = false;
         let mirrorMeta = null;
-        try {
-          mirrorMeta = await mirrorFreshness(pool, environment, app.application_id);
-          const cacheMs = cached?.fetched_at ? new Date(cached.fetched_at).getTime() : 0;
-          const mirrorMs = mirrorMeta?.synced_at ? new Date(mirrorMeta.synced_at).getTime() : 0;
-          const cacheCount = Array.isArray(cached?.records) ? cached.records.length : 0;
-          const mirrorCount = Number(mirrorMeta?.count || 0);
-          mirrorBehind = Boolean(
-            cacheMs
-            && (
-              !mirrorMs
-              || mirrorMs + MIRROR_CATCHUP_LAG_MS < cacheMs
-              || (cacheCount > 0 && mirrorCount === 0)
-              || (cacheCount > 50 && Math.abs(mirrorCount - cacheCount) > Math.max(50, Math.floor(cacheCount * 0.1)))
-            ),
-          );
-        } catch {
-          /* mirror probe optional */
+        if (mirrorEnabled()) {
+          try {
+            mirrorMeta = await mirrorFreshness(pool, environment, app.application_id);
+            const cacheMs = cached?.fetched_at ? new Date(cached.fetched_at).getTime() : 0;
+            const mirrorMs = mirrorMeta?.synced_at ? new Date(mirrorMeta.synced_at).getTime() : 0;
+            const cacheCount = Array.isArray(cached?.records) ? cached.records.length : 0;
+            const mirrorCount = Number(mirrorMeta?.count || 0);
+            mirrorBehind = Boolean(
+              cacheMs
+              && (
+                !mirrorMs
+                || mirrorMs + MIRROR_CATCHUP_LAG_MS < cacheMs
+                || (cacheCount > 0 && mirrorCount === 0)
+                || (cacheCount > 50 && Math.abs(mirrorCount - cacheCount) > Math.max(50, Math.floor(cacheCount * 0.1)))
+              ),
+            );
+          } catch {
+            /* mirror probe optional */
+          }
         }
 
         if (cacheFresh && !mirrorBehind) {

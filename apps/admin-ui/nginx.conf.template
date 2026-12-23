@@ -26,21 +26,34 @@ server {
     absolute_redirect off;
     port_in_redirect off;
 
-    # Stable Kissflow CEO paths → NE embed (same UI as analytics/report-ui, mirror data).
+    # Kissflow CEO short paths → aasik_ITSM CEO host (not NE embed /applications/…).
     location = /techhelpdesk {
-        return 302 /applications/production-IT_Service_Management_A00?tab=dashboard&embed=1&mirror=1;
+        add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
+        return 302 https://refex-ceo-dashboards-dhwffeu7pq-el.a.run.app/techhelpdesk;
     }
     location = /travel {
-        return 302 /applications/production-Expense_and_Travel_Management_A00?tab=dashboard&embed=1&mirror=1;
+        add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
+        return 302 https://refex-ceo-dashboards-dhwffeu7pq-el.a.run.app/travel;
     }
     location = /expense {
-        return 302 /applications/production-EMS_001_A00?tab=dashboard&embed=1&mirror=1;
+        add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
+        return 302 https://refex-ceo-dashboards-dhwffeu7pq-el.a.run.app/expense;
     }
     location = /solar {
-        return 302 /applications/production-Solar_Site_Expense_Governance_Syst_A00?tab=dashboard&embed=1&mirror=1;
+        add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
+        return 302 https://refex-ceo-dashboards-dhwffeu7pq-el.a.run.app/solar;
+    }
+
+    # SPA shell must never stick on an old hashed JS bundle after deploy.
+    location = /index.html {
+        add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0";
+        add_header Pragma "no-cache";
+        expires -1;
     }
 
     location / {
+        add_header Cache-Control "no-store, no-cache, must-revalidate, max-age=0" always;
+        add_header Pragma "no-cache" always;
         try_files $uri $uri/ /index.html;
     }
 

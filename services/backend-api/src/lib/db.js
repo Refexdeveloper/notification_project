@@ -8,6 +8,7 @@ const { Pool } = require('pg');
 let pool = null;
 let connector = null;
 let socketAliasDir = null;
+let initPromise = null;
 let forceConnectorOnly = process.env.FORCE_CLOUDSQL_CONNECTOR === 'true'
   || process.env.FORCE_CLOUDSQL_SOCKET === 'false';
 
@@ -124,6 +125,17 @@ async function initPoolViaConnector(instance, auth) {
 }
 
 async function initDatabase() {
+  if (pool) return pool;
+  if (!isDatabaseConfigured()) return null;
+  if (!initPromise) {
+    initPromise = initDatabaseOnce().finally(() => {
+      initPromise = null;
+    });
+  }
+  return initPromise;
+}
+
+async function initDatabaseOnce() {
   if (pool) return pool;
   if (!isDatabaseConfigured()) return null;
 

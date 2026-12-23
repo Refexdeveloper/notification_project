@@ -410,6 +410,19 @@ function hasItsmSlaBreachFlag(row: AppRecordRow): boolean {
   return statusBlob.includes('breach');
 }
 
+export function itsmPostAssignmentDisplay(
+  row: AppRecordRow,
+  now = new Date(),
+): { primary: string; state: 'ok' | 'none' } {
+  const status = String(row.status || '').toLowerCase();
+  const isClosed = status === 'closed' || status === 'rejected' || status === 'completed';
+  const start = row.created_at;
+  const end = isClosed ? (itsmClosedAtDisplay(row) || row.closed_at || row.modified_at || now) : now;
+  const mins = minutesBetween(start, end);
+  if (mins == null || mins < 0) return { primary: '—', state: 'none' };
+  return { primary: formatSlaDuration(mins), state: 'ok' };
+}
+
 /**
  * SLA Breached card and column share this rule:
  * - Closed/rejected/completed: breach flag only

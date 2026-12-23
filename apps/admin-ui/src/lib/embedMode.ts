@@ -40,9 +40,9 @@ export function withEmbedParams(
   if (readEmbedFromSearch(current) && !next.get(EMBED_QUERY)) {
     next.set(EMBED_QUERY, '1');
   }
-  // Preserve return URL when navigating tabs/filters inside embed.
+  // Preserve return URL + CEO mirror when navigating tabs/filters inside embed.
   if (readEmbedFromSearch(current)) {
-    for (const key of [RETURN_TO_QUERY, RETURN_TO_ALT, EMBED_USER_NAME_QUERY, EMBED_USER_TITLE_QUERY]) {
+    for (const key of [RETURN_TO_QUERY, RETURN_TO_ALT, EMBED_USER_NAME_QUERY, EMBED_USER_TITLE_QUERY, 'mirror']) {
       const v = current.get(key);
       if (v && !next.get(key)) next.set(key, v);
     }

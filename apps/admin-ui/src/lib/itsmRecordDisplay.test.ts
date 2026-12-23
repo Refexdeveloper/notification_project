@@ -14,6 +14,7 @@ import {
   itsmExpandTiles,
   countItsmSlaBreached,
   isItsmSlaBreached,
+  itsmPostAssignmentDisplay,
   itsmSlaDisplay,
   itsmTicketName,
   itsmReopenedStamp,
@@ -46,6 +47,7 @@ describe('ITSM_CEO_RECORD_COLUMNS', () => {
       'company_name',
       'assigned_to',
       'sla',
+      'post_assignment',
       'created_at',
       'status',
       'form_status',
@@ -57,6 +59,9 @@ describe('ITSM_CEO_RECORD_COLUMNS', () => {
       'closed_by',
       'closed_at',
     ]);
+    expect(ITSM_CEO_RECORD_COLUMNS.find((c) => c.id === 'post_assignment')?.label).toBe(
+      'Days / time post assignment',
+    );
     expect(ITSM_CEO_RECORD_COLUMNS.find((c) => c.id === 'requested_by')?.label).toBe('Requester Name');
     expect(ITSM_CEO_RECORD_COLUMNS.find((c) => c.id === 'company_name')?.label).toBe('Company');
     expect(ITSM_CEO_RECORD_COLUMNS.find((c) => c.id === 'laptop_label')?.label).toBe('Laptop');
@@ -155,6 +160,29 @@ describe('itsmClosedAtDisplay', () => {
   });
 });
 
+describe('itsmPostAssignmentDisplay', () => {
+  it('formats open age from created_at to now', () => {
+    const now = new Date('2026-12-09T12:00:00.000Z');
+    const display = itsmPostAssignmentDisplay({
+      id: '1',
+      status: 'open',
+      created_at: '2026-12-07T12:00:00.000Z',
+    }, now);
+    expect(display.primary).toBe('2d');
+    expect(display.state).toBe('ok');
+  });
+
+  it('uses closed_at end for closed tickets', () => {
+    const display = itsmPostAssignmentDisplay({
+      id: '2',
+      status: 'closed',
+      created_at: '2026-12-09T08:00:00.000Z',
+      closed_at: '2026-12-09T10:30:00.000Z',
+    });
+    expect(display.primary).toBe('2h 30m');
+  });
+});
+
 describe('itsmSlaDisplay', () => {
   it('closed tickets breach only on flag (not elapsed alone)', () => {
     const overBudgetNoFlag = itsmSlaDisplay({
@@ -193,6 +221,25 @@ describe('itsmSlaDisplay', () => {
 
   it('shows Hold for On Hold stage', () => {
     expect(itsmSlaDisplay({ id: '2', form_status: 'On Hold', sla_minutes: 60 }).primary).toBe('Hold');
+  });
+
+  it('does not treat Ticket Status Open + process_status-as-step as Hold (aasik parity)', () => {
+    // Live cache bug: current_step = InProgress (process status), form_status = Open (Statu_1).
+    // aasik_ITSM Admin clocks Closure_Time; NE must not show Hold / skip Open SLA.
+    const sla = itsmSlaDisplay({
+      id: 'PkEfsqr9k398',
+      request_id: 'IT-IC-RSSPL_CBG-FY026-0009',
+      status: 'open',
+      form_status: 'Open',
+      current_step: 'InProgress',
+      ticket_type: 'Incident',
+      created_at: '2026-12-08T08:57:52Z',
+      modified_at: undefined,
+      closure_minutes: 1440,
+      sla_minutes: undefined,
+    }, new Date('2026-12-09T10:00:00Z'));
+    expect(sla.primary).toBe('Breached');
+    expect(sla.state).toBe('breached');
   });
 
   it('never paints No SLA and prefers Closure Time', () => {

@@ -16,7 +16,71 @@ PGUSER="${PGUSER:-postgres}"
 export PGPASSWORD="${PGPASSWORD:-}"
 
 log() { printf '\n[%s] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*"; }
-stop() { printf '\nSTOP: %s\n' "$*" >&2; exit 1; }
+STOP_REASON=""
+stop() { printf '\nSTOP: %s\n' "$*" >&2; STOP_REASON="$*"; exit 1; }
+
+# Scheduled sends never give up silently: every Kissflow / render failure is noted, the
+# schedule's last snapshot is sent instead, and the notes go to Send history.
+DISPATCH_STATE_OWNED=false
+if [[ -z "${DISPATCH_STATE_DIR:-}" ]]; then
+  DISPATCH_STATE_DIR="$(mktemp -d)"
+  DISPATCH_STATE_OWNED=true
+fi
+export DISPATCH_STATE_DIR
+DISPATCH_FALLBACK_ONLY="${DISPATCH_FALLBACK_ONLY:-false}"
+FAILURE_NOTES=()
+[[ -z "${DISPATCH_FALLBACK_REASON:-}" ]] || FAILURE_NOTES+=("${DISPATCH_FALLBACK_REASON}")
+CURRENT_STEP="loading schedule"
+
+note_failure() {
+  FAILURE_NOTES+=("$*")
+  printf '%s\n' "$*" >> "${DISPATCH_STATE_DIR}/notes" 2>/dev/null || true
+  log "WARNING: $*"
+}
+
+failure_summary() {
+  local out="" note
+  for note in "${FAILURE_NOTES[@]+"${FAILURE_NOTES[@]}"}"; do
+    out="${out:+${out}; }${note}"
+  done
+  printf '%s' "${out}"
+}
+
+record_dispatch_failure() {
+  local reason="$1"
+  [[ "${TEST_SEND:-false}" != "true" ]] || return 0
+  [[ -n "${APPLICATION_ID:-}" && -n "${TO_LIST:-}" ]] || return 0
+  [[ ! -f "${DISPATCH_STATE_DIR}/recorded" ]] || return 0
+  DELIVERY_STATUS=FAILED \
+  RECIPIENTS="${TO_LIST}${CC:+,${CC}}" \
+  ERROR_MESSAGE="${reason}" \
+  REPORT_RUN_ID="report-run-$(date -u +'%Y%m%dT%H%M%SZ')-${SCHEDULE_ID:0:8}" \
+    bash "${REPO_ROOT}/ops/runbooks/record-report-delivery.sh" \
+    || log "Warning: failed to record dispatch failure (non-fatal)"
+  touch "${DISPATCH_STATE_DIR}/recorded"
+}
+
+on_dispatch_exit() {
+  local rc=$?
+  if [[ "${rc}" -ne 0 && ! -f "${DISPATCH_STATE_DIR}/sent" ]]; then
+    record_exit_failure "${rc}"
+  fi
+  if [[ "${DISPATCH_STATE_OWNED}" == "true" ]]; then
+    rm -rf "${DISPATCH_STATE_DIR}"
+  fi
+}
+
+record_exit_failure() {
+  local rc="$1" reason notes
+  reason="${STOP_REASON:-Failed during ${CURRENT_STEP} (exit ${rc})}"
+  notes="$(failure_summary)"
+  [[ -z "${notes}" ]] || reason="${notes}; ${reason}"
+  printf '%s' "${reason}" > "${DISPATCH_STATE_DIR}/failure" 2>/dev/null || true
+  if [[ "${DISPATCH_DEFER_FAILURE_RECORD:-}" != "true" ]]; then
+    record_dispatch_failure "${reason}"
+  fi
+}
+trap on_dispatch_exit EXIT
 
 command -v psql >/dev/null 2>&1 || stop "psql is not installed."
 command -v jq >/dev/null 2>&1 || stop "jq is not installed."
@@ -121,37 +185,85 @@ else
   export BCC="${BCC_LIST}"
 fi
 
-# After Kissflow → engagement_reporting ingest, refresh kissflow_mirror for analytics + mail plane.
-# Prefer backend-api ops (has mirrorStore). Non-fatal if unreachable — T-2h / 05:30 jobs still reconcile.
-apply_kissflow_mirror_for_mail() {
-  if [[ "${TEST_SEND:-false}" == "true" ]]; then
-    return 0
+# Run one ingest/render runbook for a scheduled send. Failures are noted, never fatal.
+run_step() {
+  local label="$1" budget="$2"
+  shift 2
+  CURRENT_STEP="${label}"
+  if [[ "${DISPATCH_FALLBACK_ONLY}" == "true" ]]; then
+    log "Skipping ${label} — sending the last snapshot"
+    return 1
   fi
-  if [[ "${SKIP_MIRROR_APPLY:-}" == "true" ]]; then
-    return 0
-  fi
-  local backend="${BACKEND_URL:-${BACKEND_API_URL:-}}"
-  local token="${INCREMENTAL_SYNC_TOKEN:-}"
-  if [[ -z "${backend}" || -z "${token}" ]]; then
-    log "Mirror apply skipped (BACKEND_URL / INCREMENTAL_SYNC_TOKEN not set on schedule-runner)"
-    return 0
-  fi
-  log "Refreshing kissflow_mirror for ${APPLICATION_ID} after ingest"
-    if curl -sS -m 120 -X POST \
-    "${backend}/api/v1/ops/mirror-reconcile?environment=${ENVIRONMENT:-production}&application_id=${APPLICATION_ID}&token=${token}" \
-    -H "Content-Type: application/json" \
-    -H "X-Sync-Token: ${token}" \
-    -d "{\"environment\":\"${ENVIRONMENT:-production}\",\"application_id\":\"${APPLICATION_ID}\"}" \
-    >/tmp/ne-mirror-reconcile.json 2>/tmp/ne-mirror-reconcile.err; then
-    log "Mirror reconcile accepted for ${APPLICATION_ID}"
-    # Opt-in: only skip live Kissflow overlay when schedule-runner sets USE_MIRROR_FOR_MAIL=true
-    # (after mirror KPI parity is verified for that app).
-    if [[ "${USE_MIRROR_FOR_MAIL:-false}" == "true" ]]; then
-      export SKIP_LIVE_KPI_OVERLAY=true
-      log "SKIP_LIVE_KPI_OVERLAY=true (mail KPIs from snapshot/mirror plane)"
-    fi
+  local rc=0
+  if [[ "${budget}" =~ ^[0-9]+$ && "${budget}" -gt 0 ]] && command -v timeout >/dev/null 2>&1; then
+    timeout -k 15s "${budget}" bash "$@" || rc=$?
   else
-    log "WARNING: mirror reconcile call failed (non-fatal): $(head -c 200 /tmp/ne-mirror-reconcile.err 2>/dev/null || true)"
+    bash "$@" || rc=$?
+  fi
+  if [[ "${rc}" -ne 0 ]]; then
+    if [[ "${rc}" -eq 124 || "${rc}" -eq 137 ]]; then
+      note_failure "${label} timed out after ${budget}s"
+    else
+      note_failure "${label} failed (exit ${rc})"
+    fi
+    return 1
+  fi
+  return 0
+}
+
+# Render into a clean file so a stale *-latest.html from another schedule is never mailed.
+render_report() {
+  local label="$1" script="$2" latest="$3"
+  rm -f "${latest}"
+  if run_step "${label}" "${RENDER_BUDGET_SEC:-1200}" "${script}"; then
+    [[ -s "${latest}" ]] && return 0
+    note_failure "${label} produced no report"
+  fi
+  rm -f "${latest}"
+  return 1
+}
+
+pg_scalar() {
+  psql "host=${PGHOST:-localhost} port=${PGPORT:-5432} dbname=${PGDATABASE} user=${PGUSER}" -t -A -c "$1" 2>/dev/null \
+    | tr -d '\r' | head -n 1 || true
+}
+
+ist_format() {
+  printf "to_char((%s) AT TIME ZONE 'Asia/Kolkata', 'DD Mon YYYY, HH12:MI AM') || ' IST'" "$1"
+}
+
+cache_as_of() {
+  pg_scalar "SELECT $(ist_format updated_at) FROM engagement_reporting.report_html_cache
+             WHERE cache_key = '$(printf '%s' "$1" | sed "s/'/''/g")' LIMIT 1"
+}
+
+snapshot_as_of() {
+  pg_scalar "SELECT $(ist_format 'MAX(COALESCE(load_completed_at, extraction_completed_at, created_at))')
+             FROM engagement_reporting.snapshot_run
+             WHERE application_id = '${APPLICATION_ID}'
+               AND environment = '${ENVIRONMENT:-production}'
+               AND status NOT IN ('IN_PROGRESS', 'PENDING', 'FAILED')"
+}
+
+add_data_as_of_note() {
+  local src="$1" dst="$2" note="$3"
+  if ! python3 - "${src}" "${dst}" "${note}" <<'PY'
+import html, re, sys
+src, dst, note = sys.argv[1:4]
+with open(src, encoding="utf-8", errors="replace") as fh:
+    doc = fh.read()
+banner = (
+    '<div style="margin:0 auto 12px;max-width:760px;padding:10px 14px;border:1px solid #FCD34D;'
+    'background:#FFFBEB;color:#92400E;font:13px/1.5 Arial,Helvetica,sans-serif;border-radius:8px;">'
+    + html.escape(note) + "</div>"
+)
+m = re.search(r"<body[^>]*>", doc, re.I)
+doc = doc[: m.end()] + banner + doc[m.end():] if m else banner + doc
+with open(dst, "w", encoding="utf-8") as fh:
+    fh.write(doc)
+PY
+  then
+    cp "${src}" "${dst}"
   fi
 }
 
@@ -246,17 +358,19 @@ dispatch_pm_style_process() {
       export FULL_INGEST=true
       log "No snapshot yet — FULL_INGEST for ${PROCESS_ID}"
     fi
-    if ! bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/22-ingest-process-and-load.sh"; then
-      if process_has_snapshot "${PROCESS_ID}"; then
-        log "WARNING: ingest failed for ${app_name} — rendering from existing snapshot (entity=${ENTITY_FILTER:-common})"
-      else
-        stop "Ingest failed and no ${app_name} snapshot exists"
+    local can_render=1
+    if ! run_step "${app_name} Kissflow ingest" "${INGEST_BUDGET_SEC:-1200}" \
+      "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/22-ingest-process-and-load.sh"; then
+      if ! process_has_snapshot "${PROCESS_ID}"; then
+        note_failure "No ${app_name} snapshot to render from"
+        can_render=0
       fi
     fi
-    apply_kissflow_mirror_for_mail
     log "Step 2/3: Rendering ${app_name} report"
-    if ! bash "${render_script}"; then
-      log "WARNING: ${app_name} render failed — sending latest cached snapshot report if present"
+    if [[ "${can_render}" -eq 1 ]]; then
+      render_report "${app_name} render" "${render_script}" "${latest}" || true
+    else
+      rm -f "${latest}"
     fi
     log "Step 3/3: Sending ${app_name} report"
     send_cached_report "${latest}" "$(report_cache_key)"
@@ -278,11 +392,18 @@ ingest_travel_processes() {
       export FULL_INGEST=true
       log "No snapshot for ${pid} — full Kissflow ingest"
     fi
-    if bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/22-ingest-process-and-load.sh"; then
+    if [[ "${TEST_SEND}" == "true" ]]; then
+      if bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/22-ingest-process-and-load.sh"; then
+        ok=$((ok + 1))
+      else
+        failed+=("${pid}")
+        log "WARNING: ingest failed for ${APPLICATION_ID}/${pid}"
+      fi
+    elif run_step "Travel Kissflow ingest ${pid}" "${INGEST_BUDGET_SEC:-1200}" \
+      "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/22-ingest-process-and-load.sh"; then
       ok=$((ok + 1))
     else
       failed+=("${pid}")
-      log "WARNING: ingest failed for ${APPLICATION_ID}/${pid}"
     fi
   done
   export FULL_INGEST="${saved_full}"
@@ -360,11 +481,17 @@ dispatch_travel_usage_report() {
   else
     log "Step 1/3: Incremental Travel sync (delta since last watermark; carry-forward prior items)"
     export FULL_INGEST=false
-    ingest_travel_processes || stop "Travel ingest failed and no snapshot exists"
-    apply_kissflow_mirror_for_mail
+    local can_render=1
+    if ! ingest_travel_processes; then
+      note_failure "No Travel snapshot to render from"
+      can_render=0
+    fi
     log "Step 2/3: Rendering ${ENTITY_FILTER} Travel usage report"
-    bash "${render_script}" || stop "Travel render failed — not sending stale cached HTML"
-    [[ -f "${latest}" ]] || stop "Travel render did not produce ${latest}"
+    if [[ "${can_render}" -eq 1 ]]; then
+      render_report "Travel render" "${render_script}" "${latest}" || true
+    else
+      rm -f "${latest}"
+    fi
     log "Step 3/3: Sending ${ENTITY_FILTER} Travel usage report"
     send_cached_report "${latest}" "$(report_cache_key)"
     log "Travel Management ingest-render-send completed (${ENTITY_FILTER})"
@@ -427,23 +554,58 @@ send_test_report() {
   bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/07-send-email-report.sh"
 }
 
+# Cache keys that hold this schedule's own last report, newest scope first. Travel keys are
+# shared by schedules with different scope (Travel Desk vs Travel Daily), so only the
+# schedule key is safe there. Never fall back to another entity's report.
+fallback_cache_keys() {
+  local cache_key="$1"
+  schedule_cache_key
+  if [[ -n "${cache_key}" && "${APPLICATION_ID}" != "Expense_and_Travel_Management_A00" ]]; then
+    printf '%s\n' "${cache_key}"
+  fi
+}
+
 send_cached_report() {
   local report_file="$1"
   local cache_key="${2:-}"
+  local from_cache="" key as_of="" send_file
+  CURRENT_STEP="loading last snapshot"
   mkdir -p "$(dirname "${report_file}")"
-  if [[ ! -f "${report_file}" ]]; then
-    if [[ -n "${cache_key}" ]] && bash "${REPO_ROOT}/ops/runbooks/load-cached-report-html.sh" "${cache_key}" "${report_file}"; then
-      log "Scheduled send: loaded cached report from PostgreSQL (${cache_key})"
-    elif bash "${REPO_ROOT}/ops/runbooks/load-cached-report-html.sh" "$(schedule_cache_key)" "${report_file}"; then
-      log "Scheduled send: loaded cached report from PostgreSQL ($(schedule_cache_key))"
-    elif bash "${REPO_ROOT}/ops/runbooks/load-latest-cached-report-html.sh" "${APPLICATION_ID}" "${report_file}" "${cache_key%%:*}"; then
-      log "Scheduled send: loaded latest cached report for ${APPLICATION_ID}"
-    fi
+  if [[ ! -s "${report_file}" ]]; then
+    rm -f "${report_file}"
+    while IFS= read -r key; do
+      [[ -n "${key}" ]] || continue
+      if bash "${REPO_ROOT}/ops/runbooks/load-cached-report-html.sh" "${key}" "${report_file}"; then
+        from_cache="${key}"
+        log "Scheduled send: using last snapshot from PostgreSQL (${key})"
+        break
+      fi
+    done < <(fallback_cache_keys "${cache_key}")
   fi
-  [[ -f "${report_file}" ]] || stop "No cached report at ${report_file}. Run a full scheduled send once, then retry test email."
+  [[ -s "${report_file}" ]] || stop "Report could not be rendered and no earlier snapshot is cached for schedule ${SCHEDULE_ID}"
+
   export REPORT_CACHE_KEY="$(report_cache_key)"
   export REPORT_CACHE_KEY_SCHEDULE="$(schedule_cache_key)"
-  export REPORT_FILE_OVERRIDE="${report_file}"
+  send_file="${report_file}"
+  if [[ ${#FAILURE_NOTES[@]} -gt 0 || -n "${from_cache}" ]]; then
+    if [[ -n "${from_cache}" ]]; then
+      as_of="$(cache_as_of "${from_cache}")"
+    else
+      as_of="$(snapshot_as_of)"
+      # Fresh render from the saved snapshot: keep it (without the note) for the next fallback.
+      bash "${REPO_ROOT}/ops/runbooks/cache-report-html.sh" "${report_file}" "${REPORT_CACHE_KEY}" \
+        || log "Warning: failed to cache rendered report (non-fatal)"
+    fi
+    as_of="${as_of:-the last successful refresh}"
+    send_file="${report_file%.html}-send.html"
+    add_data_as_of_note "${report_file}" "${send_file}" \
+      "Data as of ${as_of}. Live Kissflow data could not be refreshed for this send, so the last saved snapshot is shown."
+    export SKIP_REPORT_CACHE=true
+    export ERROR_MESSAGE="Sent last snapshot (data as of ${as_of}). $(failure_summary)"
+    log "Scheduled send: ${ERROR_MESSAGE}"
+  fi
+  export REPORT_FILE_OVERRIDE="${send_file}"
+  CURRENT_STEP="sending email"
   bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/07-send-email-report.sh"
 }
 
@@ -537,9 +699,9 @@ case "${APPLICATION_ID}" in
       log "Lead Tracker test send completed"
     else
       log "Step 2/3: Rendering Lead Tracker report"
-      if ! bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/17-render-lead-tracker-html-report.sh"; then
-        log "WARNING: Lead Tracker render failed — sending latest cached snapshot report if present"
-      fi
+      render_report "Lead Tracker render" \
+        "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/17-render-lead-tracker-html-report.sh" \
+        "${REPO_ROOT}/templates/generated/lead-tracker-${GROUP_SLUG}-latest.html" || true
       log "Step 3/3: Sending Lead Tracker report"
       send_cached_report "${REPO_ROOT}/templates/generated/lead-tracker-${GROUP_SLUG}-latest.html" "$(report_cache_key)"
       log "Lead Tracker ingest-render-send completed"
@@ -617,25 +779,14 @@ case "${APPLICATION_ID}" in
             log "Snapshot sparse/missing — FULL_INGEST for ${ITSM_PROCESS_ID}"
             export FULL_INGEST=true
           fi
-          ITSM_INGEST_BUDGET_SEC="${ITSM_INGEST_BUDGET_SEC:-600}"
-          if command -v timeout >/dev/null 2>&1; then
-            timeout -k 15s "${ITSM_INGEST_BUDGET_SEC}" bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/09-ingest-and-load.sh" \
-              || log "WARNING: ITSM ingest failed/timed out after ${ITSM_INGEST_BUDGET_SEC}s — rendering with live Kissflow overlay + existing snapshot"
-          else
-            bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/09-ingest-and-load.sh" \
-              || log "WARNING: ITSM ingest failed — rendering with live Kissflow overlay + existing snapshot"
-          fi
+          run_step "ITSM Kissflow ingest" "${ITSM_INGEST_BUDGET_SEC:-600}" \
+            "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/09-ingest-and-load.sh" || true
           ;;
       esac
       log "Step 2/3: Rendering ITSM report"
-      ITSM_RENDER_BUDGET_SEC="${ITSM_RENDER_BUDGET_SEC:-900}"
-      if command -v timeout >/dev/null 2>&1; then
-        timeout -k 15s "${ITSM_RENDER_BUDGET_SEC}" bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/06-render-html-report.sh" \
-          || log "WARNING: ITSM render failed/timed out — sending latest cached snapshot report if present"
-      else
-        bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/06-render-html-report.sh" \
-          || log "WARNING: ITSM render failed — sending latest cached snapshot report if present"
-      fi
+      RENDER_BUDGET_SEC="${ITSM_RENDER_BUDGET_SEC:-900}" render_report "ITSM render" \
+        "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/06-render-html-report.sh" \
+        "${REPO_ROOT}/templates/generated/report-latest.html" || true
       log "Step 3/3: Sending ITSM report"
       send_cached_report "${REPO_ROOT}/templates/generated/report-latest.html" "$(report_cache_key)"
       log "ITSM ingest-render-send completed"
@@ -658,6 +809,8 @@ case "${APPLICATION_ID}" in
     else
       export PROCESS_ID="${PROCESS_ID:-Project_Sub_Task_A01}"
       pm_entity_key="$(printf '%s' "${ENTITY_FILTER:-}" | tr '[:upper:]' '[:lower:]' | tr -d ' _-')"
+      pm_can_render=1
+      pm_ingest="${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/12-ingest-pm-and-load.sh"
       if process_has_snapshot "${PROCESS_ID}"; then
         if [[ "${pm_entity_key}" == "rilrmc" ]]; then
           log "Step 1/3: Incremental Kissflow sync for RIL_RMC PM (delta since last watermark)"
@@ -665,35 +818,29 @@ case "${APPLICATION_ID}" in
           log "Step 1/3: Incremental Kissflow sync for PM (delta since last watermark; full pull only when snapshot is missing)"
         fi
         export FULL_INGEST=false
-        if ! bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/12-ingest-pm-and-load.sh"; then
-          log "WARNING: PM incremental ingest failed — rendering from existing snapshot"
-        fi
-        log "Step 1b/3: Incremental PM sub-tasks (${PM_SUBTASK_PROCESS_ID})"
-        (
-          export PROCESS_ID="${PM_SUBTASK_PROCESS_ID}"
-          export PM_PROCESS_ID="${PM_SUBTASK_PROCESS_ID}"
-          export PROCESS_NAME="Sub Task"
-          export FULL_INGEST=false
-          bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/12-ingest-pm-and-load.sh"
-        ) || log "WARNING: sub-task ingest failed — rendering from existing snapshot"
       else
-        log "Step 1/3: Ingest latest Kissflow PM tasks into PostgreSQL"
+        log "No PM snapshot yet — FULL_INGEST"
         export FULL_INGEST=true
-        if ! bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/12-ingest-pm-and-load.sh"; then
-          stop "PM ingest failed and no snapshot exists"
-        fi
-        log "Step 1b/3: Ingest PM sub-tasks (${PM_SUBTASK_PROCESS_ID})"
-        (
-          export PROCESS_ID="${PM_SUBTASK_PROCESS_ID}"
-          export PM_PROCESS_ID="${PM_SUBTASK_PROCESS_ID}"
-          export PROCESS_NAME="Sub Task"
-          export FULL_INGEST=true
-          bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/12-ingest-pm-and-load.sh"
-        ) || log "WARNING: sub-task ingest failed — live portfolio overlay still counts Sub_Task_Process_A00"
       fi
+      if ! run_step "PM Kissflow ingest" "${INGEST_BUDGET_SEC:-1200}" "${pm_ingest}"; then
+        if ! process_has_snapshot "${PROCESS_ID}"; then
+          note_failure "No PM snapshot to render from"
+          pm_can_render=0
+        fi
+      fi
+      log "Step 1b/3: PM sub-tasks (${PM_SUBTASK_PROCESS_ID})"
+      pm_saved_process="${PROCESS_ID}" pm_saved_pm_process="${PM_PROCESS_ID}" pm_saved_name="${PROCESS_NAME:-}"
+      export PROCESS_ID="${PM_SUBTASK_PROCESS_ID}" PM_PROCESS_ID="${PM_SUBTASK_PROCESS_ID}" PROCESS_NAME="Sub Task"
+      run_step "PM sub-task Kissflow ingest" "${INGEST_BUDGET_SEC:-1200}" "${pm_ingest}" || true
+      export PROCESS_ID="${pm_saved_process}" PM_PROCESS_ID="${pm_saved_pm_process}" PROCESS_NAME="${pm_saved_name}"
       log "Step 2/3: Rendering PM portfolio report"
-      bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/14-render-pm-html-report.sh" \
-        || stop "PM render failed — not sending stale cached HTML"
+      if [[ "${pm_can_render}" -eq 1 ]]; then
+        render_report "PM render" \
+          "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/14-render-pm-html-report.sh" \
+          "${REPO_ROOT}/templates/generated/pm-report-latest.html" || true
+      else
+        rm -f "${REPO_ROOT}/templates/generated/pm-report-latest.html"
+      fi
       log "Step 3/3: Sending PM report"
       send_cached_report "${REPO_ROOT}/templates/generated/pm-report-latest.html" "$(report_cache_key)"
       log "PM ingest-render-send completed"
@@ -729,16 +876,22 @@ case "${APPLICATION_ID}" in
     else
       log "Step 1/3: Ingest latest Kissflow Solar Reinvestment Request data"
       export FULL_INGEST=true
-      if ! bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/20-ingest-solar-and-load.sh"; then
-        if solar_has_snapshot; then
-          log "WARNING: Solar ingest failed — rendering from existing snapshot"
-        else
-          stop "Solar ingest failed and no snapshot exists"
+      solar_can_render=1
+      if ! run_step "Solar Kissflow ingest" "${INGEST_BUDGET_SEC:-1200}" \
+        "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/20-ingest-solar-and-load.sh"; then
+        if ! solar_has_snapshot; then
+          note_failure "No Solar snapshot to render from"
+          solar_can_render=0
         fi
       fi
       log "Step 2/3: Rendering Solar report"
-      bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/21-render-solar-html-report.sh" \
-        || stop "Solar render failed — not sending stale cached HTML"
+      if [[ "${solar_can_render}" -eq 1 ]]; then
+        render_report "Solar render" \
+          "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/21-render-solar-html-report.sh" \
+          "${REPO_ROOT}/templates/generated/solar-report-latest.html" || true
+      else
+        rm -f "${REPO_ROOT}/templates/generated/solar-report-latest.html"
+      fi
       log "Step 3/3: Sending Solar report"
       send_cached_report "${REPO_ROOT}/templates/generated/solar-report-latest.html" "$(report_cache_key)"
       log "Solar ingest-render-send completed"

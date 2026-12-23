@@ -120,13 +120,13 @@ router.post('/refresh', async (req, res) => {
     );
   }
 
-  // Live Kissflow refresh is Admin-only; analytics/viewer use kissflow_mirror.
+  // Live Kissflow refresh is Admin-only; analytics/viewer read the saved dashboard data.
   if (!isAdminRole(session.role)) {
     return fail(
       res,
       req.correlationId,
       'FORBIDDEN',
-      'Only Admin can refresh live Kissflow data. Analytics/Viewer read kissflow_mirror.',
+      'Only Admin can refresh live Kissflow data. Analytics/Viewer read the saved dashboard data.',
       403,
     );
   }
@@ -146,20 +146,6 @@ router.post('/refresh', async (req, res) => {
       persist: true,
       live: liveKissflow,
     });
-    // Keep kissflow_mirror in sync after Admin live refresh so next UI read stays on mirror.
-    if (liveKissflow) {
-      try {
-        const { reconcileMirror } = require('../lib/mirrorStore');
-        void reconcileMirror({
-          environment,
-          applicationId: applicationId || undefined,
-        }).catch((err) => {
-          console.warn('[dashboard-refresh] mirror reconcile failed', err.message || err);
-        });
-      } catch (err) {
-        console.warn('[dashboard-refresh] mirror reconcile skipped', err.message || err);
-      }
-    }
     return ok(res, req.correlationId, {
       ...payload,
       timezone: DEFAULT_REPORT_TIMEZONE,
@@ -212,17 +198,12 @@ router.get('/application/:applicationId', async (req, res) => {
 
   try {
     const session = await sessionOrNull(req);
-    // All UI dashboards (Admin + Analytics + CEO embed) read kissflow_mirror by default.
-    // Live Kissflow is Admin-only via POST /dashboard/refresh — not this GET.
-    // Escape hatches: mirror=0 (Admin) or full=1 (Admin heavy SQL).
-    const mirrorOff =
-      String(req.query.mirror || '').toLowerCase() === '0'
-      || String(req.query.mirror || '').toLowerCase() === 'false';
-    const adminEscape = Boolean(session && isAdminRole(session.role) && mirrorOff);
-    const preferMirror = !adminEscape;
-    const forceFullSql = Boolean(session && isAdminRole(session.role) && !preferMirror && req.query.full === '1');
+    // All UI dashboards (Admin + Analytics + CEO embed) land on engagement_cache, which the
+    // live Kissflow incremental sync keeps current. Live Kissflow is Admin-only via
+    // POST /dashboard/refresh — not this GET. Escape hatch: full=1 (Admin heavy SQL).
+    const forceFullSql = Boolean(session && isAdminRole(session.role) && req.query.full === '1');
     const preferCache = !forceFullSql && req.query.fast !== '0';
-    const timeoutMs = preferCache || preferMirror ? 25000 : 90000;
+    const timeoutMs = preferCache ? 25000 : 90000;
     const payload = await withPoolClient(async (client) => {
       // SET LOCAL is a no-op outside an explicit transaction — use session SET.
       await client.query(`SET statement_timeout = ${Number(timeoutMs)}`);
@@ -241,7 +222,6 @@ router.get('/application/:applicationId', async (req, res) => {
         preferCache,
         allowStaleCache: req.query.stale !== '0',
         forceFullSql,
-        preferMirror,
       });
     });
     return ok(res, req.correlationId, {
@@ -325,12 +305,8 @@ router.get('/application/:applicationId/records', async (req, res) => {
       && !(process.env.NODE_ENV === 'production' && session.source === 'dev_stub'),
     );
     const wantLive = req.query.force_live === '1' || req.query.live === '1';
-    // Non-admin / stub never hits Kissflow for records — mirror / snapshot only.
+    // Non-admin / stub never hits Kissflow for records — engagement_cache / snapshot only.
     const forceLive = Boolean(adminLive && wantLive);
-    const mirrorOff =
-      String(req.query.mirror || '').toLowerCase() === '0'
-      || String(req.query.mirror || '').toLowerCase() === 'false';
-    const preferMirror = !(adminLive && mirrorOff);
     // Same timeout pattern as app dashboard KPIs. Records used to hold a
     // Cloud SQL connection until Cloud Run died, which emptied every table.
     // Full inventory (Tech Helpdesk) needs more than 25s when cache overlays run.
@@ -354,7 +330,6 @@ router.get('/application/:applicationId/records', async (req, res) => {
           limit: req.query.limit,
           offset: req.query.offset,
           forceLive,
-          preferMirror: preferMirror && !forceLive,
           inventory: req.query.inventory === '1' || req.query.inventory === 'true',
         });
       } catch (err) {

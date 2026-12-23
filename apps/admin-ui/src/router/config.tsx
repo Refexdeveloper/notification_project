@@ -35,6 +35,7 @@ const routes: RouteObject[] = [
   { path: "/reset-password", element: <ResetPasswordPage /> },
   { path: "/", element: <Navigate to="/dashboard" replace /> },
   { path: "/dashboard", element: <DashboardPage /> },
+  // /techhelpdesk /travel /expense /solar → nginx 302 to refex-ceo-dashboards (aasik_ITSM CEO).
   { path: "/applications", element: <ApplicationsPage /> },
   {
     path: "/applications/:id/resources/:resourceId",

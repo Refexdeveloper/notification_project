@@ -43,7 +43,16 @@ function pickEntity(payload) {
   return sp.EntityFlow?.Name || sp.Company?.Name || sp.Company || null;
 }
 
+/**
+ * kissflow_mirror is retired: dashboards, records and scheduled mail read engagement_cache /
+ * engagement_reporting (live Kissflow ingest). KISSFLOW_MIRROR_ENABLED=true is the rollback switch.
+ */
+function mirrorEnabled() {
+  return String(process.env.KISSFLOW_MIRROR_ENABLED || '').trim().toLowerCase() === 'true';
+}
+
 async function schemaReady(client = getPool()) {
+  if (!mirrorEnabled()) return false;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       const { rows } = await client.query(
@@ -231,7 +240,7 @@ async function bootstrapMirrorFromSnapshots({
     return { ok: false, reason: 'DATABASE_NOT_CONFIGURED' };
   }
   if (!(await schemaReady(pool))) {
-    return { ok: false, reason: 'MIRROR_SCHEMA_MISSING' };
+    return { ok: false, reason: mirrorEnabled() ? 'MIRROR_SCHEMA_MISSING' : 'MIRROR_DISABLED' };
   }
 
   const client = await pool.connect();
@@ -474,7 +483,7 @@ async function applyPendingQueue({
   pool = getPool(),
 } = {}) {
   if (!(await schemaReady(pool))) {
-    return { ok: false, reason: 'MIRROR_SCHEMA_MISSING' };
+    return { ok: false, reason: mirrorEnabled() ? 'MIRROR_SCHEMA_MISSING' : 'MIRROR_DISABLED' };
   }
   const client = await pool.connect();
   let syncRunId;
@@ -607,7 +616,7 @@ async function reconcileMirror({
   pool = getPool(),
 } = {}) {
   if (!(await schemaReady(pool))) {
-    return { ok: false, reason: 'MIRROR_SCHEMA_MISSING' };
+    return { ok: false, reason: mirrorEnabled() ? 'MIRROR_SCHEMA_MISSING' : 'MIRROR_DISABLED' };
   }
 
   await closeStaleSyncRuns(pool).catch(() => undefined);
@@ -741,7 +750,7 @@ async function mailPresyncIfDirty({
     return { ok: false, reason: 'APPLICATION_ID_REQUIRED' };
   }
   if (!(await schemaReady(pool))) {
-    return { ok: false, reason: 'MIRROR_SCHEMA_MISSING' };
+    return { ok: false, reason: mirrorEnabled() ? 'MIRROR_SCHEMA_MISSING' : 'MIRROR_DISABLED' };
   }
 
   const client = await pool.connect();
@@ -1247,6 +1256,7 @@ function shouldUseMirrorReads(role) {
 }
 
 module.exports = {
+  mirrorEnabled,
   schemaReady,
   bootstrapMirrorFromSnapshots,
   enqueueChange,

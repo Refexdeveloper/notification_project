@@ -59,6 +59,7 @@ export default function ScheduleHistoryPanel({
         <ul className="space-y-2.5">
           {items.map((item) => {
             const failed = item.status === 'failed' || item.status === 'partial';
+            const sentSnapshot = item.status === 'delivered' && Boolean(item.error_message);
             return (
               <li
                 key={item.report_run_id}
@@ -78,11 +79,17 @@ export default function ScheduleHistoryPanel({
                       )}
                       <span className={`${statusClass(item.status)} capitalize`}>{item.status}</span>
                       {item.recovered && <span className="chip-muted">Later send succeeded</span>}
+                      {sentSnapshot && <span className="chip-warn">Sent last snapshot</span>}
                       <span className="text-xs text-foreground-600">{formatWhen(item.sent_at)}</span>
                     </div>
                     {failed && item.reason && (
                       <p className="text-xs text-amber-950 mt-1.5 break-words">
                         Reason: {item.reason}
+                      </p>
+                    )}
+                    {sentSnapshot && (
+                      <p className="text-xs text-amber-900 mt-1.5 break-words">
+                        Log: {item.error_message}
                       </p>
                     )}
                     {item.recipients.length > 0 && (
