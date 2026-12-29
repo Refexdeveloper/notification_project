@@ -251,6 +251,9 @@ if [[ "${ITSM_PROCESS_ID}" == *[Ee]xtrovis* ]]; then
   log "Skip last-sign-in refresh for Extrovis-process report (no sign-in overview)"
   # Cap PG so Extrovis role/user scans cannot block Modepro/Kavis/Extrovis email sends.
   export ITSM_PGOPTIONS="-c statement_timeout=60000"
+elif report_is_scheduled_send; then
+  log "Scheduled ITSM send — last-sign-in from stored cache (no Kissflow refresh)"
+  export ITSM_PGOPTIONS=""
 else
   refresh_user_last_sign_ins_for_process "${ITSM_APP_ID}" "${ITSM_PROCESS_ID}"
   export ITSM_PGOPTIONS=""
@@ -756,7 +759,7 @@ SELECT COALESCE(json_agg(json_build_object(
     fi
   fi
   # Only the roster users still missing a sign-in (capped at 60, fetched in parallel).
-  if [[ -n "${KISSFLOW_KEY:-}" && -n "${KISSFLOW_SECRET:-}" ]]; then
+  if ! report_is_scheduled_send && [[ -n "${KISSFLOW_KEY:-}" && -n "${KISSFLOW_SECRET:-}" ]]; then
     missing_ids="$(jq -r '[.[] | select((.last_sign_in // "") == "" or .last_sign_in == null) | .user_id // empty | select(test("^[Uu][Ss]"))] | unique | .[0:60] | .[]' <<<"${USERS_JSON}" 2>/dev/null || true)"
     if [[ -n "${missing_ids}" ]]; then
       signin_work="$(mktemp -d)"
@@ -1073,6 +1076,7 @@ fi
 
 [[ -n "${SUMMARY_JSON}" ]] || stop "Failed to retrieve summary metrics."
 [[ -n "${USERS_JSON}" ]] || stop "Failed to retrieve user breakdown."
+USERS_JSON="$(report_overlay_stored_signins "${USERS_JSON}")"
 
 # SLA Breached = aasik_ITSM IT Admin rule on the live Kissflow report (SQL created→now is fallback only).
 # Per-user SLA column = open breached tickets on the user's current assignment, same live rule.
@@ -1289,10 +1293,13 @@ if LIVE_KPI_TIMEOUT_SEC=480 report_live_today_kpis "${ITSM_PROCESS_ID}" "${ITSM_
   fi
 else
   log "Live Kissflow ticket KPI overlay unavailable — using PostgreSQL snapshot counts"
+  if report_is_scheduled_send && [[ -n "${ENTITY_EMAIL_DOMAIN}" ]]; then
+    stop "Stored ticket KPIs unavailable for ${ENTITY_FILTER} — refusing to send a zero-count report"
+  fi
 fi
 
 # Backfill last_sign_in for any live assignees merged above that still have blank last_sign_in.
-if [[ -n "${KISSFLOW_KEY:-}${KISSFLOW_KEY_ID:-}" && -n "${KISSFLOW_SECRET:-}" ]]; then
+if ! report_is_scheduled_send && [[ -n "${KISSFLOW_KEY:-}${KISSFLOW_KEY_ID:-}" && -n "${KISSFLOW_SECRET:-}" ]]; then
   post_missing_ids="$(jq -r '[.[] | select((.last_sign_in // "") == "" or .last_sign_in == null or .last_sign_in == "-") | .user_id // empty | select(test("^[Uu][Ss]"))] | unique | .[0:60] | .[]' <<<"${USERS_JSON}" 2>/dev/null || true)"
   if [[ -n "${post_missing_ids}" ]]; then
     post_work="$(mktemp -d)"
@@ -1368,7 +1375,7 @@ fi
 
 # Refex Tech Helpdesk: the user table is the IT Agents Refex role only.
 # Open and closed counts stay on those rows. Last sign-in comes from Kissflow.
-if [[ -z "${ENTITY_EMAIL_DOMAIN}" && "${ITSM_PROCESS_ID}" != *[Ee]xtrovis* && -n "${KISSFLOW_KEY:-}${KISSFLOW_KEY_ID:-}" && -n "${KISSFLOW_SECRET:-}" ]]; then
+if ! report_is_scheduled_send && [[ -z "${ENTITY_EMAIL_DOMAIN}" && "${ITSM_PROCESS_ID}" != *[Ee]xtrovis* && -n "${KISSFLOW_KEY:-}${KISSFLOW_KEY_ID:-}" && -n "${KISSFLOW_SECRET:-}" ]]; then
   agent_script="${REPO_ROOT}/services/engagement-pipeline/scripts/itsm-refex-agents.js"
   agent_json="$(node "${agent_script}" 2>/dev/null || true)"
   if [[ "${agent_json}" == \[* && "${agent_json}" != "[]" ]]; then
@@ -1412,6 +1419,9 @@ if [[ "${LIVE_SLA_OK}" == "true" ]]; then
   SLA_BREACHED_CLOSED="${REPORT_LIVE_SLA_CLOSED}"
 else
   log "Live Kissflow SLA overlay unavailable — using PostgreSQL snapshot SLA counts"
+  if report_is_scheduled_send && [[ -n "${ENTITY_EMAIL_DOMAIN}" ]]; then
+    stop "Stored SLA KPIs unavailable for ${ENTITY_FILTER} — refusing to send a zero-count report"
+  fi
 fi
 SLA_BREACHED_TOTAL="$(( SLA_BREACHED_OPEN + SLA_BREACHED_CLOSED ))"
 

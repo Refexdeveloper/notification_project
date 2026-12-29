@@ -180,6 +180,7 @@ SELECT COALESCE(json_agg(t), '[]'::json) FROM (
   if ! jq -e . >/dev/null 2>&1 <<< "${PM_USERS_JSON:-}"; then
     PM_USERS_JSON='[]'
   fi
+  PM_USERS_JSON="$(report_overlay_stored_signins "${PM_USERS_JSON}")"
   MIS_PENDING_JSON="$(report_mis_pending_detail_json "'${PM_APP_ID}'" "'${PM_PROCESS_ID}'" "${ENTITY_CODE_SQL}")"
   PM_ROWS_HTML="$(
     USERS_JSON="${PM_USERS_JSON}" \
@@ -225,7 +226,13 @@ SELECT COALESCE(json_agg(t), '[]'::json) FROM (
   PM_AT_RISK="0"
   PM_SLA_NOTE=""
   RMC_PORTFOLIO_SCRIPT="$(report_template_repo_root)/services/engagement-pipeline/scripts/count-pm-portfolio-kpis.js"
-  if [[ -f "${RMC_PORTFOLIO_SCRIPT}" ]] && command -v node >/dev/null 2>&1 && PM_PORTFOLIO_JSON="$(
+  if report_scheduled_stored_mode; then
+    RMC_PORTFOLIO_SCRIPT="$(report_template_repo_root)/services/engagement-pipeline/scripts/count-stored-pm-portfolio-kpis.js"
+  elif report_is_scheduled_send; then
+    RMC_PORTFOLIO_SCRIPT=""
+    log "RIL_RMC PM scheduled send store not ready — using snapshot task totals"
+  fi
+  if [[ -n "${RMC_PORTFOLIO_SCRIPT}" && -f "${RMC_PORTFOLIO_SCRIPT}" ]] && command -v node >/dev/null 2>&1 && PM_PORTFOLIO_JSON="$(
     PROCESS_ID="${PM_PROCESS_ID}" \
     PM_TASK_PROCESS_ID="${PM_PROCESS_ID}" \
     PM_SUBTASK_PROCESS_ID="${PM_SUBTASK_PROCESS_ID:-Sub_Task_Process_A00}" \
@@ -318,7 +325,9 @@ SELECT COALESCE(json_agg(t), '[]'::json) FROM (
 fi
 
 apply_template_branding_from_pg
-if [[ "${ENTITY_CODE_MODE}" == "ril_rmc" ]]; then
+if report_is_scheduled_send; then
+  log "Scheduled PM send — last-sign-in from stored cache (no Kissflow refresh)"
+elif [[ "${ENTITY_CODE_MODE}" == "ril_rmc" ]]; then
   log "RIL_RMC PM — budgeted 25s last-sign-in refresh"
   LOGIN_REFRESH_BUDGET_SEC=25 refresh_user_last_sign_ins_for_process "${PM_APP_ID}" "${PM_PROCESS_ID}" || true
 else
@@ -549,6 +558,7 @@ fi
 
 [[ -n "${PM_SUMMARY_JSON}" ]] || stop "Failed to retrieve PM summary."
 [[ -n "${PM_USERS_JSON}" ]] || stop "Failed to retrieve PM user breakdown."
+PM_USERS_JSON="$(report_overlay_stored_signins "${PM_USERS_JSON}")"
 
 log "Rendering PM HTML report"
 
@@ -607,9 +617,15 @@ PM_AT_RISK="0"
 PM_SLA_NOTE=""
 
 PM_PORTFOLIO_SCRIPT="${REPO_ROOT}/services/engagement-pipeline/scripts/count-pm-portfolio-kpis.js"
+if report_scheduled_stored_mode; then
+  PM_PORTFOLIO_SCRIPT="${REPO_ROOT}/services/engagement-pipeline/scripts/count-stored-pm-portfolio-kpis.js"
+elif report_is_scheduled_send; then
+  PM_PORTFOLIO_SCRIPT=""
+  log "Scheduled PM send store not ready — using snapshot task totals"
+fi
 if [[ "${ENTITY_CODE_MODE}" == "ril_rmc" ]]; then
   log "RIL_RMC PM — snapshot entity filter only (skip live Kissflow portfolio overlay)"
-elif [[ -f "${PM_PORTFOLIO_SCRIPT}" ]] && command -v node >/dev/null 2>&1; then
+elif [[ -n "${PM_PORTFOLIO_SCRIPT}" && -f "${PM_PORTFOLIO_SCRIPT}" ]] && command -v node >/dev/null 2>&1; then
   if PM_PORTFOLIO_JSON="$(
     PROCESS_ID="${PM_PROCESS_ID}" \
     PM_TASK_PROCESS_ID="${PM_PROCESS_ID}" \

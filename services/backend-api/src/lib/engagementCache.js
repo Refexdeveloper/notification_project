@@ -6,7 +6,24 @@ const ENGAGEMENT_CACHE_TTL_MS = Number(process.env.ENGAGEMENT_CACHE_TTL_MS || 1 
 /** ITSM tickets change constantly — 1h live cache looks like “old data” vs Kissflow. */
 const ENGAGEMENT_CACHE_ITSM_TTL_MS = Number(process.env.ENGAGEMENT_CACHE_ITSM_TTL_MS || 10 * 60 * 1000);
 /** Bump when record mapping changes (Assigned to / Company / ITSM Behalf Of / Entity / Request ID) so stale cache.records are not served. */
-const ENGAGEMENT_RECORDS_SCHEMA_VERSION = 13;
+const ENGAGEMENT_RECORDS_SCHEMA_VERSION = 14;
+/** Same floor as snapshot/mirror persist: a short live list must not replace stored records. */
+const PARTIAL_RECORD_MIN_PREVIOUS = 20;
+const PARTIAL_RECORD_RATIO = 0.85;
+
+function storedRecordCount(cacheOrRecords) {
+  if (Array.isArray(cacheOrRecords)) return cacheOrRecords.length;
+  if (Array.isArray(cacheOrRecords?.records)) return cacheOrRecords.records.length;
+  return 0;
+}
+
+function isPartialStoredRecordReplace(previousCount, nextCount) {
+  const previous = Number(previousCount || 0);
+  const next = Number(nextCount || 0);
+  if (previous <= PARTIAL_RECORD_MIN_PREVIOUS) return false;
+  if (next >= previous) return false;
+  return next < Math.floor(previous * PARTIAL_RECORD_RATIO);
+}
 
 function isItsmApplicationId(applicationId) {
   const id = String(applicationId || '').toLowerCase();
@@ -78,20 +95,39 @@ async function saveEngagementCache(pool, { environment, applicationId, payload }
     totals: payload.totals || {},
     count: Array.isArray(payload.items) ? payload.items.length : 0,
   };
+  let previous = null;
+  try {
+    previous = await loadApplicationEngagementCache(pool, environment, applicationId);
+  } catch {
+    previous = null;
+  }
   if (Array.isArray(payload.records)) {
     body.records = payload.records;
     body.records_schema_version = ENGAGEMENT_RECORDS_SCHEMA_VERSION;
-  } else {
+  } else if (Array.isArray(previous?.records) && previous.records.length) {
     // Preserve previously cached live records when a caller omits them.
-    try {
-      const prev = await loadApplicationEngagementCache(pool, environment, applicationId);
-      if (Array.isArray(prev?.records) && prev.records.length) {
-        body.records = prev.records;
-        body.records_schema_version = Number(prev.records_schema_version || 0);
-      }
-    } catch {
-      /* ignore */
-    }
+    body.records = previous.records;
+    body.records_schema_version = Number(previous.records_schema_version || 0);
+  }
+
+  const previousCount = storedRecordCount(previous);
+  const nextCount = storedRecordCount(body);
+  if (isPartialStoredRecordReplace(previousCount, nextCount)) {
+    console.warn(
+      '[engagement-cache] skip overwrite (possible partial live fetch)',
+      JSON.stringify({
+        application_id: applicationId,
+        previous_records: previousCount,
+        next_records: nextCount,
+      }),
+    );
+    return {
+      ...(previous || body),
+      save_skipped: true,
+      skip_reason: 'partial_live_fetch',
+      previous_records: previousCount,
+      next_records: nextCount,
+    };
   }
 
   const client = await pool.connect();
@@ -158,6 +194,10 @@ module.exports = {
   ENGAGEMENT_CACHE_TTL_MS,
   ENGAGEMENT_CACHE_ITSM_TTL_MS,
   ENGAGEMENT_RECORDS_SCHEMA_VERSION,
+  PARTIAL_RECORD_MIN_PREVIOUS,
+  PARTIAL_RECORD_RATIO,
+  storedRecordCount,
+  isPartialStoredRecordReplace,
   ttlForApplication,
   readEngagementCache,
   cacheAgeMs,

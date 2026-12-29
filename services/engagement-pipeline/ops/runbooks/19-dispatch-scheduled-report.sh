@@ -238,6 +238,56 @@ pg_scalar() {
     | tr -d '\r' | head -n 1 || true
 }
 
+scheduled_stored_records_ready() {
+  [[ "${TEST_SEND:-false}" == "true" ]] && return 1
+  [[ -n "${SCHEDULE_ID:-}" ]] || return 1
+  local script="${REPO_ROOT}/services/engagement-pipeline/scripts/check-stored-report-ready.js"
+  local json=""
+  if [[ -f "${script}" ]] && command -v node >/dev/null 2>&1; then
+    json="$(
+      APPLICATION_ID="${APPLICATION_ID}" \
+      ENVIRONMENT="${ENVIRONMENT:-production}" \
+      node "${script}" 2>/dev/null || true
+    )"
+    if [[ -n "${json}" ]] && jq -e '.ready == true' >/dev/null 2>&1 <<< "${json}"; then
+      return 0
+    fi
+    log "Stored records not ready for ${APPLICATION_ID}: ${json:-check_failed}"
+    return 1
+  fi
+  local n
+  n="$(pg_scalar "SELECT COALESCE(jsonb_array_length(source_payload->'engagement_cache'->'records'),0)::text FROM engagement_reporting.application WHERE environment='${ENVIRONMENT:-production}' AND application_id='${APPLICATION_ID}' AND is_current = true")"
+  [[ "${n:-0}" =~ ^[0-9]+$ ]] && [[ "${n}" -gt 0 ]]
+}
+
+# Scheduled sends never pull Kissflow. Use the hourly/midnight store, else the last DB snapshot.
+export_stored_records_ready() {
+  if scheduled_stored_records_ready; then
+    export STORED_RECORDS_READY=true
+    return 0
+  fi
+  export STORED_RECORDS_READY=false
+  return 1
+}
+
+scheduled_use_store_or_snapshot() {
+  local has_snapshot_fn="${1:-}"
+  if export_stored_records_ready; then
+    log "Scheduled send uses PostgreSQL engagement_cache records for ${APPLICATION_ID}"
+    return 0
+  fi
+  if [[ -n "${has_snapshot_fn}" ]] && "${has_snapshot_fn}"; then
+    log "Stored records not ready — rendering from the existing PostgreSQL snapshot (no Kissflow pull)"
+    return 0
+  fi
+  if process_has_snapshot "${PROCESS_ID:-}"; then
+    log "Stored records not ready — rendering from the existing PostgreSQL snapshot (no Kissflow pull)"
+    return 0
+  fi
+  note_failure "Stored records not ready and no PostgreSQL snapshot for ${APPLICATION_ID}"
+  return 1
+}
+
 ist_format() {
   printf "to_char((%s) AT TIME ZONE 'Asia/Kolkata', 'DD Mon YYYY, HH12:MI AM') || ' IST'" "$1"
 }
@@ -338,21 +388,10 @@ dispatch_pm_style_process() {
       "${render_script}"
     log "${app_name} test send completed"
   else
-    log "Step 1/3: Ingest latest Kissflow data for ${app_name}"
-    if process_has_snapshot "${PROCESS_ID}"; then
-      export FULL_INGEST=false
-      log "Incremental sync for ${PROCESS_ID} (delta since last watermark; includes RIL_RMC)"
-    else
-      export FULL_INGEST=true
-      log "No snapshot yet — FULL_INGEST for ${PROCESS_ID}"
-    fi
+    log "Step 1/3: Load stored records for ${app_name}"
     local can_render=1
-    if ! run_step "${app_name} Kissflow ingest" "${INGEST_BUDGET_SEC:-1200}" \
-      "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/22-ingest-process-and-load.sh"; then
-      if ! process_has_snapshot "${PROCESS_ID}"; then
-        note_failure "No ${app_name} snapshot to render from"
-        can_render=0
-      fi
+    if ! scheduled_use_store_or_snapshot; then
+      can_render=0
     fi
     log "Step 2/3: Rendering ${app_name} report"
     if [[ "${can_render}" -eq 1 ]]; then
@@ -467,12 +506,25 @@ dispatch_travel_usage_report() {
     bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/07-send-email-report.sh"
     log "Travel Management test send completed (${ENTITY_FILTER})"
   else
-    log "Step 1/3: Incremental Travel sync (delta since last watermark; carry-forward prior items)"
+    log "Step 1/3: Load stored Travel records"
     export FULL_INGEST=false
     local can_render=1
-    if ! ingest_travel_processes; then
-      note_failure "No Travel snapshot to render from"
-      can_render=0
+    if export_stored_records_ready; then
+      log "Scheduled Travel send uses PostgreSQL engagement_cache records"
+    else
+      local travel_snap=0 pid
+      for pid in ${TRAVEL_PROCESS_IDS}; do
+        if process_has_snapshot "${pid}"; then
+          travel_snap=1
+          break
+        fi
+      done
+      if [[ "${travel_snap}" -eq 1 ]]; then
+        log "Travel stored records not ready — rendering from the existing PostgreSQL snapshot (no Kissflow pull)"
+      else
+        note_failure "No Travel snapshot to render from"
+        can_render=0
+      fi
     fi
     log "Step 2/3: Rendering ${ENTITY_FILTER} Travel usage report"
     if [[ "${can_render}" -eq 1 ]]; then
@@ -723,7 +775,11 @@ case "${APPLICATION_ID}" in
       export SUBJECT="RMC - Lead Management - Report ($(LC_TIME=C TZ=Asia/Kolkata date +'%d-%b-%Y'))"
       log "Lead Management RMC report: Form/Website RMC and entity code RIL_RMC"
     fi
-    log "Lead Tracker: live Kissflow counts (same Website + FY + no-draft rules as the dashboard)"
+    if [[ "${TEST_SEND}" == "true" ]]; then
+      log "Lead Tracker: live Kissflow counts (same Website + FY + no-draft rules as the dashboard)"
+    else
+      log "Lead Tracker: stored PostgreSQL records (same Website + FY + no-draft rules as the dashboard)"
+    fi
     if [[ "${TEST_SEND}" == "true" ]]; then
       send_test_report \
         "${REPO_ROOT}/templates/generated/lead-tracker-${GROUP_SLUG}-latest.html" \
@@ -733,9 +789,13 @@ case "${APPLICATION_ID}" in
       log "Lead Tracker test send completed"
     else
       log "Step 2/3: Rendering Lead Tracker report"
-      render_report "Lead Tracker render" \
-        "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/17-render-lead-tracker-html-report.sh" \
-        "${REPO_ROOT}/templates/generated/lead-tracker-${GROUP_SLUG}-latest.html" || true
+      if scheduled_use_store_or_snapshot; then
+        render_report "Lead Tracker render" \
+          "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/17-render-lead-tracker-html-report.sh" \
+          "${REPO_ROOT}/templates/generated/lead-tracker-${GROUP_SLUG}-latest.html" || true
+      else
+        rm -f "${REPO_ROOT}/templates/generated/lead-tracker-${GROUP_SLUG}-latest.html"
+      fi
       log "Step 3/3: Sending Lead Tracker report"
       send_cached_report "${REPO_ROOT}/templates/generated/lead-tracker-${GROUP_SLUG}-latest.html" "$(report_cache_key)"
       log "Lead Tracker ingest-render-send completed"
@@ -801,26 +861,23 @@ case "${APPLICATION_ID}" in
       # Extrovis-process entity emails (Extrovis / Kavis / Modepro): FULL_INGEST hangs and
       # was 504'ing the runner before send. KPI source of truth is live overlay in 06-render —
       # skip blocking ingest here (does not change dashboard incremental sync).
-      case "${ITSM_PROCESS_ID}" in
-        *Extrovis*|*extrovis*)
-          log "Step 1/3: Skip ingest for Extrovis-process entity report (live overlay in render)"
-          ;;
-        *)
-          log "Step 1/3: Incremental Kissflow sync (only items modified since last watermark)"
-          if itsm_snapshot_healthy; then
-            export FULL_INGEST=false
-          else
-            log "Snapshot sparse/missing — FULL_INGEST for ${ITSM_PROCESS_ID}"
-            export FULL_INGEST=true
-          fi
-          run_step "ITSM Kissflow ingest" "${ITSM_INGEST_BUDGET_SEC:-600}" \
-            "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/09-ingest-and-load.sh" || true
-          ;;
-      esac
+      itsm_can_render=1
+      if export_stored_records_ready; then
+        log "Step 1/3: Scheduled ITSM send uses PostgreSQL engagement_cache records"
+      elif itsm_has_snapshot; then
+        log "Step 1/3: Stored records not ready — rendering ITSM from the existing PostgreSQL snapshot (no Kissflow pull)"
+      else
+        note_failure "Stored ITSM records not ready and no snapshot exists"
+        itsm_can_render=0
+      fi
       log "Step 2/3: Rendering ITSM report"
-      RENDER_BUDGET_SEC="${ITSM_RENDER_BUDGET_SEC:-900}" render_report "ITSM render" \
-        "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/06-render-html-report.sh" \
-        "${REPO_ROOT}/templates/generated/report-latest.html" || true
+      if [[ "${itsm_can_render}" -eq 1 ]]; then
+        RENDER_BUDGET_SEC="${ITSM_RENDER_BUDGET_SEC:-900}" render_report "ITSM render" \
+          "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/06-render-html-report.sh" \
+          "${REPO_ROOT}/templates/generated/report-latest.html" || true
+      else
+        rm -f "${REPO_ROOT}/templates/generated/report-latest.html"
+      fi
       log "Step 3/3: Sending ITSM report"
       send_cached_report "${REPO_ROOT}/templates/generated/report-latest.html" "$(report_cache_key)"
       log "ITSM ingest-render-send completed"
@@ -845,28 +902,14 @@ case "${APPLICATION_ID}" in
       pm_entity_key="$(printf '%s' "${ENTITY_FILTER:-}" | tr '[:upper:]' '[:lower:]' | tr -d ' _-')"
       pm_can_render=1
       pm_ingest="${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/12-ingest-pm-and-load.sh"
-      if process_has_snapshot "${PROCESS_ID}"; then
-        if [[ "${pm_entity_key}" == "rilrmc" ]]; then
-          log "Step 1/3: Incremental Kissflow sync for RIL_RMC PM (delta since last watermark)"
-        else
-          log "Step 1/3: Incremental Kissflow sync for PM (delta since last watermark; full pull only when snapshot is missing)"
-        fi
-        export FULL_INGEST=false
+      if export_stored_records_ready; then
+        log "Step 1/3: Scheduled PM send uses PostgreSQL engagement_cache records"
+      elif process_has_snapshot "${PROCESS_ID}"; then
+        log "Step 1/3: Stored PM records not ready — rendering from the existing PostgreSQL snapshot (no Kissflow pull)"
       else
-        log "No PM snapshot yet — FULL_INGEST"
-        export FULL_INGEST=true
+        note_failure "No PM snapshot to render from"
+        pm_can_render=0
       fi
-      if ! run_step "PM Kissflow ingest" "${INGEST_BUDGET_SEC:-1200}" "${pm_ingest}"; then
-        if ! process_has_snapshot "${PROCESS_ID}"; then
-          note_failure "No PM snapshot to render from"
-          pm_can_render=0
-        fi
-      fi
-      log "Step 1b/3: PM sub-tasks (${PM_SUBTASK_PROCESS_ID})"
-      pm_saved_process="${PROCESS_ID}" pm_saved_pm_process="${PM_PROCESS_ID}" pm_saved_name="${PROCESS_NAME:-}"
-      export PROCESS_ID="${PM_SUBTASK_PROCESS_ID}" PM_PROCESS_ID="${PM_SUBTASK_PROCESS_ID}" PROCESS_NAME="Sub Task"
-      run_step "PM sub-task Kissflow ingest" "${INGEST_BUDGET_SEC:-1200}" "${pm_ingest}" || true
-      export PROCESS_ID="${pm_saved_process}" PM_PROCESS_ID="${pm_saved_pm_process}" PROCESS_NAME="${pm_saved_name}"
       log "Step 2/3: Rendering PM portfolio report"
       if [[ "${pm_can_render}" -eq 1 ]]; then
         render_report "PM render" \
@@ -908,20 +951,16 @@ case "${APPLICATION_ID}" in
         "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/21-render-solar-html-report.sh"
       log "Solar test send completed"
     else
-      if solar_has_snapshot; then
-        export FULL_INGEST=false
-        log "Step 1/3: Incremental Kissflow sync for Solar (delta since last watermark)"
+      if export_stored_records_ready; then
+        log "Step 1/3: Scheduled Solar send uses PostgreSQL engagement_cache records"
+      elif solar_has_snapshot; then
+        log "Step 1/3: Stored Solar records not ready — rendering from the existing PostgreSQL snapshot (no Kissflow pull)"
       else
-        export FULL_INGEST=true
-        log "Step 1/3: No Solar snapshot yet — full Kissflow ingest"
+        note_failure "No Solar snapshot to render from"
       fi
       solar_can_render=1
-      if ! run_step "Solar Kissflow ingest" "${INGEST_BUDGET_SEC:-1200}" \
-        "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/20-ingest-solar-and-load.sh"; then
-        if ! solar_has_snapshot; then
-          note_failure "No Solar snapshot to render from"
-          solar_can_render=0
-        fi
+      if [[ "${STORED_RECORDS_READY}" != "true" ]] && ! solar_has_snapshot; then
+        solar_can_render=0
       fi
       log "Step 2/3: Rendering Solar report"
       if [[ "${solar_can_render}" -eq 1 ]]; then

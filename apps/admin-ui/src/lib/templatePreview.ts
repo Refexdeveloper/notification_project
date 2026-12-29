@@ -383,7 +383,7 @@ export function buildPreviewSampleData(context: PreviewContext = {}): Record<str
     base.ProcessSectionsHtml = sampleTravelProcessSectionsHtml();
     base.StageConversionHtml = '';
     base.ReportBody =
-      'Venwind only. Combines Travel Request, Travel Expense, and Travel Advance from live Kissflow data. Refex and Venwind are never mixed.';
+      'Venwind only. Combines Travel Request, Travel Expense, and Travel Advance from stored Kissflow records. Refex and Venwind are never mixed.';
     if (travelDesk) {
       base.ReportTitle = 'Refex Travel Desk Daily Usage Report';
       base.EntityName = 'Refex';

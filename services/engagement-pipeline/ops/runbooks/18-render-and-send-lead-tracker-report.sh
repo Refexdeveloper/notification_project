@@ -92,7 +92,11 @@ export PROCESS_ID="${PROCESS_ID:-Lead_tracker_1_A00}"
 LATEST_FILE="${REPO_ROOT}/templates/generated/lead-tracker-${GROUP_SLUG}-latest.html"
 REPORT_CACHE_KEY="lead-tracker:${GROUP_SLUG}"
 
-log "Rendering Lead Tracker report from live Kissflow (dashboard Website + FY + no-draft counts)"
+if [[ -n "${SCHEDULE_ID:-}" && "${TEST_SEND:-false}" != "true" ]]; then
+  log "Rendering Lead Tracker report from stored PostgreSQL records (dashboard Website + FY + no-draft counts)"
+else
+  log "Rendering Lead Tracker report from live Kissflow (dashboard Website + FY + no-draft counts)"
+fi
 bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/17-render-lead-tracker-html-report.sh"
 bash "${REPO_ROOT}/ops/runbooks/cache-report-html.sh" "${LATEST_FILE}" "${REPORT_CACHE_KEY}" || true
 

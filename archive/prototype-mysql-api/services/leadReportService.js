@@ -900,7 +900,9 @@ function renderHtml(groupName, rows, totals) {
     hour: '2-digit',
     minute: '2-digit',
   }) + ' IST';
-  const reportBody = `Live data from Kissflow Lead Tracker (${groupName}): ${groupName} leads only, grouped by assigned sales person.`;
+  const reportBody = scheduledStoredLeadMode()
+    ? `${groupName} leads only, grouped by assigned sales person.`
+    : `Live data from Kissflow Lead Tracker (${groupName}): ${groupName} leads only, grouped by assigned sales person.`;
   const variables = {
     CompanyName: groupName,
     ReportTitle: `${groupName} — Lead Tracker`,
@@ -937,10 +939,104 @@ function renderHtml(groupName, rows, totals) {
   );
 }
 
+function scheduledLeadSend() {
+  return Boolean(process.env.SCHEDULE_ID) && String(process.env.TEST_SEND || 'false') !== 'true';
+}
+
+function scheduledStoredLeadMode() {
+  return scheduledLeadSend() && String(process.env.STORED_RECORDS_READY || '') === 'true';
+}
+
+function loadStoredLeadCache() {
+  const { execFileSync } = require('child_process');
+  const appId = 'Lead_Trcaker_A00';
+  const env = process.env.ENVIRONMENT || 'production';
+  const conn = `host=${process.env.PGHOST || 'localhost'} port=${process.env.PGPORT || '5432'} dbname=${process.env.PGDATABASE || 'engagement_reporting'} user=${process.env.PGUSER || 'postgres'}`;
+  const sql = `SELECT COALESCE(source_payload->'engagement_cache','null'::jsonb)::text FROM engagement_reporting.application WHERE environment='${env.replace(/'/g, "''")}' AND application_id='${appId}' AND is_current = true LIMIT 1`;
+  const raw = execFileSync('psql', [conn, '-t', '-A', '-v', 'ON_ERROR_STOP=1', '-c', sql], {
+    encoding: 'utf8',
+    env: process.env,
+    maxBuffer: 96 * 1024 * 1024,
+  }).trim();
+  if (!raw || raw === 'null') throw new Error('No stored Lead Tracker records in PostgreSQL');
+  return JSON.parse(raw);
+}
+
+function leadFromStoredRecord(record) {
+  const closed = String(record?.status || '').toLowerCase() === 'closed';
+  const owner = record?.assigned_to && record.assigned_to !== '—' ? record.assigned_to : '';
+  return {
+    _id: record?.instance_id || record?.id,
+    _created_at: record?.created_at || null,
+    _modified_at: record?.modified_at || record?.closed_at || null,
+    _completed_at: record?.closed_at || null,
+    _status: record?.status_raw || (closed ? 'Completed' : 'InProgress'),
+    Status: record?.status_raw || record?.status || '',
+    Lead_Status: closed ? 'Closed' : 'Open',
+    Website_and_form: record?.website || record?.website_name || '',
+    Entity_Code: record?.entity_key || record?.company_key || '',
+    entity_key: record?.entity_key || '',
+    Lead_Owner: owner,
+    Sales_Person: owner,
+    Request_ID: record?.request_id || record?.instance_id || '',
+    Lead_ID: record?.request_id || record?.instance_id || '',
+    _current_assigned_to: record?.assignee_id || owner
+      ? [{ _id: record.assignee_id || '', Name: owner, Email: record.assignee_email || '' }]
+      : [],
+    _current_step: record?.current_step || '',
+    _process_id: record?.kf_process_id || record?.process_id || PROCESS_ID,
+  };
+}
+
+function usersFromStoredCache(cache) {
+  return (cache?.items || []).map((row) => ({
+    _id: row.user_id,
+    Id: row.user_id,
+    Name: row.user_name,
+    Email: row.email,
+    LastLoggedInAt: row.last_sign_in,
+  })).filter((row) => row._id || row.Email || row.Name);
+}
+
 async function buildLeadTrackerReport({ groupName, websiteFilter }) {
   const company = canonicalizeWebsiteFilter(websiteFilter || groupName);
   if (!company) {
     throw new Error('Lead Tracker report requires a website filter (will not send the full report).');
+  }
+  if (scheduledLeadSend() && !scheduledStoredLeadMode()) {
+    throw new Error('Stored Lead Tracker records are not ready — refusing Kissflow pull on scheduled send');
+  }
+  if (scheduledStoredLeadMode()) {
+    const cache = loadStoredLeadCache();
+    const leads = (cache.records || []).map(leadFromStoredRecord);
+    const users = usersFromStoredCache(cache);
+    const withWebsite = leads.filter((lead) => extractWebsite(lead)).length;
+    if (!withWebsite) {
+      throw new Error('Stored Lead Tracker records have no Website_and_form — refusing to send a 0-count email');
+    }
+    const websiteLeads = filterLeadsForReport(leads, company);
+    const { openedToday, closedToday } = countOpenedClosedToday(websiteLeads);
+    const { rows, totalLeads, totalOpen, totalClosed } = buildRows(users, leads, company);
+    if (!totalLeads) {
+      throw new Error(`Stored Lead Tracker countable is 0 for ${company}`);
+    }
+    const html = renderHtml(company, rows, {
+      totalLeads,
+      totalOpen,
+      totalClosed,
+      openedToday,
+      closedToday,
+    });
+    return {
+      html,
+      subject: `Lead Tracker — ${groupName} sales report`,
+      rowCount: rows.length,
+      totalLeads,
+      openedToday,
+      closedToday,
+      source: 'engagement_cache',
+      rows,
+    };
   }
   const { host, accountId, keyId, keySecret } = getKissflowConfig();
   const [mainLeads, venwindLeads] = await Promise.all([
@@ -1017,6 +1113,50 @@ async function buildRmcLeadReport() {
     renderRequestTableHtml,
     rmcLeadSubject,
   } = require('../../../services/engagement-pipeline/scripts/rmc-lead-scope');
+  if (scheduledLeadSend() && !scheduledStoredLeadMode()) {
+    throw new Error('Stored Lead Tracker records are not ready — refusing Kissflow pull on scheduled send');
+  }
+  if (scheduledStoredLeadMode()) {
+    const cache = loadStoredLeadCache();
+    const leads = (cache.records || []).map(leadFromStoredRecord);
+    const matched = filterLeadsForReport(leads, 'RMC');
+    const requestRows = matched.map((lead) => leadRequestFromRecord(lead));
+    const counts = summarizeRequests(requestRows);
+    const date = new Date().toLocaleString('en-IN', {
+      timeZone: TZ,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    }) + ' IST';
+    const template = loadRmcLeadTemplate();
+    const variables = {
+      ReportTitle: RMC_LEAD_REPORT_NAME,
+      ReportDate: date,
+      WebsiteName: 'RMC',
+      EntityCode: 'RIL_RMC',
+      TotalRequests: String(counts.total),
+      PendingRequests: String(counts.pending),
+      CompletedRequests: String(counts.completed),
+      RequestTableHtml: renderRequestTableHtml(requestRows),
+      ReportBody: '',
+    };
+    const html = template
+      ? replaceTemplateVariables(template, variables)
+      : `<p>${variables.ReportBody}</p>${variables.RequestTableHtml}`;
+    return {
+      html,
+      subject: rmcLeadSubject(),
+      rowCount: requestRows.length,
+      totalLeads: counts.total,
+      totalRequests: counts.total,
+      pendingRequests: counts.pending,
+      completedRequests: counts.completed,
+      source: 'engagement_cache',
+      rows: requestRows,
+    };
+  }
   const { host, accountId, keyId, keySecret } = getKissflowConfig();
   const [mainLeads, venwindLeads] = await Promise.all([
     fetchAllLeads(host, accountId, keyId, keySecret, PROCESS_ID),

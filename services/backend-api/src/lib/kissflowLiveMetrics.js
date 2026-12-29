@@ -612,11 +612,26 @@ async function fetchLiveAppMetricsUncached(environment, applicationId, { persist
   };
 
   if (persistCache) {
-    const records = enrichRecordsWithAssigneeCompany(
+    let records = enrichRecordsWithAssigneeCompany(
       buildLiveRecordRows(allItems, applicationId),
       userRows,
       { skipAssigneeStamp: isItsmApp(applicationId) },
     );
+    try {
+      const { enrichStoredRecordTimestamps } = require('./recordTimestampStore');
+      const enriched = await enrichStoredRecordTimestamps({
+        pool,
+        environment,
+        applicationId,
+        accountId,
+        items: allItems,
+        records,
+        mode: 'hourly',
+      });
+      records = enriched.records;
+    } catch (err) {
+      console.warn('[record-timestamp] hourly enrich skipped:', err.message || err);
+    }
     const pmPortfolio = isPmApp(applicationId) ? buildPmPortfolioFromRecords(records) : null;
     const items = userRows.map((row) => ({
       user_id: row.user_id,
@@ -639,7 +654,7 @@ async function fetchLiveAppMetricsUncached(environment, applicationId, { persist
         is_active: row.is_active !== false,
       },
     }));
-    await saveEngagementCache(pool, {
+    const saved = await saveEngagementCache(pool, {
       environment,
       applicationId,
       payload: {
@@ -675,17 +690,41 @@ async function fetchLiveAppMetricsUncached(environment, applicationId, { persist
       },
     });
 
-    // Keep kissflow_mirror current from the same live Get-all-items set (logs via sync_run).
-    try {
-      const { upsertMirrorFromLiveItems } = require('./mirrorStore');
-      await upsertMirrorFromLiveItems({
-        environment,
+    if (saved?.save_skipped) {
+      result.cache_persist_skipped = true;
+      result.cache_persist_skip_reason = saved.skip_reason || 'partial_live_fetch';
+      console.warn(
+        '[engagement-cache] kept stored records after partial live fetch',
         applicationId,
-        items: allItems,
-        pool,
-      });
-    } catch (err) {
-      console.warn('[mirror-live-upsert] after engagement cache:', err.message || err);
+        saved.previous_records,
+        saved.next_records,
+      );
+    } else {
+      // Keep kissflow_mirror current from the same live Get-all-items set (logs via sync_run).
+      try {
+        const { upsertMirrorFromLiveItems } = require('./mirrorStore');
+        await upsertMirrorFromLiveItems({
+          environment,
+          applicationId,
+          items: allItems,
+          pool,
+        });
+      } catch (err) {
+        console.warn('[mirror-live-upsert] after engagement cache:', err.message || err);
+      }
+
+      try {
+        const { persistLiveItemsToSnapshot } = require('./persistLiveSnapshot');
+        await persistLiveItemsToSnapshot({
+          pool,
+          environment,
+          applicationId,
+          items: allItems,
+          records,
+        });
+      } catch (err) {
+        console.warn('[hourly-store] snapshot persist skipped:', err.message || err);
+      }
     }
   }
 

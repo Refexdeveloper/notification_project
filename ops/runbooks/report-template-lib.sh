@@ -218,7 +218,60 @@ report_json_object() {
   fi
 }
 
+report_is_scheduled_send() {
+  [[ -n "${SCHEDULE_ID:-}" && "${TEST_SEND:-false}" != "true" ]]
+}
+
+report_scheduled_stored_mode() {
+  report_is_scheduled_send || return 1
+  [[ "${STORED_RECORDS_READY:-}" == "true" ]]
+}
+
+# Overlay last_sign_in from the hourly engagement_cache user rows.
+# Arg1: users JSON array. Prints the same array with fresher last_sign_in values.
+report_overlay_stored_signins() {
+  local users_json="${1:-[]}"
+  report_scheduled_stored_mode || { printf '%s' "${users_json}"; return 0; }
+  local script="${REPO_ROOT:-}/services/engagement-pipeline/scripts/overlay-stored-signins.js"
+  [[ -f "${script}" ]] || { printf '%s' "${users_json}"; return 0; }
+  local merged
+  merged="$(
+    APPLICATION_ID="${APPLICATION_ID:-}" \
+    USERS_JSON="${users_json}" \
+    node "${script}" 2>/dev/null || true
+  )"
+  if [[ -n "${merged}" && "${merged}" == \[* ]]; then
+    printf '%s' "${merged}"
+  else
+    printf '%s' "${users_json}"
+  fi
+}
+
+# Overlay open Deadline SLA from stored records (Solar / Expense scheduled sends).
+report_overlay_stored_deadline_sla() {
+  local current="${1:-0}"
+  report_scheduled_stored_mode || { printf '%s' "${current}"; return 0; }
+  local script="${REPO_ROOT:-}/services/engagement-pipeline/scripts/count-stored-deadline-sla.js"
+  [[ -f "${script}" ]] || script="$(report_template_repo_root)/services/engagement-pipeline/scripts/count-stored-deadline-sla.js"
+  [[ -f "${script}" ]] || { printf '%s' "${current}"; return 0; }
+  local json
+  json="$(
+    APPLICATION_ID="${APPLICATION_ID:-}" \
+    PROCESS_ID="${PROCESS_ID:-${SOLAR_PROCESS_ID:-${PM_PROCESS_ID:-}}}" \
+    ENTITY_FILTER="${ENTITY_FILTER:-}" \
+    node "${script}" 2>/dev/null || true
+  )"
+  local stored
+  stored="$(jq -r '.sla_breached // empty' <<< "${json}" 2>/dev/null || true)"
+  if [[ "${stored}" =~ ^[0-9]+$ ]]; then
+    printf '%s' "${stored}"
+  else
+    printf '%s' "${current}"
+  fi
+}
+
 # Overlay ticket KPIs from live Kissflow list (Lead Tracker pattern).
+# Scheduled sends read the hourly/midnight PostgreSQL store instead.
 # Sets REPORT_LIVE_* counts and REPORT_LIVE_SOURCE_JSON (source_all / source_opened_today).
 # Args: process_id, application_id (optional), entity_filter (optional).
 report_live_today_kpis() {
@@ -245,14 +298,23 @@ report_live_today_kpis() {
   REPORT_LIVE_SAP_AGENTS_JSON=""
   [[ -n "${process_id}" ]] || return 1
   local script="${REPO_ROOT:-}/services/engagement-pipeline/scripts/count-live-today-kpis.js"
+  if report_scheduled_stored_mode; then
+    script="${REPO_ROOT:-}/services/engagement-pipeline/scripts/count-stored-today-kpis.js"
+  elif report_is_scheduled_send; then
+    log "Scheduled send store not ready — skipping Kissflow KPI overlay and using PostgreSQL snapshot counts"
+    return 1
+  fi
   if [[ ! -f "${script}" ]]; then
-    script="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/services/engagement-pipeline/scripts/count-live-today-kpis.js"
+    script="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/services/engagement-pipeline/scripts/$(basename "${script}")"
   fi
   [[ -f "${script}" ]] || return 1
   command -v node >/dev/null 2>&1 || return 1
   local json
   # Cap live pull so a hung Kissflow page cannot block the whole scheduled email.
   local timeout_sec="${LIVE_KPI_TIMEOUT_SEC:-180}"
+  if report_scheduled_stored_mode; then
+    timeout_sec="${STORED_KPI_TIMEOUT_SEC:-60}"
+  fi
   if command -v timeout >/dev/null 2>&1; then
     json="$(
       PROCESS_ID="${process_id}" \
@@ -299,6 +361,26 @@ report_live_itsm_sla() {
   if [[ "${SKIP_LIVE_KPI_OVERLAY:-}" == "true" || "${USE_MIRROR_FOR_MAIL:-}" == "true" ]]; then
     log "Skipping live ITSM SLA overlay (SKIP_LIVE_KPI_OVERLAY / USE_MIRROR_FOR_MAIL)"
     return 1
+  fi
+  if report_is_scheduled_send && ! report_scheduled_stored_mode; then
+    log "Scheduled send store not ready — skipping Kissflow SLA overlay and using PostgreSQL snapshot SLA counts"
+    return 1
+  fi
+  if report_scheduled_stored_mode; then
+    local stored_script="${REPO_ROOT:-}/services/engagement-pipeline/scripts/count-stored-itsm-sla-kpis.js"
+    [[ -f "${stored_script}" ]] || return 1
+    local stored_json
+    stored_json="$(
+      PROCESS_ID="${1:-}" \
+      APPLICATION_ID="${ITSM_APP_ID:-IT_Service_Management_A00}" \
+      ENTITY_FILTER="${2:-}" \
+      node "${stored_script}" 2>/dev/null
+    )" || return 1
+    REPORT_LIVE_SLA_OPEN="$(jq -r '.sla_breached_open // empty' <<< "${stored_json}" 2>/dev/null || true)"
+    REPORT_LIVE_SLA_CLOSED="$(jq -r '.sla_breached_closed // empty' <<< "${stored_json}" 2>/dev/null || true)"
+    REPORT_LIVE_SLA_BY_USER_JSON="$(report_json_object "$(jq -c '.by_user // {}' <<< "${stored_json}" 2>/dev/null || true)")"
+    [[ "${REPORT_LIVE_SLA_OPEN}" =~ ^[0-9]+$ && "${REPORT_LIVE_SLA_CLOSED}" =~ ^[0-9]+$ ]] || return 1
+    return 0
   fi
   local process_id="${1:-}"
   local entity_filter="${2:-}"
@@ -375,6 +457,22 @@ report_mis_pending_detail_json() {
   local proc_lit="${2:?process_id literal required}"
   local extra_sql="${3:-true}"
   local json
+  if report_scheduled_stored_mode; then
+    local stored_script="${REPO_ROOT:-}/services/engagement-pipeline/scripts/build-stored-pending-detail.js"
+    [[ -f "${stored_script}" ]] || stored_script="$(report_template_repo_root)/services/engagement-pipeline/scripts/build-stored-pending-detail.js"
+    if [[ -f "${stored_script}" ]] && command -v node >/dev/null 2>&1; then
+      json="$(
+        APPLICATION_ID="${APPLICATION_ID:-}" \
+        PROCESS_ID="$(printf '%s' "${proc_lit}" | tr -d "'")" \
+        ENTITY_FILTER="${ENTITY_FILTER:-}" \
+        node "${stored_script}" 2>/dev/null || true
+      )"
+      if [[ -n "${json}" && "${json}" == \[* ]]; then
+        printf '%s' "${json}"
+        return 0
+      fi
+    fi
+  fi
   json="$(psql "host=${PGHOST:-localhost} port=${PGPORT:-5432} dbname=${PGDATABASE} user=${PGUSER}" -t -A -c "
 WITH $(report_latest_snapshot_cte "${app_lit}" "${proc_lit}")
 SELECT COALESCE(json_agg(row_to_json(t)), '[]'::json)

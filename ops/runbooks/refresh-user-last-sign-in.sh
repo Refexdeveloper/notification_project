@@ -196,6 +196,10 @@ refresh_user_last_sign_ins_for_process() {
   local app_id="${1:-}"
   local process_id="${2:-}"
   [[ -n "${app_id}" && -n "${process_id}" ]] || return 0
+  if [[ -n "${SCHEDULE_ID:-}" && "${TEST_SEND:-false}" != "true" ]]; then
+    refresh_user_last_sign_in_log "Scheduled send uses stored last-sign-in values"
+    return 0
+  fi
   if [[ -z "${KISSFLOW_KEY:-}" || -z "${KISSFLOW_SECRET:-}" ]]; then
     refresh_user_last_sign_in_log "Skip last-sign-in refresh (Kissflow credentials not set)"
     return 0

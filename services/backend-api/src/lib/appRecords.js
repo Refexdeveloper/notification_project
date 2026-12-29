@@ -139,6 +139,14 @@ const ITSM_DESCRIPTION_KEYS = [
 ];
 const ITSM_EXPECTED_AT_KEYS = ['ExpectedAt', 'Expected_At', 'SLA_ExpectedAt', '_expected_at'];
 const ITSM_SLA_BREACHED_KEYS = ['SLA_Breached', 'Sla_Breached', 'Column_qG4mgtZVzY'];
+const ITSM_SAP_KEYS = ['sap', 'SAP', 'Column_l8-JThY4eN'];
+
+function isItsmSapTicket(raw) {
+  const value = pickString(raw, ITSM_SAP_KEYS);
+  if (raw?.sap === true || raw?.SAP === true || raw?.['Column_l8-JThY4eN'] === true) return true;
+  const text = String(value || raw?.sap || raw?.SAP || raw?.['Column_l8-JThY4eN'] || '').trim().toLowerCase();
+  return text === 'true' || text === 'yes' || text === '1';
+}
 const ITSM_SLA_MINUTES_KEYS = ['SLA_Timing_Min', 'SLA_Minutes', 'Column_EezOqIO3Qm', 'Column_6FEEbVGpOh'];
 const ITSM_CLOSURE_MINUTES_KEYS = [
   'Closure_Time', 'Closure_Minutes', 'Column_EJ_2bDMtnD', 'Column_mEZwE_B6CW',
@@ -3467,6 +3475,7 @@ function buildLiveRecordRows(allItems, applicationId) {
       id: String(raw?._id || requestId),
       instance_id: String(raw?._id || requestId),
       process_id: travel ? travelProcessTitle(processId) : processId,
+      kf_process_id: processId,
       request_id: requestId,
       subject: subject || '—',
       expense_type: expenseType,
@@ -3529,6 +3538,7 @@ function buildLiveRecordRows(allItems, applicationId) {
       project_id: projectKey,
       project_key: projectKey,
       source: itsm ? classifyTicketSource(raw) : undefined,
+      sap: itsm ? isItsmSapTicket(raw) : undefined,
       ticket_type: itsm ? (pickString(raw, ITSM_TICKET_TYPE_KEYS) || undefined) : undefined,
       description: itsm ? (cleanItsmDescription(pickString(raw, ITSM_DESCRIPTION_KEYS)) || undefined) : undefined,
       expected_at: itsm

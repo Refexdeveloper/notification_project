@@ -4,6 +4,7 @@ const { getPool } = require('./db');
 const { persistHourlyIncrementalSyncLog } = require('./incrementalSyncLog');
 const { syncAllProcessFields } = require('./fieldSyncService');
 const { fetchLiveAppMetrics } = require('./kissflowLiveMetrics');
+const { enrichCachedApplicationTimestamps } = require('./recordTimestampStore');
 const { mirrorEnabled, mirrorFreshness } = require('./mirrorStore');
 const {
   ENGAGEMENT_CACHE_TTL_MS,
@@ -98,7 +99,10 @@ async function runIncrementalSyncAll({
         const ttlMs = ttlForApplication(app.application_id, ENGAGEMENT_CACHE_TTL_MS);
         const schemaOk = Number(cached?.records_schema_version || 0) >= ENGAGEMENT_RECORDS_SCHEMA_VERSION;
         const recordsOk = hasUsableEngagementRecords(cached);
-        const cacheFresh = isEngagementCacheFresh(cached, ttlMs) && schemaOk && recordsOk;
+        const cacheAgeMs = cached?.fetched_at ? Date.now() - new Date(cached.fetched_at).getTime() : Number.POSITIVE_INFINITY;
+        const hourlyRecordMaxAgeMs = Number(process.env.HOURLY_RECORD_MAX_AGE_MS || 40 * 60 * 1000);
+        const cacheFresh = isEngagementCacheFresh(cached, ttlMs) && schemaOk && recordsOk
+          && cacheAgeMs < hourlyRecordMaxAgeMs;
 
         let mirrorBehind = false;
         let mirrorMeta = null;
@@ -133,6 +137,17 @@ async function runIncrementalSyncAll({
             mirror_count: mirrorMeta?.count || 0,
             mirror_synced_at: mirrorMeta?.synced_at || null,
           };
+          if (app.application_id !== 'Procurement_to_Pay_A00') {
+            try {
+              entry.timestamps = await enrichCachedApplicationTimestamps({
+                environment,
+                applicationId: app.application_id,
+                mode: 'hourly',
+              });
+            } catch (err) {
+              entry.errors.push({ stage: 'timestamps', message: err.message, code: err.code });
+            }
+          }
         } else {
           const live = await fetchLiveAppMetrics(environment, app.application_id, {
             persistCache: true,
@@ -144,12 +159,20 @@ async function runIncrementalSyncAll({
             open_tickets: live.metrics?.open_tickets,
             closed_tickets: live.metrics?.closed_tickets,
             fetched_at: live.fetched_at,
+            cache_persist_skipped: Boolean(live.cache_persist_skipped),
             refreshed_reason: mirrorBehind
               ? 'mirror_behind_cache'
               : (!schemaOk
                 ? 'records_schema_outdated'
                 : (!recordsOk ? 'records_missing' : 'cache_stale')),
           };
+          if (live.cache_persist_skipped) {
+            entry.errors.push({
+              stage: 'engagement',
+              message: live.cache_persist_skip_reason || 'partial_live_fetch',
+              code: 'PARTIAL_LIVE_FETCH',
+            });
+          }
         }
       } catch (err) {
         entry.errors.push({ stage: 'engagement', message: err.message, code: err.code });
@@ -178,6 +201,11 @@ async function runIncrementalSyncAll({
     await persistHourlyIncrementalSyncLog(pool, summary);
   } catch (err) {
     console.warn('[incremental-sync] log persist failed:', err.message || err);
+  }
+
+  const missed = results.filter((app) => (app.errors || []).some((err) => err.stage === 'engagement'));
+  if (missed.length) {
+    console.error('[incremental-sync] missed hourly store:', missed.map((app) => app.application_id).join(', '));
   }
 
   return summary;

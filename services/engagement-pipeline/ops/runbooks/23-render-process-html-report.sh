@@ -195,6 +195,7 @@ SELECT COALESCE(json_agg(t), '[]'::json) FROM (
   ORDER BY a.pending_count DESC, a.completed_count DESC
 ) t;
 " | psql "host=${PGHOST:-localhost} port=${PGPORT:-5432} dbname=${PGDATABASE} user=${PGUSER}" | tr -d "\r" | grep -v "^Output format")"
+  PM_USERS_JSON="$(report_overlay_stored_signins "${PM_USERS_JSON}")"
 
 MIS_PENDING_JSON="$(report_mis_pending_detail_json "'${PM_APP_ID}'" "'${PM_PROCESS_ID}'" "${ENTITY_CODE_SQL}")"
   PM_ROWS_HTML="$(
@@ -227,14 +228,27 @@ MIS_PENDING_JSON="$(report_mis_pending_detail_json "'${PM_APP_ID}'" "'${PM_PROCE
   cp "${RIL_SEED}" "${TEMPLATE_SRC}"
   PM_SLA_BREACHED="$(jq -r '.sla_breached // 0' <<< "${PM_SUMMARY_JSON}")"
   [[ "${PM_SLA_BREACHED}" =~ ^[0-9]+$ ]] || PM_SLA_BREACHED=0
+  PM_SLA_BREACHED="$(report_overlay_stored_deadline_sla "${PM_SLA_BREACHED}")"
+  PM_OPENED_TODAY="0"
+  PM_CLOSED_TODAY="0"
+  if report_is_scheduled_send && ! report_scheduled_stored_mode; then
+    stop "Stored Expense records not ready — refusing to send Opened/Closed Today as 0"
+  fi
+  if report_scheduled_stored_mode && report_live_today_kpis "${PROCESS_ID:-${PM_PROCESS_ID}}" "${APPLICATION_ID:-${PM_APP_ID}}" "${ENTITY_FILTER:-}"; then
+    PM_OPENED_TODAY="${REPORT_LIVE_OPENED_TODAY:-0}"
+    PM_CLOSED_TODAY="${REPORT_LIVE_CLOSED_TODAY:-0}"
+    PM_TOTAL="$(report_prefer_live_today "${PM_TOTAL}" "${REPORT_LIVE_TOTAL_TICKETS}")"
+    PM_PENDING="$(report_prefer_live_today "${PM_PENDING}" "${REPORT_LIVE_OPEN_TICKETS}")"
+    PM_COMPLETED="$(report_prefer_live_today "${PM_COMPLETED}" "${REPORT_LIVE_CLOSED_TICKETS}")"
+  fi
   jq -n \
     --arg ReportTitle "RMC - Expense Management - Report" \
     --arg ReportDate "${GENERATED_AT_DISPLAY}" \
     --arg TotalTasks "${PM_TOTAL}" \
     --arg PendingTasks "${PM_PENDING}" \
     --arg CompletedTasks "${PM_COMPLETED}" \
-    --arg OpenedToday "0" \
-    --arg ClosedToday "0" \
+    --arg OpenedToday "${PM_OPENED_TODAY}" \
+    --arg ClosedToday "${PM_CLOSED_TODAY}" \
     --arg SlaBreachedTotal "${PM_SLA_BREACHED:-0}" \
     --arg TotalUsers "${PM_TOTAL_USERS}" \
     --arg SignedInToday "${PM_SIGNED_IN_TODAY}" \
@@ -263,10 +277,14 @@ MIS_PENDING_JSON="$(report_mis_pending_detail_json "'${PM_APP_ID}'" "'${PM_PROCE
 fi
 
 apply_template_branding_from_pg
-if [[ -n "${SCHEDULE_ID:-}" && "${TEST_SEND:-false}" != "true" ]]; then
-  log "Scheduled Expense — last-sign-in refresh capped so the send finishes"
+if report_is_scheduled_send; then
+  log "Scheduled process send — last-sign-in from stored cache (no Kissflow refresh)"
+else
+  if [[ -n "${SCHEDULE_ID:-}" && "${TEST_SEND:-false}" != "true" ]]; then
+    log "Scheduled Expense — last-sign-in refresh capped so the send finishes"
+  fi
+  refresh_user_last_sign_ins_for_process "${APPLICATION_ID}" "${PROCESS_ID}"
 fi
-refresh_user_last_sign_ins_for_process "${APPLICATION_ID}" "${PROCESS_ID}"
 
 log "Querying process summary for ${APPLICATION_ID} / ${PROCESS_ID}"
 
@@ -459,6 +477,7 @@ SELECT COALESCE(json_agg(t), '[]'::json) FROM (
 
 [[ -n "${PM_SUMMARY_JSON}" ]] || stop "Failed to retrieve process summary."
 [[ -n "${PM_USERS_JSON}" ]] || stop "Failed to retrieve process user breakdown."
+PM_USERS_JSON="$(report_overlay_stored_signins "${PM_USERS_JSON}")"
 
 log "Rendering process HTML report (${REPORT_SLUG})"
 
@@ -513,6 +532,7 @@ PM_COMPLETED="$(jq -r '.completed_tasks // 0' <<< "${PM_SUMMARY_JSON}")"
 PM_OPENED_TODAY="$(jq -r '.opened_today // 0' <<< "${PM_SUMMARY_JSON}")"
 PM_CLOSED_TODAY="$(jq -r '.closed_today // 0' <<< "${PM_SUMMARY_JSON}")"
 PM_SLA_BREACHED="$(jq -r '.sla_breached // 0' <<< "${PM_SUMMARY_JSON}")"
+PM_SLA_BREACHED="$(report_overlay_stored_deadline_sla "${PM_SLA_BREACHED}")"
 if report_live_today_kpis "${PROCESS_ID:-${PM_PROCESS_ID}}" "${APPLICATION_ID:-${PM_APP_ID}}" "${ENTITY_FILTER:-}"; then
   log "Live Kissflow ticket KPIs: total=${REPORT_LIVE_TOTAL_TICKETS:-?} open=${REPORT_LIVE_OPEN_TICKETS:-?} closed=${REPORT_LIVE_CLOSED_TICKETS:-?} opened_today=${REPORT_LIVE_OPENED_TODAY:-?}"
   PM_OPENED_TODAY="$(report_prefer_live_today "${PM_OPENED_TODAY}" "${REPORT_LIVE_OPENED_TODAY}")"

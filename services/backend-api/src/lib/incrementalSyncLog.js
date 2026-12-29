@@ -52,10 +52,62 @@ function mapOutcome(status, { startedAt, errorMessage, evidence, staleLabel }) {
 
 function ingestKind(snapshotRunId) {
   const id = String(snapshotRunId || '');
+  if (id.startsWith('hourly-store-')) return 'Hourly store · snapshot';
   if (id.startsWith('pm-')) return 'Schedule ingest · Project Management';
   if (id.startsWith('solar-')) return 'Schedule ingest · Solar';
   if (id.startsWith('process-')) return 'Schedule ingest';
   return 'Schedule ingest';
+}
+
+async function persistMidnightRecordSyncLog(pool, result) {
+  if (!pool || !result) return { written: 0 };
+  const syncedAt = new Date().toISOString();
+  let written = 0;
+  for (const app of result.refreshed || []) {
+    const applicationId = app.application_id || '';
+    const failed = Boolean(app.error);
+    const skipped = Boolean(app.skipped);
+    const status = failed ? 'FAILED' : (skipped ? 'SKIPPED_CLEAN' : 'COMPLETED');
+    const syncRunId = `midnight-store-${syncedAt}-${applicationId}`.slice(0, 180);
+    const payload = {
+      application_id: applicationId,
+      stage: 'midnight_full_sync',
+      error: app.error || null,
+      skipped,
+      skip_reason: app.reason || null,
+      item_count: app.item_count || 0,
+    };
+    try {
+      await pool.query(
+        `
+        INSERT INTO engagement_reporting.sync_run (
+          sync_run_id, snapshot_run_id, resource_type, sync_type, idempotency_key,
+          status, started_at, completed_at, record_count, correlation_id
+        ) VALUES (
+          $1, NULL, $2, 'FULL', $3,
+          $4, $5::timestamptz, $5::timestamptz, $6, $7
+        )
+        ON CONFLICT (idempotency_key) DO NOTHING
+        `,
+        [
+          syncRunId,
+          'midnight_record_sync',
+          syncRunId,
+          status,
+          syncedAt,
+          Number(app.item_count || 0),
+          JSON.stringify(payload),
+        ],
+      );
+      written += 1;
+    } catch (err) {
+      console.warn('[midnight-sync-log] persist failed:', err.message || err);
+    }
+    if (failed || app.reason === 'list_budget_exhausted') {
+      console.error('[midnight-record-sync] missed', applicationId, app.error || app.reason);
+    }
+  }
+  return { written };
 }
 
 async function persistHourlyIncrementalSyncLog(pool, result) {
@@ -207,6 +259,46 @@ async function loadIncrementalSyncLogs(pool, { environment = 'production', limit
   try {
     const { rows } = await pool.query(
       `
+      SELECT sync_run_id, status, started_at, completed_at, record_count, correlation_id
+      FROM engagement_reporting.sync_run
+      WHERE sync_type = 'FULL'
+        AND resource_type = 'midnight_record_sync'
+      ORDER BY COALESCE(completed_at, started_at) DESC NULLS LAST
+      LIMIT $1
+      `,
+      [cap],
+    );
+    for (const row of rows) {
+      const meta = parseCorrelation(row.correlation_id);
+      const mapped = mapOutcome(row.status, {
+        startedAt: row.started_at,
+        errorMessage: meta.error,
+        staleLabel: 'Midnight record sync started but never finished.',
+      });
+      items.push({
+        id: row.sync_run_id,
+        source: 'midnight_record_sync',
+        kind: 'Midnight full sync · stored records',
+        application_id: meta.application_id || null,
+        application_name: meta.application_id || '—',
+        process_id: null,
+        status: mapped.outcome,
+        raw_status: row.status,
+        started_at: row.started_at,
+        completed_at: row.completed_at,
+        item_count: row.record_count,
+        reason: mapped.reason || meta.skip_reason || null,
+        skipped: Boolean(meta.skipped),
+        skip_reason: meta.skip_reason || null,
+      });
+    }
+  } catch (err) {
+    if (err.code !== '42P01') throw err;
+  }
+
+  try {
+    const { rows } = await pool.query(
+      `
       SELECT snapshot_run_id, application_id, process_id, status,
              created_at, load_completed_at, item_record_count, source_manifest
       FROM engagement_reporting.snapshot_run
@@ -328,6 +420,7 @@ async function loadIncrementalSyncLogs(pool, { environment = 'production', limit
 
 module.exports = {
   persistHourlyIncrementalSyncLog,
+  persistMidnightRecordSyncLog,
   loadIncrementalSyncLogs,
   mapOutcome,
 };

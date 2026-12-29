@@ -17,6 +17,7 @@ const {
   loadMirrorStatus,
 } = require('../lib/mirrorStore');
 const { runDueReminders, syncScheduledRgmlLeads } = require('../lib/followupReminders');
+const { runMidnightRecordSync } = require('../lib/midnightRecordSync');
 
 const router = express.Router();
 
@@ -442,6 +443,47 @@ router.post('/mirror-bootstrap', async (req, res) => {
     return ok(res, req.correlationId, result);
   } catch (err) {
     return fail(res, req.correlationId, 'MIRROR_BOOTSTRAP_FAILED', err.message, 500, true);
+  }
+});
+
+/**
+ * POST /api/v1/ops/record-timestamp-catchup
+ * Midnight full sync: refresh stored Kissflow lists, then fill closed/modified timestamps.
+ */
+router.post('/record-timestamp-catchup', async (req, res) => {
+  if (!isDatabaseConfigured()) {
+    return fail(res, req.correlationId, 'DATABASE_NOT_CONFIGURED', 'PostgreSQL is required', 503);
+  }
+  const cronAuth = authorizeCronOrSession(req);
+  if (!cronAuth) {
+    try {
+      const session = await resolveSession(req);
+      if (!session) {
+        return fail(res, req.correlationId, 'UNAUTHENTICATED', 'Session or sync token required', 401);
+      }
+    } catch (err) {
+      return fail(res, req.correlationId, 'UNAUTHENTICATED', err.message, 401);
+    }
+  }
+
+  const environment = normalizeEnvironment(
+    req.query.environment || req.body?.environment || 'production',
+  );
+  const applicationId = String(req.query.application_id || req.body?.application_id || '').trim() || null;
+
+  try {
+    const mode = String(req.query.mode || req.body?.mode || 'midnight_full_sync').trim() || 'midnight_full_sync';
+    const result = await runMidnightRecordSync({ environment, applicationId, mode });
+    console.log('[midnight-record-sync]', JSON.stringify({
+      environment,
+      application_id: applicationId,
+      mode,
+      apps: result.refreshed.length,
+    }));
+    return ok(res, req.correlationId, result);
+  } catch (err) {
+    console.error('[record-timestamp-catchup]', err.message || err);
+    return fail(res, req.correlationId, 'RECORD_TIMESTAMP_CATCHUP_FAILED', err.message, 500, true);
   }
 });
 

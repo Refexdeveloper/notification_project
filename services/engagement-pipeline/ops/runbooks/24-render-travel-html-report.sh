@@ -666,19 +666,43 @@ load_entity_payload() {
   log "Querying ${entity_name} travel usage (processes: ${TRAVEL_PROCESS_IDS})"
   local summary users pending sla tmpdir
   local summary_raw users_raw pending_raw sla_raw
-  summary_raw="$(query_travel_summary | psql_json)" || stop "Failed to retrieve ${entity_name} travel summary."
-  users_raw="$(query_travel_users | psql_json)" || stop "Failed to retrieve ${entity_name} travel users."
-  pending_raw="$(query_travel_pending_items | psql_json)" || stop "Failed to retrieve ${entity_name} travel pending items."
-  sla_raw="$(query_travel_sla_items | psql_json)" || stop "Failed to retrieve ${entity_name} travel SLA items."
+  summary_raw="$(query_travel_summary | psql_json)" || summary_raw=""
+  users_raw="$(query_travel_users | psql_json)" || users_raw=""
+  pending_raw="$(query_travel_pending_items | psql_json)" || pending_raw=""
+  sla_raw="$(query_travel_sla_items | psql_json)" || sla_raw=""
   summary="$(ensure_json "${summary_raw}" '{}')"
   users="$(ensure_json "${users_raw}" '[]')"
   pending="$(ensure_json "${pending_raw}" '[]')"
   sla="$(ensure_json "${sla_raw}" '[]')"
-  [[ "${summary}" != "{}" ]] || stop "Failed to retrieve ${entity_name} travel summary."
+  if report_scheduled_stored_mode; then
+    stored_travel="$(
+      APPLICATION_ID="${TRAVEL_APP_ID}" \
+      ENTITY_FILTER="${ENTITY_FILTER}" \
+      DATE_FROM="${DATE_FROM:-}" \
+      DATE_TO="${DATE_TO:-}" \
+      node "${REPO_ROOT}/services/engagement-pipeline/scripts/build-stored-travel-sections.js" 2>/dev/null || true
+    )"
+    if [[ -n "${stored_travel}" ]] && jq -e . >/dev/null 2>&1 <<< "${stored_travel}"; then
+      pending="$(jq -c '.pending // []' <<< "${stored_travel}")"
+      sla="$(jq -c '.sla // []' <<< "${stored_travel}")"
+      log "Stored Travel pending/SLA sections: pending=$(jq -r '.pending | length' <<< "${stored_travel}") sla=$(jq -r '.sla | length' <<< "${stored_travel}")"
+    fi
+  fi
+  if [[ "${summary}" == "{}" ]]; then
+    if report_scheduled_stored_mode; then
+      log "Travel snapshot summary empty — scheduled send will fill KPIs from stored records"
+      summary='{"total":0,"pending":0,"completed":0,"rejected":0,"opened_today":0,"closed_today":0,"total_users":0,"signed_in_today":0}'
+    else
+      stop "Failed to retrieve ${entity_name} travel summary."
+    fi
+  fi
   local today_ist
   today_ist="$(TZ='Asia/Kolkata' date +'%Y-%m-%d')"
   tmpdir="$(mktemp -d)"
   printf '%s' "${summary}" > "${tmpdir}/summary.json"
+  if report_scheduled_stored_mode; then
+    users="$(report_overlay_stored_signins "${users}")"
+  fi
   printf '%s' "${users}" > "${tmpdir}/users.json"
   printf '%s' "${pending}" > "${tmpdir}/pending.json"
   printf '%s' "${sla}" > "${tmpdir}/sla.json"
@@ -708,7 +732,9 @@ fi
 apply_template_branding_from_pg
 ensure_refexone_logo
 
-if [[ "${ENTITY_FILTER_NORM}" == "ril_rmc" ]]; then
+if report_is_scheduled_send; then
+  log "Scheduled Travel send — last-sign-in from stored cache (no Kissflow refresh)"
+elif [[ "${ENTITY_FILTER_NORM}" == "ril_rmc" ]]; then
   log "RIL_RMC Travel — budgeted 25s last-sign-in refresh"
   for pid in ${TRAVEL_PROCESS_IDS}; do
     LOGIN_REFRESH_BUDGET_SEC=25 refresh_user_last_sign_ins_for_process "${TRAVEL_APP_ID}" "${pid}" || true
@@ -722,6 +748,38 @@ fi
 USAGE_PAYLOAD="$(load_entity_payload "${ENTITY_FILTER}")"
 [[ -n "${USAGE_PAYLOAD}" ]] || stop "Travel usage payload is empty for ${ENTITY_FILTER}"
 printf '%s' "${USAGE_PAYLOAD}" | jq -e . >/dev/null 2>&1 || stop "Travel usage payload is not valid JSON"
+if report_scheduled_stored_mode; then
+  STORED_TRAVEL_JSON="$(
+    APPLICATION_ID="${TRAVEL_APP_ID}" \
+    PROCESS_ID="" \
+    ENTITY_FILTER="${ENTITY_FILTER}" \
+    node "${REPO_ROOT}/services/engagement-pipeline/scripts/count-stored-today-kpis.js" 2>/dev/null || true
+  )"
+  if [[ -n "${STORED_TRAVEL_JSON}" ]] && jq -e . >/dev/null 2>&1 <<< "${STORED_TRAVEL_JSON}"; then
+    USAGE_PAYLOAD="$(jq -c --argjson live "${STORED_TRAVEL_JSON}" '
+      .total = ($live.total_tickets // .total)
+      | .pending = ($live.open_tickets // .pending)
+      | .completed = ($live.closed_tickets // .completed)
+      | .opened_today = ($live.opened_today // .opened_today)
+      | .closed_today = ($live.closed_today // .closed_today)
+    ' <<< "${USAGE_PAYLOAD}")"
+    log "Stored Travel KPIs: total=$(jq -r '.total' <<< "${USAGE_PAYLOAD}") pending=$(jq -r '.pending' <<< "${USAGE_PAYLOAD}") completed=$(jq -r '.completed' <<< "${USAGE_PAYLOAD}")"
+  fi
+  STORED_TRAVEL_SECTIONS="$(
+    APPLICATION_ID="${TRAVEL_APP_ID}" \
+    ENTITY_FILTER="${ENTITY_FILTER}" \
+    DATE_FROM="${DATE_FROM:-}" \
+    DATE_TO="${DATE_TO:-}" \
+    node "${REPO_ROOT}/services/engagement-pipeline/scripts/build-stored-travel-sections.js" 2>/dev/null || true
+  )"
+  if [[ -n "${STORED_TRAVEL_SECTIONS}" ]] && jq -e . >/dev/null 2>&1 <<< "${STORED_TRAVEL_SECTIONS}"; then
+    USAGE_PAYLOAD="$(jq -c --argjson stored "${STORED_TRAVEL_SECTIONS}" '
+      .sla_breached_open = ($stored.sla_breached_open // .sla_breached_open)
+      | .sla_breached_closed = ($stored.sla_breached_closed // .sla_breached_closed)
+      | .sla_breached_total = (($stored.sla_breached_open // 0) + ($stored.sla_breached_closed // 0))
+    ' <<< "${USAGE_PAYLOAD}")"
+  fi
+fi
 HTML_PARTS="$(printf '%s' "${USAGE_PAYLOAD}" | node "${REPO_ROOT}/services/engagement-pipeline/scripts/build-travel-usage-html.js")"
 [[ -n "${HTML_PARTS}" ]] || stop "Failed to build Travel usage HTML sections."
 printf '%s' "${HTML_PARTS}" | jq -e . >/dev/null 2>&1 || stop "Travel HTML parts JSON is invalid"
@@ -833,7 +891,7 @@ if [[ "${ENTITY_FILTER_NORM}" == "ril_rmc" ]]; then
 elif [[ "${TRAVEL_DESK_MODE}" == "1" ]]; then
   REPORT_BODY="Refex only. Travel Desk = Travel Request process. Does not include Travel Advance or Travel Expense. Venwind is never mixed.${FILTER_NOTE}"
 else
-  REPORT_BODY="${ENTITY_NAME} only. Combines Travel Request, Travel Expense, and Travel Advance from live Kissflow data. Refex and Venwind are never mixed.${FILTER_NOTE}"
+  REPORT_BODY="${ENTITY_NAME} only. Combines Travel Request, Travel Expense, and Travel Advance from stored Kissflow records. Refex and Venwind are never mixed.${FILTER_NOTE}"
 fi
 
 TRAVEL_VARS_TMP="$(mktemp -d)"
@@ -848,7 +906,17 @@ export TRAVEL_META_ENTITY_NAME="${ENTITY_NAME}"
 export TRAVEL_META_ENTITY_CODE="${ENTITY_CODE_LABEL:-}"
 export TRAVEL_META_REPORT_BODY="${REPORT_BODY}"
 TRAVEL_PENDING_JSON='[]'
-if [[ "${ENTITY_FILTER_NORM}" == "ril_rmc" ]]; then
+if report_scheduled_stored_mode && [[ "${ENTITY_FILTER_NORM}" == "ril_rmc" ]]; then
+  TRAVEL_PENDING_JSON="$(
+    APPLICATION_ID="${TRAVEL_APP_ID}" \
+    PROCESS_ID="" \
+    ENTITY_FILTER="${ENTITY_FILTER}" \
+    node "${REPO_ROOT}/services/engagement-pipeline/scripts/build-stored-pending-detail.js" 2>/dev/null || true
+  )"
+  if [[ -z "${TRAVEL_PENDING_JSON}" || "${TRAVEL_PENDING_JSON}" != \[* ]]; then
+    TRAVEL_PENDING_JSON='[]'
+  fi
+elif [[ "${ENTITY_FILTER_NORM}" == "ril_rmc" ]]; then
 TRAVEL_PENDING_JSON="$(echo "
 \pset tuples_only on
 \pset format unaligned

@@ -70,7 +70,11 @@ command -v psql >/dev/null 2>&1 || stop "psql is not installed."
 mkdir -p "${TEMPLATES_DIR}" "${AUDIT_DIR}"
 
 apply_template_branding_from_pg
-refresh_user_last_sign_ins_for_process "${SOLAR_APP_ID}" "${SOLAR_PROCESS_ID}"
+if report_is_scheduled_send; then
+  log "Scheduled Solar send — last-sign-in from stored cache (no Kissflow refresh)"
+else
+  refresh_user_last_sign_ins_for_process "${SOLAR_APP_ID}" "${SOLAR_PROCESS_ID}"
+fi
 
 log "Querying Solar Reinvestment Request summary"
 
@@ -350,6 +354,7 @@ SELECT COALESCE(json_agg(t), '[]'::json) FROM (
 
 [[ -n "${SOLAR_SUMMARY_JSON}" ]] || stop "Failed to retrieve Solar summary."
 [[ -n "${SOLAR_USERS_JSON}" ]] || stop "Failed to retrieve Solar user breakdown."
+SOLAR_USERS_JSON="$(report_overlay_stored_signins "${SOLAR_USERS_JSON}")"
 
 log "Rendering Solar HTML report"
 
@@ -387,6 +392,7 @@ SOLAR_CLOSED="$(jq -r '.closed_requests // 0' <<< "${SOLAR_SUMMARY_JSON}")"
 SOLAR_OPENED_TODAY="$(jq -r '.opened_today // 0' <<< "${SOLAR_SUMMARY_JSON}")"
 SOLAR_CLOSED_TODAY="$(jq -r '.closed_today // 0' <<< "${SOLAR_SUMMARY_JSON}")"
 SOLAR_SLA_BREACHED="$(jq -r '.sla_breached // 0' <<< "${SOLAR_SUMMARY_JSON}")"
+SOLAR_SLA_BREACHED="$(report_overlay_stored_deadline_sla "${SOLAR_SLA_BREACHED}")"
 if report_live_today_kpis "${SOLAR_PROCESS_ID}" "${SOLAR_APP_ID}" ""; then
   log "Live Kissflow ticket KPIs: total=${REPORT_LIVE_TOTAL_TICKETS:-?} open=${REPORT_LIVE_OPEN_TICKETS:-?} closed=${REPORT_LIVE_CLOSED_TICKETS:-?} opened_today=${REPORT_LIVE_OPENED_TODAY:-?}"
   SOLAR_OPENED_TODAY="$(report_prefer_live_today "${SOLAR_OPENED_TODAY}" "${REPORT_LIVE_OPENED_TODAY}")"
