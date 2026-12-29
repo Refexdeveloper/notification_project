@@ -44,6 +44,13 @@ test('history matches the schedule that owns the idempotency key', () => {
   );
 });
 
+test('skipped empty report keeps the skip reason', () => {
+  assert.equal(
+    failureReason({ status: 'SKIPPED', error_message: 'Skipped: total count is 0' }, []),
+    'Skipped: total count is 0',
+  );
+});
+
 test('failed reason prefers stored error text', () => {
   assert.equal(
     failureReason({ status: 'FAILED', error_message: 'SMTP 550 mailbox unavailable' }, []),

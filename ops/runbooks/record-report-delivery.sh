@@ -30,6 +30,7 @@ sql_escape() { printf "%s" "$1" | sed "s/'/''/g"; }
 
 case "${DELIVERY_STATUS}" in
   SENT) RUN_STATUS="COMPLETED" ;;
+  SKIPPED) RUN_STATUS="SKIPPED" ;;
   FAILED) RUN_STATUS="FAILED" ;;
   *) RUN_STATUS="FAILED" ;;
 esac

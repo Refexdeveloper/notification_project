@@ -11,6 +11,7 @@ import {
 import IncrementalSyncLogPanel from '@/pages/schedules/components/IncrementalSyncLogPanel';
 
 type LogFilter = 'all' | 'success' | 'failed';
+type SourceFilter = 'all' | 'hourly_incremental' | 'midnight_record_sync' | 'mirror' | 'schedule_ingest';
 
 function appKey(item: IncrementalSyncLogItem): string {
   return String(item.application_id || item.application_name || 'all-applications');
@@ -22,6 +23,7 @@ export default function SyncLogsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<LogFilter>('all');
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [openApps, setOpenApps] = useState<Record<string, boolean>>({});
 
   const load = async () => {
@@ -29,7 +31,7 @@ export default function SyncLogsPage() {
     setError('');
     const [appsResult, logs] = await Promise.all([
       loadApplicationsFromBackend(),
-      loadIncrementalSyncLogsFromBackend('production', 200),
+      loadIncrementalSyncLogsFromBackend('production', 300),
     ]);
     const list = appsResult.applications || [];
     setApps(list);
@@ -61,9 +63,22 @@ export default function SyncLogsPage() {
     return match?.displayName || match?.name || fallback || applicationId;
   };
 
+  const visibleItems = useMemo(
+    () => items.filter((item) => sourceFilter === 'all' || item.source === sourceFilter),
+    [items, sourceFilter],
+  );
+
+  const latestMirrorAt = useMemo(() => {
+    const stamps = items
+      .filter((item) => item.source === 'mirror')
+      .map((item) => new Date(item.completed_at || item.started_at || 0).getTime())
+      .filter((value) => Number.isFinite(value) && value > 0);
+    return stamps.length ? Math.max(...stamps) : 0;
+  }, [items]);
+
   const groups = useMemo(() => {
     const byApp = new Map<string, IncrementalSyncLogItem[]>();
-    items.forEach((item) => {
+    visibleItems.forEach((item) => {
       const key = appKey(item);
       const list = byApp.get(key) || [];
       list.push(item);
@@ -97,16 +112,20 @@ export default function SyncLogsPage() {
     });
 
     return ordered;
-  }, [apps, items]);
+  }, [apps, visibleItems]);
 
-  const successCount = items.filter((item) => item.status === 'success').length;
-  const failedCount = items.filter((item) => item.status === 'failed').length;
+  const successCount = visibleItems.filter((item) => item.status === 'success').length;
+  const failedCount = visibleItems.filter((item) => item.status === 'failed').length;
+  const mirrorStale = !latestMirrorAt || Date.now() - latestMirrorAt > 7 * 24 * 60 * 60 * 1000;
 
   return (
     <Layout breadcrumbs={[{ label: 'Home', path: '/applications' }, { label: 'Sync logs' }]}>
       <div className="mb-6 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
         <div>
           <h1 className="page-title">Sync logs</h1>
+          <p className="text-sm text-foreground-500 mt-1">
+            Hourly incremental sync, midnight stored-record catch-up, schedule ingest, and mirror DB runs.
+          </p>
         </div>
         <Button
           variant="secondary"
@@ -117,6 +136,14 @@ export default function SyncLogsPage() {
           Refresh
         </Button>
       </div>
+
+      {mirrorStale && (
+        <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+          Mirror DB sync is retired for scheduled mail. Last mirror log
+          {latestMirrorAt ? ` was ${new Date(latestMirrorAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}` : ' is not in this list'}.
+          Hourly and midnight jobs now store Kissflow records in PostgreSQL.
+        </div>
+      )}
 
       <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-4">
         <div className="flex items-center gap-2 flex-wrap">
@@ -135,6 +162,26 @@ export default function SyncLogsPage() {
               onClick={() => setFilter(id)}
               className={`h-8 px-3 rounded-[10px] text-xs font-semibold cursor-pointer ${
                 filter === id ? 'bg-primary-600 text-white' : 'text-foreground-600 hover:bg-background-50'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-1 glass rounded-[14px] p-1 self-start flex-wrap">
+          {([
+            ['all', 'All sources'],
+            ['hourly_incremental', 'Hourly'],
+            ['midnight_record_sync', 'Midnight'],
+            ['mirror', 'Mirror DB'],
+            ['schedule_ingest', 'Ingest'],
+          ] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setSourceFilter(id)}
+              className={`h-8 px-3 rounded-[10px] text-xs font-semibold cursor-pointer ${
+                sourceFilter === id ? 'bg-primary-600 text-white' : 'text-foreground-600 hover:bg-background-50'
               }`}
             >
               {label}

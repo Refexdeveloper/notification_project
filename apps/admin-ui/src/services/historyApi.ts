@@ -7,7 +7,7 @@ export type SendHistoryRow = {
   id: string;
   application_id?: string;
   application_name: string;
-  status: 'delivered' | 'failed' | 'pending';
+  status: 'delivered' | 'failed' | 'pending' | 'skipped';
   sent_at: string;
   error_message?: string | null;
 };
@@ -63,7 +63,13 @@ function mapSendRow(row: {
   error_message?: string | null;
 }): SendHistoryRow {
   const status =
-    row.status === 'delivered' ? 'delivered' : row.status === 'failed' ? 'failed' : 'pending';
+    row.status === 'delivered'
+      ? 'delivered'
+      : row.status === 'failed'
+        ? 'failed'
+        : row.status === 'skipped'
+          ? 'skipped'
+          : 'pending';
   return {
     id: row.id,
     application_id: row.application_id,
@@ -142,7 +148,9 @@ export async function loadSendHistoryFromBackend(app: KissflowApplication): Prom
           ? 'delivered'
           : item.status === 'failed'
             ? 'failed'
-            : 'pending',
+            : item.status === 'skipped'
+              ? 'skipped'
+              : 'pending',
       sent_at: item.occurred_at,
       error_message: item.error_message,
     }));

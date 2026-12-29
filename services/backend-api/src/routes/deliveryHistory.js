@@ -44,6 +44,7 @@ function mapSendStatus(runStatus) {
   const run = String(runStatus || '').toUpperCase();
   if (run === 'COMPLETED') return 'delivered';
   if (run === 'FAILED') return 'failed';
+  if (run === 'SKIPPED') return 'skipped';
   if (run === 'IN_PROGRESS' || run === 'PENDING' || run === 'RETRY_PENDING') return 'pending';
   return 'pending';
 }

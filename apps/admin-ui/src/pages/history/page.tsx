@@ -9,7 +9,7 @@ import { apiFetch } from '@/services/api';
 import { isBackendApiMode } from '@/services/backendApi';
 import { loadGlobalDeliveryHistory, type SendHistoryRow } from '@/services/historyApi';
 
-type FilterKey = 'all' | 'delivered' | 'failed' | 'pending';
+type FilterKey = 'all' | 'delivered' | 'failed' | 'pending' | 'skipped';
 
 function formatWhen(value: string | null | undefined): string {
   if (!value) return '—';
@@ -33,6 +33,7 @@ function formatWhen(value: string | null | undefined): string {
 function statusChip(status: string): string {
   if (status === 'delivered') return 'chip-success capitalize';
   if (status === 'failed') return 'chip-danger capitalize';
+  if (status === 'skipped') return 'chip-muted capitalize';
   return 'chip-warn capitalize';
 }
 
@@ -121,7 +122,7 @@ export default function HistoryPage() {
 
       <div className="flex items-center gap-3 mb-5 flex-wrap">
         <div className="flex items-center glass rounded-[14px] p-1 flex-wrap">
-          {(['all', 'delivered', 'failed', 'pending'] as FilterKey[]).map((s) => (
+          {(['all', 'delivered', 'failed', 'skipped', 'pending'] as FilterKey[]).map((s) => (
             <button
               key={s}
               type="button"

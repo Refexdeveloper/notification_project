@@ -10,7 +10,7 @@ interface HistoryTabProps {
 }
 
 type LegacyStatus = 'all' | 'delivered' | 'opened' | 'failed' | 'bounced' | 'pending';
-type SendStatus = 'all' | 'delivered' | 'failed' | 'pending';
+type SendStatus = 'all' | 'delivered' | 'failed' | 'pending' | 'skipped';
 
 function formatWhen(value: string | null | undefined): string {
   if (!value) return '—';
@@ -99,6 +99,7 @@ export default function HistoryTab({ app }: HistoryTabProps) {
                 ['all', 'All'],
                 ['delivered', 'Delivered'],
                 ['failed', 'Failed'],
+                ['skipped', 'Skipped'],
                 ['pending', 'Pending'],
               ] as const
             ).map(([value, label]) => (

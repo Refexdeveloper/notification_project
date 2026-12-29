@@ -863,7 +863,7 @@ export async function loadIncrementalSyncLogsFromBackend(
     return { items: [], success_count: 0, failed_count: 0, running_count: 0 };
   }
 
-  const path = `/ops/incremental-sync-logs?environment=${encodeURIComponent(environment)}&limit=${encodeURIComponent(String(limit))}`;
+  const path = `/ops/incremental-sync-logs?environment=${encodeURIComponent(environment)}&limit=${encodeURIComponent(String(limit || 300))}`;
   const res = await apiV1Fetch<{
     items?: IncrementalSyncLogItem[];
     success_count?: number;

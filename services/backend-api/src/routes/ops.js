@@ -55,7 +55,7 @@ router.get('/incremental-sync-logs', async (req, res) => {
   const environment = normalizeEnvironment(
     req.query.environment || 'production',
   );
-  const limit = Number(req.query.limit || 80);
+  const limit = Number(req.query.limit || 200);
 
   try {
     const logs = await loadIncrementalSyncLogs(getPool(), { environment, limit });

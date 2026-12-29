@@ -76,6 +76,7 @@ async function persistMidnightRecordSyncLog(pool, result) {
       skipped,
       skip_reason: app.reason || null,
       item_count: app.item_count || 0,
+      mode: result.mode || 'midnight_full_sync',
     };
     try {
       await pool.query(
@@ -161,7 +162,12 @@ async function persistHourlyIncrementalSyncLog(pool, result) {
         processId: null,
         stage: 'engagement',
         status: engagementError ? 'FAILED' : 'COMPLETED',
-        recordCount: Number(app.engagement?.user_count || 0),
+        recordCount: Number(
+          app.engagement?.item_count
+          ?? app.timestamps?.records
+          ?? app.engagement?.user_count
+          ?? 0,
+        ),
         error: engagementError ? engagementError.message : null,
         skipped: Boolean(app.engagement_skipped || app.engagement?.skipped),
         skipReason: app.engagement?.reason || null,
@@ -212,8 +218,15 @@ async function insertHourlyRow(pool, row) {
   }
 }
 
+function midnightKind(mode) {
+  if (mode === 'morning_catchup') return 'Morning catch-up · stored records';
+  if (mode === 'deploy_fill') return 'Deploy fill · stored records';
+  return 'Midnight full sync · stored records';
+}
+
 async function loadIncrementalSyncLogs(pool, { environment = 'production', limit = 80 } = {}) {
-  const cap = Math.min(Math.max(Number(limit) || 80, 10), 200);
+  const cap = Math.min(Math.max(Number(limit) || 80, 10), 400);
+  const perSource = Math.min(Math.max(cap, 40), 120);
   const items = [];
 
   try {
@@ -226,7 +239,7 @@ async function loadIncrementalSyncLogs(pool, { environment = 'production', limit
       ORDER BY COALESCE(completed_at, started_at) DESC NULLS LAST
       LIMIT $1
       `,
-      [cap],
+      [perSource],
     );
     for (const row of rows) {
       const meta = parseCorrelation(row.correlation_id);
@@ -266,7 +279,7 @@ async function loadIncrementalSyncLogs(pool, { environment = 'production', limit
       ORDER BY COALESCE(completed_at, started_at) DESC NULLS LAST
       LIMIT $1
       `,
-      [cap],
+      [perSource],
     );
     for (const row of rows) {
       const meta = parseCorrelation(row.correlation_id);
@@ -278,7 +291,7 @@ async function loadIncrementalSyncLogs(pool, { environment = 'production', limit
       items.push({
         id: row.sync_run_id,
         source: 'midnight_record_sync',
-        kind: 'Midnight full sync · stored records',
+        kind: midnightKind(meta.mode),
         application_id: meta.application_id || null,
         application_name: meta.application_id || '—',
         process_id: null,
@@ -309,7 +322,7 @@ async function loadIncrementalSyncLogs(pool, { environment = 'production', limit
       ORDER BY created_at DESC
       LIMIT $2
       `,
-      [environment, cap],
+      [environment, perSource],
     );
     for (const row of rows) {
       const manifest = row.source_manifest && typeof row.source_manifest === 'object' ? row.source_manifest : {};
@@ -352,7 +365,7 @@ async function loadIncrementalSyncLogs(pool, { environment = 'production', limit
       ORDER BY started_at DESC
       LIMIT $2
       `,
-      [environment, cap],
+      [environment, perSource],
     );
     for (const row of rows) {
       const evidence = row.evidence && typeof row.evidence === 'object' ? row.evidence : {};
@@ -408,13 +421,13 @@ async function loadIncrementalSyncLogs(pool, { environment = 'production', limit
     return tb - ta;
   });
 
-  const sliced = items.slice(0, cap);
+  // Keep every source. A newest-N slice hid retired mirror rows behind today's hourly logs.
   return {
-    items: sliced,
-    count: sliced.length,
-    success_count: sliced.filter((row) => row.status === 'success').length,
-    failed_count: sliced.filter((row) => row.status === 'failed').length,
-    running_count: sliced.filter((row) => row.status === 'running').length,
+    items,
+    count: items.length,
+    success_count: items.filter((row) => row.status === 'success').length,
+    failed_count: items.filter((row) => row.status === 'failed').length,
+    running_count: items.filter((row) => row.status === 'running').length,
   };
 }
 

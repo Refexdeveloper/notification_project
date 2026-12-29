@@ -605,6 +605,50 @@ fallback_cache_keys() {
   fi
 }
 
+skip_empty_scheduled_report() {
+  local report_file="${1:-}"
+  [[ "${TEST_SEND:-false}" == "true" ]] && return 1
+  [[ -n "${SCHEDULE_ID:-}" ]] || return 1
+  local total=""
+  local html_script="${REPO_ROOT}/services/engagement-pipeline/scripts/read-scheduled-report-total.js"
+  if [[ -n "${report_file}" && -s "${report_file}" && -f "${html_script}" ]]; then
+    local html_json=""
+    html_json="$(node "${html_script}" "${report_file}" 2>/dev/null || true)"
+    if [[ -n "${html_json}" ]]; then
+      total="$(jq -r '.total // empty' <<< "${html_json}" 2>/dev/null || true)"
+    fi
+  fi
+  if [[ ! "${total}" =~ ^[0-9]+$ ]]; then
+    local script="${REPO_ROOT}/services/engagement-pipeline/scripts/count-scheduled-report-total.js"
+    [[ -f "${script}" ]] || return 1
+    local json=""
+    json="$(
+      APPLICATION_ID="${APPLICATION_ID}" \
+      PROCESS_ID="${PROCESS_ID:-}" \
+      ENTITY_FILTER="${ENTITY_FILTER:-}" \
+      WEBSITE_FILTER="${WEBSITE_FILTER:-}" \
+      TRAVEL_PROCESS_IDS="${TRAVEL_PROCESS_IDS:-}" \
+      ENVIRONMENT="${ENVIRONMENT:-production}" \
+      node "${script}" 2>/dev/null || true
+    )"
+    [[ -n "${json}" ]] || return 1
+    total="$(jq -r '.total // empty' <<< "${json}" 2>/dev/null || true)"
+  fi
+  [[ "${total}" =~ ^[0-9]+$ ]] || return 1
+  [[ "${total}" -eq 0 ]] || return 1
+  log "Scheduled send skipped for ${SCHEDULE_ID}: total count is 0"
+  DELIVERY_STATUS=SKIPPED \
+  RECIPIENTS="${TO_LIST}${CC:+,${CC}}${BCC:+,${BCC}}" \
+  ERROR_MESSAGE="Skipped: total count is 0" \
+  REPORT_RUN_ID="report-run-$(date -u +'%Y%m%dT%H%M%SZ')-${SCHEDULE_ID:0:8}" \
+    bash "${REPO_ROOT}/ops/runbooks/record-report-delivery.sh" \
+    || log "Warning: failed to record skipped send (non-fatal)"
+  if [[ -n "${DISPATCH_STATE_DIR:-}" && -d "${DISPATCH_STATE_DIR}" ]]; then
+    touch "${DISPATCH_STATE_DIR}/sent" "${DISPATCH_STATE_DIR}/recorded"
+  fi
+  exit 0
+}
+
 send_cached_report() {
   local report_file="$1"
   local cache_key="${2:-}"
@@ -623,6 +667,7 @@ send_cached_report() {
     done < <(fallback_cache_keys "${cache_key}")
   fi
   [[ -s "${report_file}" ]] || stop "Report could not be rendered and no earlier snapshot is cached for schedule ${SCHEDULE_ID}"
+  skip_empty_scheduled_report "${report_file}"
 
   export REPORT_CACHE_KEY="$(report_cache_key)"
   export REPORT_CACHE_KEY_SCHEDULE="$(schedule_cache_key)"

@@ -27,6 +27,7 @@ function mapRunStatus(status) {
   const upper = String(status || '').toUpperCase();
   if (upper === 'COMPLETED' || upper === 'REPLAYED') return 'delivered';
   if (upper === 'FAILED' || upper === 'CANCELLED') return 'failed';
+  if (upper === 'SKIPPED') return 'skipped';
   if (upper === 'PARTIAL') return 'partial';
   if (upper === 'IN_PROGRESS' || upper === 'PENDING' || upper === 'RETRY_PENDING') return 'pending';
   return 'pending';
@@ -37,6 +38,9 @@ function failureReason(run, deliveries) {
   const failedDeliveries = (deliveries || []).filter(
     (row) => String(row.delivery_status || '').toUpperCase() === 'FAILED',
   );
+  if (status === 'skipped') {
+    return String(run.error_message || '').trim() || 'Skipped: total count is 0';
+  }
   if (status !== 'failed' && status !== 'partial' && failedDeliveries.length === 0) {
     return null;
   }

@@ -12,6 +12,7 @@ import SchedulerDetailPage from "@/pages/schedulers/detail/page";
 import SchedulesPage from "@/pages/schedules/page";
 import ScheduleDetailPage from "@/pages/schedules/detail/page";
 import SyncLogsPage from "@/pages/sync-logs/page";
+import DeployRequestsPage from "@/pages/deploy-requests/page";
 import { isBackendApiMode } from "@/services/backendApi";
 import HistoryPage from "@/pages/history/page";
 import LogsPage from "@/pages/logs/page";
@@ -80,6 +81,10 @@ const routes: RouteObject[] = [
   {
     path: "/sync-logs",
     element: isBackendApiMode() ? <SyncLogsPage /> : <Navigate to="/schedulers" replace />,
+  },
+  {
+    path: "/deploy-requests",
+    element: isBackendApiMode() ? <DeployRequestsPage /> : <Navigate to="/schedulers" replace />,
   },
   {
     path: "/history",

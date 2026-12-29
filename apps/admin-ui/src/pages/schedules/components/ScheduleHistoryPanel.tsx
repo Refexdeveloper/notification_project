@@ -19,6 +19,7 @@ function formatWhen(value?: string | null): string {
 function statusClass(status: string): string {
   if (status === 'delivered') return 'chip-success';
   if (status === 'failed' || status === 'partial') return 'chip-warn';
+  if (status === 'skipped') return 'chip-muted';
   return 'chip-muted';
 }
 
@@ -82,7 +83,7 @@ export default function ScheduleHistoryPanel({
                       {sentSnapshot && <span className="chip-warn">Sent last snapshot</span>}
                       <span className="text-xs text-foreground-600">{formatWhen(item.sent_at)}</span>
                     </div>
-                    {failed && item.reason && (
+                    {(failed || item.status === 'skipped') && item.reason && (
                       <p className="text-xs text-amber-950 mt-1.5 break-words">
                         Reason: {item.reason}
                       </p>

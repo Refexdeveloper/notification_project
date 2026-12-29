@@ -76,6 +76,7 @@ function mapReportStatus(status) {
   const upper = String(status || '').toUpperCase();
   if (upper === 'COMPLETED') return 'delivered';
   if (upper === 'FAILED') return 'failed';
+  if (upper === 'SKIPPED') return 'skipped';
   if (upper === 'IN_PROGRESS' || upper === 'PENDING') return 'pending';
   return 'pending';
 }

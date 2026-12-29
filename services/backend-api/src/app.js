@@ -32,6 +32,7 @@ const databaseRoutes = require('./routes/database');
 const commentMailRoutes = require('./routes/commentMail');
 const refexoneUserListRoutes = require('./routes/refexoneUserList');
 const followupReminderRoutes = require('./routes/followupReminders');
+const deployRequestRoutes = require('./routes/deployRequests');
 
 function createApp() {
   const app = express();
@@ -73,6 +74,7 @@ function createApp() {
   api.use('/comment-mail', commentMailRoutes);
   api.use('/refexone-user-list', refexoneUserListRoutes);
   api.use('/followup-reminders', followupReminderRoutes);
+  api.use('/deploy-requests', deployRequestRoutes);
 
   app.use('/api/v1', api);
 
