@@ -122,18 +122,38 @@ def proxy_healthy():
     if CLOUD_SQL_CONNECTION_NAME and (PROXY is None or PROXY.poll() is not None):
         return False
     try:
-        return psql("SELECT 1", timeout=8) == "1"
+        return psql("SELECT 1", timeout=20) == "1"
     except Exception:
         return False
 
 
 def proxy_watchdog():
+    misses = 0
     while True:
         time.sleep(PROXY_CHECK_SEC)
+        proxy_dead = bool(CLOUD_SQL_CONNECTION_NAME) and (PROXY is None or PROXY.poll() is not None)
+        if proxy_dead:
+            log("Cloud SQL proxy process exited; restarting it")
+            start_cloud_sql_proxy()
+            misses = 0
+            continue
+        with STATE_LOCK:
+            busy = bool(CURRENT.get("schedule_id"))
+        # A slow report query can make SELECT 1 time out. Restarting the proxy
+        # then kills the send that is already using PostgreSQL.
+        if busy:
+            misses = 0
+            continue
         if proxy_healthy():
+            misses = 0
+            continue
+        misses += 1
+        if misses < 2:
+            log("Cloud SQL proxy health check failed; checking again before restart")
             continue
         log("Cloud SQL proxy is not answering; restarting it")
         start_cloud_sql_proxy()
+        misses = 0
 
 
 def ensure_queue_table():
