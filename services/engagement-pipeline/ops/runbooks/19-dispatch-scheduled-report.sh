@@ -14,6 +14,7 @@ export SCHEDULE_ID
 PGDATABASE="${PGDATABASE:-engagement_reporting}"
 PGUSER="${PGUSER:-postgres}"
 export PGPASSWORD="${PGPASSWORD:-}"
+export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-15}"
 
 log() { printf '\n[%s] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*"; }
 STOP_REASON=""
@@ -52,7 +53,7 @@ record_dispatch_failure() {
   [[ -n "${APPLICATION_ID:-}" && -n "${TO_LIST:-}" ]] || return 0
   [[ ! -f "${DISPATCH_STATE_DIR}/recorded" ]] || return 0
   DELIVERY_STATUS=FAILED \
-  RECIPIENTS="${TO_LIST}${CC:+,${CC}}" \
+  RECIPIENTS="${TO_LIST}${CC:+,${CC}}${BCC:+,${BCC}}" \
   ERROR_MESSAGE="${reason}" \
   REPORT_RUN_ID="report-run-$(date -u +'%Y%m%dT%H%M%SZ')-${SCHEDULE_ID:0:8}" \
     bash "${REPO_ROOT}/ops/runbooks/record-report-delivery.sh" \
@@ -87,7 +88,7 @@ command -v jq >/dev/null 2>&1 || stop "jq is not installed."
 [[ -n "${SCHEDULE_ID}" ]] || stop "SCHEDULE_ID is required"
 
 log "Loading schedule ${SCHEDULE_ID} from PostgreSQL"
-SCHEDULE_JSON="$(psql "host=${PGHOST:-localhost} port=${PGPORT:-5432} dbname=${PGDATABASE} user=${PGUSER}" -t -A -c "
+SCHEDULE_SQL="
   SELECT row_to_json(t)::text FROM (
     SELECT
       rs.report_schedule_id::text AS schedule_id,
@@ -133,7 +134,16 @@ SCHEDULE_JSON="$(psql "host=${PGHOST:-localhost} port=${PGPORT:-5432} dbname=${P
     WHERE rs.report_schedule_id = '${SCHEDULE_ID}'::uuid
     GROUP BY rs.report_schedule_id, rd.name, rdv.config
   ) t;
-")"
+"
+SCHEDULE_JSON=""
+for schedule_load_attempt in 1 2 3 4 5; do
+  if SCHEDULE_JSON="$(PGOPTIONS="-c statement_timeout=30000" psql "host=${PGHOST:-localhost} port=${PGPORT:-5432} dbname=${PGDATABASE} user=${PGUSER}" -t -A -c "${SCHEDULE_SQL}")"; then
+    [[ -n "${SCHEDULE_JSON}" ]] && break
+  fi
+  SCHEDULE_JSON=""
+  log "Schedule load attempt ${schedule_load_attempt} failed; retrying"
+  sleep 3
+done
 [[ -n "${SCHEDULE_JSON}" ]] || stop "Schedule not found: ${SCHEDULE_ID}"
 
 APPLICATION_ID="$(printf '%s' "${SCHEDULE_JSON}" | jq -r '.application_id // empty')"
@@ -151,7 +161,7 @@ export TO_LIST RECIPIENT="${TO_LIST}"
 
 # Prefer live template name from PostgreSQL (Admin UI rename) over stale schedule config.
 if [[ "${TEMPLATE_ID}" =~ ^[0-9a-fA-F-]{36}$ ]]; then
-  LIVE_TEMPLATE_NAME="$(psql "host=${PGHOST:-localhost} port=${PGPORT:-5432} dbname=${PGDATABASE} user=${PGUSER}" -t -A -c "
+  LIVE_TEMPLATE_NAME="$(PGOPTIONS="-c statement_timeout=15000" psql "host=${PGHOST:-localhost} port=${PGPORT:-5432} dbname=${PGDATABASE} user=${PGUSER}" -t -A -c "
     SELECT COALESCE(NULLIF(rt.name, ''), '')
     FROM engagement_reporting.report_template rt
     WHERE rt.report_template_id = '${TEMPLATE_ID}'::uuid
@@ -243,28 +253,6 @@ snapshot_as_of() {
              WHERE application_id = '${APPLICATION_ID}'
                AND environment = '${ENVIRONMENT:-production}'
                AND status NOT IN ('IN_PROGRESS', 'PENDING', 'FAILED')"
-}
-
-add_data_as_of_note() {
-  local src="$1" dst="$2" note="$3"
-  if ! python3 - "${src}" "${dst}" "${note}" <<'PY'
-import html, re, sys
-src, dst, note = sys.argv[1:4]
-with open(src, encoding="utf-8", errors="replace") as fh:
-    doc = fh.read()
-banner = (
-    '<div style="margin:0 auto 12px;max-width:760px;padding:10px 14px;border:1px solid #FCD34D;'
-    'background:#FFFBEB;color:#92400E;font:13px/1.5 Arial,Helvetica,sans-serif;border-radius:8px;">'
-    + html.escape(note) + "</div>"
-)
-m = re.search(r"<body[^>]*>", doc, re.I)
-doc = doc[: m.end()] + banner + doc[m.end():] if m else banner + doc
-with open(dst, "w", encoding="utf-8") as fh:
-    fh.write(doc)
-PY
-  then
-    cp "${src}" "${dst}"
-  fi
 }
 
 report_cache_key() {
@@ -568,7 +556,7 @@ fallback_cache_keys() {
 send_cached_report() {
   local report_file="$1"
   local cache_key="${2:-}"
-  local from_cache="" key as_of="" send_file
+  local from_cache="" key as_of=""
   CURRENT_STEP="loading last snapshot"
   mkdir -p "$(dirname "${report_file}")"
   if [[ ! -s "${report_file}" ]]; then
@@ -586,25 +574,19 @@ send_cached_report() {
 
   export REPORT_CACHE_KEY="$(report_cache_key)"
   export REPORT_CACHE_KEY_SCHEDULE="$(schedule_cache_key)"
-  send_file="${report_file}"
   if [[ ${#FAILURE_NOTES[@]} -gt 0 || -n "${from_cache}" ]]; then
     if [[ -n "${from_cache}" ]]; then
       as_of="$(cache_as_of "${from_cache}")"
     else
       as_of="$(snapshot_as_of)"
-      # Fresh render from the saved snapshot: keep it (without the note) for the next fallback.
       bash "${REPO_ROOT}/ops/runbooks/cache-report-html.sh" "${report_file}" "${REPORT_CACHE_KEY}" \
         || log "Warning: failed to cache rendered report (non-fatal)"
     fi
     as_of="${as_of:-the last successful refresh}"
-    send_file="${report_file%.html}-send.html"
-    add_data_as_of_note "${report_file}" "${send_file}" \
-      "Data as of ${as_of}. Live Kissflow data could not be refreshed for this send, so the last saved snapshot is shown."
-    export SKIP_REPORT_CACHE=true
     export ERROR_MESSAGE="Sent last snapshot (data as of ${as_of}). $(failure_summary)"
     log "Scheduled send: ${ERROR_MESSAGE}"
   fi
-  export REPORT_FILE_OVERRIDE="${send_file}"
+  export REPORT_FILE_OVERRIDE="${report_file}"
   CURRENT_STEP="sending email"
   bash "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/07-send-email-report.sh"
 }
@@ -659,6 +641,58 @@ if [[ "${APPLICATION_ID}" == "Lead_Trcaker_A00" ]]; then
   fi
 fi
 [[ -n "${FROM_EMAIL}" ]] || stop "No from_email on schedule ${SCHEDULE_ID}. Configure in Admin UI first."
+
+# Fallback must send the saved report without another Kissflow pull.
+send_last_saved_report() {
+  local latest=""
+  case "${APPLICATION_ID}" in
+    Lead_Trcaker_A00)
+      export GROUP_SLUG="$(printf '%s' "${SCHEDULE_JSON}" | jq -r '.group_slug // empty')"
+      export GROUP_NAME="$(printf '%s' "${SCHEDULE_JSON}" | jq -r '.user_group_filter // .company_filter // .website_filter // .schedule_name // empty')"
+      export WEBSITE_FILTER="$(printf '%s' "${SCHEDULE_JSON}" | jq -r '.website_filter // .company_filter // empty')"
+      [[ -n "${WEBSITE_FILTER}" ]] || stop "Lead Tracker schedule ${SCHEDULE_ID} has no website filter — will not send the full report."
+      [[ -n "${GROUP_SLUG}" ]] || export GROUP_SLUG="$(printf '%s' "${WEBSITE_FILTER}" | tr '[:upper:]' '[:lower:]' | tr ' ' '-')"
+      website_key="$(printf '%s' "${WEBSITE_FILTER}" | tr '[:upper:]' '[:lower:]' | tr -d ' _-')"
+      entity_key="$(printf '%s' "${ENTITY_FILTER:-}" | tr '[:upper:]' '[:lower:]' | tr -d ' _-')"
+      if [[ "${website_key}" == "rmc" && "${entity_key}" == "rilrmc" ]]; then
+        export WEBSITE_FILTER="RMC"
+        export ENTITY_FILTER="RIL_RMC"
+        export GROUP_SLUG="rmc"
+      fi
+      latest="${REPO_ROOT}/templates/generated/lead-tracker-${GROUP_SLUG}-latest.html"
+      ;;
+    IT_Service_Management_A00)
+      latest="${REPO_ROOT}/templates/generated/report-latest.html"
+      ;;
+    Project_Management_Tracker_A00)
+      latest="${REPO_ROOT}/templates/generated/pm-report-latest.html"
+      ;;
+    Solar_Site_Expense_Governance_Syst_A00)
+      export SOLAR_PROCESS_ID="${PROCESS_ID:-Technician_Reimbursement__YTLM}"
+      latest="${REPO_ROOT}/templates/generated/solar-report-latest.html"
+      ;;
+    EMS_001_A00)
+      latest="${REPO_ROOT}/templates/generated/expense-report-latest.html"
+      ;;
+    Expense_and_Travel_Management_A00)
+      latest="${REPO_ROOT}/templates/generated/travel-report-latest.html"
+      ;;
+    *)
+      latest="${REPO_ROOT}/templates/generated/$(printf '%s' "${APPLICATION_ID}" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-')-report-latest.html"
+      ;;
+  esac
+  rm -f "${latest}"
+  send_cached_report "${latest}" "$(report_cache_key)"
+}
+
+if [[ "${DISPATCH_FALLBACK_ONLY}" == "true" && "${TEST_SEND}" != "true" ]]; then
+  log "Kissflow refresh did not finish — sending the last saved report to the configured recipients"
+  # shellcheck source=/dev/null
+  source "${REPO_ROOT}/ops/runbooks/load-smtp-creds.sh"
+  send_last_saved_report
+  log "Last saved report sent for schedule ${SCHEDULE_ID}"
+  exit 0
+fi
 
 if [[ "${APPLICATION_ID}" == "Expense_and_Travel_Management_A00" ]]; then
   log "Dispatching ${APPLICATION_ID} schedule ${SCHEDULE_ID}${TEMPLATE_NAME:+ · template ${TEMPLATE_NAME}} · processes ${TRAVEL_PROCESS_IDS} · entity ${ENTITY_FILTER}"
@@ -874,8 +908,13 @@ case "${APPLICATION_ID}" in
         "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/21-render-solar-html-report.sh"
       log "Solar test send completed"
     else
-      log "Step 1/3: Ingest latest Kissflow Solar Reinvestment Request data"
-      export FULL_INGEST=true
+      if solar_has_snapshot; then
+        export FULL_INGEST=false
+        log "Step 1/3: Incremental Kissflow sync for Solar (delta since last watermark)"
+      else
+        export FULL_INGEST=true
+        log "Step 1/3: No Solar snapshot yet — full Kissflow ingest"
+      fi
       solar_can_render=1
       if ! run_step "Solar Kissflow ingest" "${INGEST_BUDGET_SEC:-1200}" \
         "${REPO_ROOT}/services/engagement-pipeline/ops/runbooks/20-ingest-solar-and-load.sh"; then

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import json
 import os
-import queue
+import re
 import shutil
 import signal
 import socket
@@ -22,28 +22,58 @@ SYNC_TIMEOUT_SEC = int(os.environ.get("RUNBOOK_TIMEOUT_SEC", "1700"))
 # Queued scheduled sends run after the request has returned, so they get a longer budget.
 RUN_TIMEOUT_SEC = int(os.environ.get("DISPATCH_TIMEOUT_SEC", "2700"))
 FALLBACK_TIMEOUT_SEC = int(os.environ.get("FALLBACK_TIMEOUT_SEC", "600"))
+PROXY_CHECK_SEC = int(os.environ.get("PROXY_CHECK_SEC", "30"))
+SCHEDULE_ID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
 
 # Staging tables are shared, so only one runbook may run at a time on this instance.
 RUN_LOCK = threading.Lock()
-JOBS = queue.Queue()
 STATE_LOCK = threading.Lock()
-QUEUED_IDS = []
 CURRENT = {"schedule_id": None, "started_at": None}
+PROXY = None
+PROXY_LOCK = threading.Lock()
+QUEUE_READY = False
 
 
 def log(msg):
     print(f"[schedule-runner] {msg}", flush=True)
 
 
+def drain_proxy_output(proc):
+    """Read proxy logs so a full pipe cannot freeze Cloud SQL connections."""
+    try:
+        for line in proc.stdout:
+            text = line.rstrip()
+            if text:
+                print(f"[cloud-sql-proxy] {text}", flush=True)
+    except Exception as exc:  # noqa: proxy logging must not stop the runner
+        log(f"Cloud SQL proxy log reader stopped: {exc}")
+
+
 def start_cloud_sql_proxy():
+    global PROXY
     if not CLOUD_SQL_CONNECTION_NAME:
         log("No CLOUD_SQL_CONNECTION_NAME set, skipping proxy startup")
         return
-    log(f"Starting Cloud SQL Proxy for {CLOUD_SQL_CONNECTION_NAME} on 127.0.0.1:5432")
-    subprocess.Popen(
-        ["/usr/local/bin/cloud-sql-proxy", "--port", "5432", CLOUD_SQL_CONNECTION_NAME],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-    )
+    with PROXY_LOCK:
+        if PROXY and PROXY.poll() is None:
+            try:
+                PROXY.terminate()
+                PROXY.wait(timeout=5)
+            except Exception:
+                try:
+                    PROXY.kill()
+                except Exception:
+                    pass
+        log(f"Starting Cloud SQL Proxy for {CLOUD_SQL_CONNECTION_NAME} on 127.0.0.1:5432")
+        PROXY = subprocess.Popen(
+            ["/usr/local/bin/cloud-sql-proxy", "--port", "5432", CLOUD_SQL_CONNECTION_NAME],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        threading.Thread(target=drain_proxy_output, args=(PROXY,), name="proxy-logs", daemon=True).start()
     for _ in range(30):
         try:
             with socket.create_connection(("127.0.0.1", 5432), timeout=1):
@@ -58,8 +88,191 @@ def base_env():
     env = os.environ.copy()
     env["PGHOST"] = "127.0.0.1"
     env["PGPORT"] = "5432"
+    env.setdefault("PGCONNECT_TIMEOUT", "15")
     env.setdefault("REPO_ROOT", "/app")
     return env
+
+
+def psql(sql, timeout=20):
+    env = base_env()
+    proc = subprocess.run(
+        [
+            "psql",
+            "host=127.0.0.1 port=5432 dbname=%s user=%s"
+            % (env.get("PGDATABASE", "engagement_reporting"), env.get("PGUSER", "postgres")),
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-t",
+            "-A",
+            "-c",
+            sql,
+        ],
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=timeout,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError((proc.stderr or proc.stdout or "psql failed").strip()[:400])
+    return (proc.stdout or "").strip()
+
+
+def proxy_healthy():
+    if CLOUD_SQL_CONNECTION_NAME and (PROXY is None or PROXY.poll() is not None):
+        return False
+    try:
+        return psql("SELECT 1", timeout=8) == "1"
+    except Exception:
+        return False
+
+
+def proxy_watchdog():
+    while True:
+        time.sleep(PROXY_CHECK_SEC)
+        if proxy_healthy():
+            continue
+        log("Cloud SQL proxy is not answering; restarting it")
+        start_cloud_sql_proxy()
+
+
+def ensure_queue_table():
+    global QUEUE_READY
+    psql(
+        """
+        CREATE TABLE IF NOT EXISTS engagement_reporting.schedule_runner_job (
+          job_id bigserial PRIMARY KEY,
+          schedule_id uuid NOT NULL,
+          status text NOT NULL,
+          extra_env jsonb NOT NULL DEFAULT '{}'::jsonb,
+          requested_at timestamptz NOT NULL DEFAULT now(),
+          started_at timestamptz,
+          finished_at timestamptz,
+          detail text
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS schedule_runner_job_active_uidx
+          ON engagement_reporting.schedule_runner_job (schedule_id)
+          WHERE status IN ('queued', 'running');
+        """,
+        timeout=30,
+    )
+    QUEUE_READY = True
+
+
+def recover_interrupted_jobs():
+    """A restart must not drop schedules that were accepted but not finished."""
+    psql(
+        """
+        UPDATE engagement_reporting.schedule_runner_job j
+        SET status = 'done',
+            finished_at = now(),
+            detail = 'already delivered before restart'
+        WHERE j.status = 'running'
+          AND EXISTS (
+            SELECT 1
+            FROM engagement_reporting.report_run r
+            WHERE r.idempotency_key LIKE j.schedule_id::text || '-%'
+              AND r.status = 'COMPLETED'
+              AND r.completed_at >= j.requested_at
+          );
+        UPDATE engagement_reporting.schedule_runner_job
+        SET status = 'queued',
+            started_at = NULL,
+            detail = 'requeued after restart'
+        WHERE status = 'running';
+        """,
+        timeout=30,
+    )
+
+
+def prepare_queue():
+    for attempt in range(1, 8):
+        try:
+            ensure_queue_table()
+            recover_interrupted_jobs()
+            log("Schedule queue is ready")
+            return
+        except Exception as exc:
+            log(f"Schedule queue setup attempt {attempt} failed: {exc}")
+            if not proxy_healthy():
+                start_cloud_sql_proxy()
+            time.sleep(3)
+    log("WARNING: schedule queue table is unavailable; scheduled sends cannot be stored")
+
+
+def queued_ids():
+    if not QUEUE_READY:
+        return []
+    raw = psql(
+        """
+        SELECT COALESCE(string_agg(schedule_id::text, ',' ORDER BY requested_at), '')
+        FROM engagement_reporting.schedule_runner_job
+        WHERE status = 'queued'
+        """
+    )
+    return [item for item in raw.split(",") if item]
+
+
+def enqueue(schedule_id, extra_env):
+    if not SCHEDULE_ID_RE.match(schedule_id):
+        raise ValueError("schedule_id must be a UUID")
+    payload = json.dumps(extra_env or {}).replace("'", "''")
+    inserted = psql(
+        f"""
+        INSERT INTO engagement_reporting.schedule_runner_job (schedule_id, status, extra_env)
+        VALUES ('{schedule_id}'::uuid, 'queued', '{payload}'::jsonb)
+        ON CONFLICT DO NOTHING
+        RETURNING job_id
+        """
+    )
+    position = psql(
+        """
+        SELECT COUNT(*)::text
+        FROM engagement_reporting.schedule_runner_job
+        WHERE status IN ('queued', 'running')
+        """
+    )
+    return bool(inserted), int(position or "1")
+
+
+def claim_next_job():
+    raw = psql(
+        """
+        UPDATE engagement_reporting.schedule_runner_job
+        SET status = 'running', started_at = now(), detail = NULL
+        WHERE job_id = (
+          SELECT job_id
+          FROM engagement_reporting.schedule_runner_job
+          WHERE status = 'queued'
+          ORDER BY requested_at
+          LIMIT 1
+          FOR UPDATE SKIP LOCKED
+        )
+        RETURNING job_id::text || ' ' || schedule_id::text || ' ' || extra_env::text
+        """
+    )
+    if not raw:
+        return None
+    job_id, schedule_id, extra = raw.split(" ", 2)
+    try:
+        extra_env = json.loads(extra) if extra else {}
+    except json.JSONDecodeError:
+        extra_env = {}
+    if not isinstance(extra_env, dict):
+        extra_env = {}
+    return job_id, schedule_id, extra_env
+
+
+def finish_job(job_id, status, detail=""):
+    safe = (detail or "").replace("'", "''")[:500]
+    psql(
+        f"""
+        UPDATE engagement_reporting.schedule_runner_job
+        SET status = '{status}',
+            finished_at = now(),
+            detail = '{safe}'
+        WHERE job_id = {int(job_id)}
+        """
+    )
 
 
 def run_runbook(env, timeout_sec):
@@ -92,6 +305,7 @@ def read_state(state_dir, name):
 def dispatch_scheduled(schedule_id, extra_env):
     """Ingest → render → send. On timeout/failure, send the schedule's last snapshot instead."""
     state_dir = tempfile.mkdtemp(prefix="ne-dispatch-")
+    delivered = False
     try:
         env = base_env()
         env.update(extra_env)
@@ -103,7 +317,7 @@ def dispatch_scheduled(schedule_id, extra_env):
         took = int(time.time() - started)
         if rc == 0 or os.path.isfile(os.path.join(state_dir, "sent")):
             log(f"schedule {schedule_id} done in {took}s (exit {rc})")
-            return
+            return True
 
         if timed_out:
             notes = "; ".join(line for line in read_state(state_dir, "notes").splitlines() if line)
@@ -122,48 +336,58 @@ def dispatch_scheduled(schedule_id, extra_env):
         env["DISPATCH_FALLBACK_REASON"] = reason
         env.pop("DISPATCH_DEFER_FAILURE_RECORD", None)
         rc2, timed_out2 = run_runbook(env, FALLBACK_TIMEOUT_SEC)
-        if rc2 == 0:
+        if rc2 == 0 or os.path.isfile(os.path.join(state_dir, "sent")):
             log(f"schedule {schedule_id} sent from last snapshot")
+            delivered = True
         else:
             log(f"schedule {schedule_id} fallback send FAILED (exit {rc2}{', timeout' if timed_out2 else ''})")
+        return delivered
     finally:
         shutil.rmtree(state_dir, ignore_errors=True)
 
 
 def worker():
     while True:
-        schedule_id, extra_env = JOBS.get()
+        try:
+            if not QUEUE_READY:
+                prepare_queue()
+                time.sleep(2)
+                continue
+            claimed = claim_next_job()
+        except Exception as exc:
+            log(f"Could not claim the next schedule: {exc}")
+            time.sleep(3)
+            continue
+        if not claimed:
+            time.sleep(2)
+            continue
+        job_id, schedule_id, extra_env = claimed
         with STATE_LOCK:
-            if schedule_id in QUEUED_IDS:
-                QUEUED_IDS.remove(schedule_id)
             CURRENT["schedule_id"] = schedule_id
             CURRENT["started_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        ok = False
         try:
             with RUN_LOCK:
-                dispatch_scheduled(schedule_id, extra_env)
+                ok = bool(dispatch_scheduled(schedule_id, extra_env))
         except Exception as exc:  # keep the queue alive for the next schedule
             log(f"schedule {schedule_id} crashed: {exc}")
         finally:
+            try:
+                finish_job(job_id, "done" if ok else "failed", "" if ok else "send did not complete")
+            except Exception as exc:
+                log(f"Could not record schedule {schedule_id} result: {exc}")
             with STATE_LOCK:
                 CURRENT["schedule_id"] = None
                 CURRENT["started_at"] = None
-            JOBS.task_done()
-
-
-def enqueue(schedule_id, extra_env):
-    with STATE_LOCK:
-        if schedule_id in QUEUED_IDS:
-            return False, QUEUED_IDS.index(schedule_id) + 1
-        QUEUED_IDS.append(schedule_id)
-        position = len(QUEUED_IDS)
-    JOBS.put((schedule_id, extra_env))
-    return True, position
 
 
 def on_sigterm(signum, frame):
     with STATE_LOCK:
-        pending = list(QUEUED_IDS)
         running = CURRENT["schedule_id"]
+    try:
+        pending = queued_ids()
+    except Exception:
+        pending = []
     log(f"SIGTERM: running={running} queued_not_started={pending}")
     raise SystemExit(0)
 
@@ -196,8 +420,12 @@ class Handler(BaseHTTPRequestHandler):
             return None
 
         if parsed.path.rstrip("/") == "/status":
+            try:
+                pending = queued_ids()
+            except Exception:
+                pending = []
             with STATE_LOCK:
-                payload = {"running": dict(CURRENT), "queued": list(QUEUED_IDS)}
+                payload = {"running": dict(CURRENT), "queued": pending}
             self.respond(200, json.dumps(payload), "application/json")
             return
 
@@ -217,7 +445,12 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(400, "schedule_id is required\n")
             return
 
-        added, position = enqueue(str(schedule_id), extra_env)
+        try:
+            added, position = enqueue(str(schedule_id), extra_env)
+        except Exception as exc:
+            log(f"schedule {schedule_id} could not be queued: {exc}")
+            self.respond(503, "schedule could not be queued\n")
+            return
         log(f"schedule {schedule_id} {'queued' if added else 'already queued'} (position {position})")
         self.respond(
             202,
@@ -258,6 +491,8 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, on_sigterm)
     start_cloud_sql_proxy()
+    prepare_queue()
+    threading.Thread(target=proxy_watchdog, name="proxy-watchdog", daemon=True).start()
     threading.Thread(target=worker, name="schedule-queue", daemon=True).start()
     log(f"Starting HTTP server on port {PORT}; scheduled sends are queued and run ops/runbooks/{RUNBOOK} one at a time")
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)

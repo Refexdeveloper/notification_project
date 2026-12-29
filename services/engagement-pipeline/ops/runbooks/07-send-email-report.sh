@@ -338,7 +338,6 @@ fi
 
 [[ "${STATUS}" == "SENT" ]] || stop "Delivery failed. See audit record: ${AUDIT_FILE}"
 
-# Last-snapshot sends carry a "Data as of" note; keep the cached copy clean.
 if [[ "${STATUS}" == "SENT" && "${SKIP_REPORT_CACHE:-}" != "true" && -f "${REPO_ROOT}/ops/runbooks/cache-report-html.sh" ]]; then
   if [[ -z "${REPORT_CACHE_KEY:-}" ]]; then
     case "${APPLICATION_ID:-}" in
