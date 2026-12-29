@@ -151,6 +151,7 @@ async function runIncrementalSyncAll({
         } else {
           const live = await fetchLiveAppMetrics(environment, app.application_id, {
             persistCache: true,
+            skipSnapshotEngagement: true,
           });
           entry.engagement = {
             skipped: false,

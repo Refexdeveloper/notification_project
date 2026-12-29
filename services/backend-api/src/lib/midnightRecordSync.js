@@ -35,7 +35,10 @@ async function runMidnightRecordSync({ environment = 'production', applicationId
       continue;
     }
     try {
-      const live = await fetchLiveAppMetrics(environment, row.application_id, { persistCache: true });
+      const live = await fetchLiveAppMetrics(environment, row.application_id, {
+        persistCache: true,
+        skipSnapshotEngagement: true,
+      });
       refreshed.push({
         application_id: row.application_id,
         skipped: false,

@@ -1,7 +1,7 @@
 'use strict';
 
 const { getPool } = require('./db');
-const { buildEngagementTotals, APP_ENGAGEMENT_QUERY, loadItemTodayCounts } = require('./engagementSummary');
+const { buildEngagementTotals, loadItemTodayCounts } = require('./engagementSummary');
 const { isLoggedInToday, isSameCalendarDay } = require('./reportTimezone');
 const {
   resolveKissflowCredentials,
@@ -420,23 +420,32 @@ async function fetchRelatedUserDetails({
   return out;
 }
 
-async function fetchLiveAppMetrics(environment, applicationId, { persistCache = true } = {}) {
+async function fetchLiveAppMetrics(environment, applicationId, {
+  persistCache = true,
+  skipSnapshotEngagement = false,
+} = {}) {
   if (isP2pApplication(applicationId)) {
     return fetchLiveP2pMetrics(environment, applicationId, { persistCache });
   }
 
-  const inflightKey = `${environment}:${applicationId}:${persistCache ? '1' : '0'}`;
+  const inflightKey = `${environment}:${applicationId}:${persistCache ? '1' : '0'}:${skipSnapshotEngagement ? '1' : '0'}`;
   if (fetchLiveAppMetrics._inflight?.has(inflightKey)) {
     return fetchLiveAppMetrics._inflight.get(inflightKey);
   }
   if (!fetchLiveAppMetrics._inflight) fetchLiveAppMetrics._inflight = new Map();
-  const pending = fetchLiveAppMetricsUncached(environment, applicationId, { persistCache })
+  const pending = fetchLiveAppMetricsUncached(environment, applicationId, {
+    persistCache,
+    skipSnapshotEngagement,
+  })
     .finally(() => fetchLiveAppMetrics._inflight.delete(inflightKey));
   fetchLiveAppMetrics._inflight.set(inflightKey, pending);
   return pending;
 }
 
-async function fetchLiveAppMetricsUncached(environment, applicationId, { persistCache = true } = {}) {
+async function fetchLiveAppMetricsUncached(environment, applicationId, {
+  persistCache = true,
+  skipSnapshotEngagement = false,
+} = {}) {
 
   const pool = getPool();
   const appResult = await pool.query(
@@ -539,9 +548,17 @@ async function fetchLiveAppMetricsUncached(environment, applicationId, { persist
 
   const itemUserIds = collectRelatedUserIdsFromItems(allItems);
 
-  const memberResult = await pool.query(APP_MEMBER_QUERY, [environment, applicationId, processIds]);
-  let memberIds = new Set(memberResult.rows.map((r) => r.user_id).filter(Boolean));
-  const snapshotMembers = await pool.query(APP_ENGAGEMENT_QUERY, [environment, applicationId]);
+  let memberIds = new Set();
+  try {
+    const memberResult = await pool.query(APP_MEMBER_QUERY, [environment, applicationId, processIds]);
+    memberIds = new Set(memberResult.rows.map((r) => r.user_id).filter(Boolean));
+  } catch (err) {
+    console.warn('[live-metrics] app member query skipped:', applicationId, err.message || err);
+  }
+  const { loadLiveSnapshotMembers } = require('./liveSnapshotMembers');
+  const snapshotMembers = await loadLiveSnapshotMembers(pool, environment, applicationId, {
+    skipSnapshotEngagement,
+  });
   const snapshotByUser = new Map(snapshotMembers.rows.map((row) => [row.user_id, row]));
   if (!memberIds.size) {
     memberIds = new Set(snapshotMembers.rows.map((r) => r.user_id).filter(Boolean));

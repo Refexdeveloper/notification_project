@@ -150,13 +150,29 @@ async function saveEngagementCache(pool, { environment, applicationId, payload }
 }
 
 async function loadApplicationEngagementCache(pool, environment, applicationId) {
-  const { rows } = await pool.query(
-    `SELECT source_payload
+  const sql = `SELECT source_payload
      FROM engagement_reporting.application
      WHERE environment = $1 AND application_id = $2 AND is_current = true
-     LIMIT 1`,
-    [environment, applicationId],
-  );
+     LIMIT 1`;
+  const params = [environment, applicationId];
+  let rows;
+  if (typeof pool.connect === 'function') {
+    const client = await pool.connect();
+    try {
+      // PM/ITSM cache JSON is multi-MB; keep the read off the default 30s pool timeout.
+      await client.query("SET statement_timeout = '120000'");
+      ({ rows } = await client.query(sql, params));
+    } finally {
+      try {
+        await client.query("SET statement_timeout = '30000'");
+      } catch {
+        /* pool reset is best-effort */
+      }
+      client.release();
+    }
+  } else {
+    ({ rows } = await pool.query(sql, params));
+  }
   if (!rows.length) return null;
   return readEngagementCache(rows[0].source_payload);
 }
