@@ -102,6 +102,7 @@ def psql(sql, timeout=20):
             % (env.get("PGDATABASE", "engagement_reporting"), env.get("PGUSER", "postgres")),
             "-v",
             "ON_ERROR_STOP=1",
+            "-q",
             "-t",
             "-A",
             "-c",
@@ -247,19 +248,20 @@ def claim_next_job():
           LIMIT 1
           FOR UPDATE SKIP LOCKED
         )
-        RETURNING job_id::text || ' ' || schedule_id::text || ' ' || extra_env::text
+        RETURNING json_build_object(
+          'job_id', job_id,
+          'schedule_id', schedule_id,
+          'extra_env', extra_env
+        )::text
         """
     )
     if not raw:
         return None
-    job_id, schedule_id, extra = raw.split(" ", 2)
-    try:
-        extra_env = json.loads(extra) if extra else {}
-    except json.JSONDecodeError:
-        extra_env = {}
+    payload = json.loads(raw)
+    extra_env = payload.get("extra_env") or {}
     if not isinstance(extra_env, dict):
         extra_env = {}
-    return job_id, schedule_id, extra_env
+    return str(payload["job_id"]), str(payload["schedule_id"]), extra_env
 
 
 def finish_job(job_id, status, detail=""):
