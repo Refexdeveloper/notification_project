@@ -40,7 +40,7 @@ function isValidEmail(value: string): boolean {
 }
 
 function scheduleToCadenceState(schedule: ReportScheduler): ScheduleCadenceState {
-  const cron = schedule.cadence.cronExpression || '0 9 * * *';
+  const cron = schedule.cadence.cronExpression || '0 9,17 * * *';
   return cronToCadenceState(cron, schedule.timezone || DEFAULT_TIMEZONE);
 }
 

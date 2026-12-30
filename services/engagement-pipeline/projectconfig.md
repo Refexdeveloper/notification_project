@@ -18,7 +18,7 @@
 - Timezone: Asia/Kolkata
 
 ## Scheduler
-- Frequency: Daily 09:00 AM IST
+- Frequency: Twice daily 09:00 AM and 05:00 PM IST
 - Timezone: Asia/Kolkata
 - Recipients: dynamic — resolved to each user's manager (NOT hardcoded)
 

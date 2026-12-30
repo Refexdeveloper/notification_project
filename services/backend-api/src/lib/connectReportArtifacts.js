@@ -7,7 +7,7 @@ const { checksumForContent } = require('./templateContent');
 const { normalizeReportTemplateHtml } = require('./templatePipelineSync');
 const { friendlyApplicationName } = require('./dashboardDisplay');
 
-const DEFAULT_CRON = '0 9 * * 1-5';
+const DEFAULT_CRON = '0 9,17 * * 1-5';
 const DEFAULT_TIMEZONE = 'Asia/Kolkata';
 
 async function loadApplicationContext(client, environment, applicationId) {

@@ -220,6 +220,7 @@ async function insertHourlyRow(pool, row) {
 
 function midnightKind(mode) {
   if (mode === 'morning_catchup') return 'Morning catch-up · stored records';
+  if (mode === 'evening_catchup') return 'Evening catch-up · stored records';
   if (mode === 'deploy_fill') return 'Deploy fill · stored records';
   return 'Midnight full sync · stored records';
 }

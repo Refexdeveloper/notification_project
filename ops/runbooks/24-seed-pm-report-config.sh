@@ -26,7 +26,7 @@ SCHEDULE_ID="${SEED_SCHEDULE_ID:-99999999-9999-4999-8999-999999999999}"
 TEMPLATE_NAME="Project Task Engagement Report"
 SCHEDULE_NAME="Daily PM engagement report"
 CONTENT_REF="db/seeds/pm-engagement-template.html"
-CRON_EXPRESSION="0 9 * * *"
+CRON_EXPRESSION="0 9,17 * * *"
 TIMEZONE="Asia/Kolkata"
 
 log() { printf '\n[%s] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*"; }

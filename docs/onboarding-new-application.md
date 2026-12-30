@@ -266,7 +266,7 @@ Publish a template before attaching it to an active schedule.
   "name": "Daily Lead Report",
   "template_id": "uuid-of-published-template",
   "process_id": "Lead_tracker_1_A00",
-  "cron_expression": "0 9 * * *",
+  "cron_expression": "0 9,17 * * *",
   "timezone": "Asia/Kolkata",
   "from_email": "reports@refex.com",
   "recipients_to": ["user@refex.com"],

@@ -19,7 +19,7 @@ APPLICATION_ID="${APPLICATION_ID:-Expense_and_Travel_Management_A00}"
 PROCESS_ID="${PROCESS_ID:-Travel_Management_A02}"
 
 # Match live TMS-Refex cadence (weekday business-hours window)
-CRON_EXPRESSION="${CRON_EXPRESSION:-50 11-18/4 * * 1-5}"
+CRON_EXPRESSION="${CRON_EXPRESSION:-0 9,17 * * 1-5}"
 TIMEZONE="${TIMEZONE:-Asia/Kolkata}"
 FROM_EMAIL="${FROM_EMAIL:-support@refexone.com}"
 

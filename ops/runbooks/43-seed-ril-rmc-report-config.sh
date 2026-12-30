@@ -3,7 +3,7 @@
 #
 # Idempotent seed: active Asia/Kolkata RMC schedules for
 # Lead Management, Travel Management, Expense Management, and Project Management.
-# Staggered so the four jobs do not share the 17:00 Cloud Run slot (max 3 instances).
+# Each report sends at 09:00 and 17:00 Asia/Kolkata.
 # To: anil.kulkarni@refex.co.in
 # Cc: sudharshan.nc@refex.co.in, pravinkumar.raja@refex.co.in, gowtham.c@refex.co.in,
 #     srivaths.varadharajan@refex.co.in, lalitha.u@refex.co.in
@@ -17,7 +17,7 @@ cd "${REPO_ROOT}"
 
 ENVIRONMENT="${ENVIRONMENT:-production}"
 KISSFLOW_ACCOUNT_ID="${KISSFLOW_ACCOUNT_ID:-AcCMptlq60zH}"
-CRON_EXPRESSION="0 17 * * *"
+CRON_EXPRESSION="0 9,17 * * *"
 TIMEZONE="Asia/Kolkata"
 FROM_EMAIL="${FROM_EMAIL:-reports@refex.co.in}"
 TO_EMAIL="${TO_EMAIL:-anil.kulkarni@refex.co.in}"
@@ -193,7 +193,7 @@ seed_one \
   "lead" \
   "sch-rmc-lead-daily" \
   "RMC" \
-  "0 17 * * *"
+  "0 9,17 * * *"
 
 seed_one \
   "e1e1e1e1-e1e1-4e1e-8e1e-e1e1e1e1e1e1" \
@@ -209,7 +209,7 @@ seed_one \
   "travel" \
   "sch-ril-rmc-travel-daily" \
   "" \
-  "8 17 * * *"
+  "0 9,17 * * *"
 
 seed_one \
   "c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1" \
@@ -225,7 +225,7 @@ seed_one \
   "expense" \
   "sch-ril-rmc-expense-daily" \
   "" \
-  "4 17 * * *"
+  "0 9,17 * * *"
 
 seed_one \
   "d1d1d1d1-d1d1-4d1d-8d1d-d1d1d1d1d1d1" \
@@ -241,6 +241,6 @@ seed_one \
   "pm" \
   "sch-ril-rmc-pm-daily" \
   "" \
-  "2 17 * * *"
+  "0 9,17 * * *"
 
-log "RMC schedules seeded active ${TIMEZONE} (Lead 17:00, PM 17:02, Expense 17:04, Travel 17:08). To ${TO_EMAIL}, Cc ${CC_EMAILS}."
+log "RMC schedules seeded active ${TIMEZONE} (09:00 and 17:00). To ${TO_EMAIL}, Cc ${CC_EMAILS}."

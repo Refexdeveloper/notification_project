@@ -1,5 +1,6 @@
 import {
   cadenceStateToCron,
+  DEFAULT_TWICE_DAILY,
   DEFAULT_WEEKDAY_INTERVAL,
   describeScheduleCadence,
   type ScheduleCadenceState,
@@ -45,11 +46,22 @@ export default function ScheduleCadenceFields({ value, onChange, disabled }: Sch
               });
               return;
             }
+            if (pattern === 'twice_daily' || pattern === 'twice_daily_weekdays') {
+              onChange({
+                ...value,
+                pattern,
+                time: DEFAULT_TWICE_DAILY.morning,
+                eveningTime: DEFAULT_TWICE_DAILY.evening,
+              });
+              return;
+            }
             set({ pattern });
           }}
           className="field-input w-full"
         >
-          <option value="daily">Every day</option>
+          <option value="twice_daily">Every day — morning and evening</option>
+          <option value="twice_daily_weekdays">Weekdays only (Mon–Fri) — morning and evening</option>
+          <option value="daily">Every day — once</option>
           <option value="weekdays">Weekdays only (Mon–Fri) — once daily</option>
           <option value="weekday_interval">Weekdays every N hours (e.g. ITSM 9 AM–6 PM)</option>
           <option value="weekends">Weekends only (Sat–Sun)</option>
@@ -59,7 +71,38 @@ export default function ScheduleCadenceFields({ value, onChange, disabled }: Sch
         </select>
       </div>
 
-      {value.pattern !== 'cron' && value.pattern !== 'weekday_interval' && (
+      {(value.pattern === 'twice_daily' || value.pattern === 'twice_daily_weekdays') && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="block text-xs font-semibold text-foreground-700 mb-1.5">Morning (24-hour)</label>
+            <input
+              type="time"
+              value={value.time}
+              disabled={disabled}
+              onChange={(e) => set({ time: e.target.value || DEFAULT_TWICE_DAILY.morning })}
+              className="field-input w-full max-w-[200px]"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-foreground-700 mb-1.5">Evening (24-hour)</label>
+            <input
+              type="time"
+              value={value.eveningTime || DEFAULT_TWICE_DAILY.evening}
+              disabled={disabled}
+              onChange={(e) => set({ eveningTime: e.target.value || DEFAULT_TWICE_DAILY.evening })}
+              className="field-input w-full max-w-[200px]"
+            />
+          </div>
+          <p className="text-[11px] text-foreground-400 sm:col-span-2">
+            Both sends use the morning minute. Default is 09:00 and 17:00 Asia/Kolkata.
+          </p>
+        </div>
+      )}
+
+      {value.pattern !== 'cron'
+        && value.pattern !== 'weekday_interval'
+        && value.pattern !== 'twice_daily'
+        && value.pattern !== 'twice_daily_weekdays' && (
         <div>
           <label className="block text-xs font-semibold text-foreground-700 mb-1.5">Time (24-hour)</label>
           <input
@@ -167,12 +210,12 @@ export default function ScheduleCadenceFields({ value, onChange, disabled }: Sch
             value={value.cronExpression}
             disabled={disabled}
             onChange={(e) => set({ cronExpression: e.target.value })}
-            placeholder="0 9 * * 1-5"
+            placeholder="0 9,17 * * 1-5"
             className="field-input font-mono text-xs w-full"
           />
           <p className="text-[11px] text-foreground-400 mt-1">
             Format: minute hour day-of-month month day-of-week. Example:{' '}
-            <code className="font-mono">5 17 * * 1-5</code> = weekdays at 17:05.
+            <code className="font-mono">0 9,17 * * 1-5</code> = weekdays at 09:00 and 17:00.
           </p>
         </div>
       )}

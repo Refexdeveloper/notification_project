@@ -29,7 +29,7 @@ SCHEDULE_ID_REFEX="${SEED_SCHEDULE_ID_REFEX:-fbfbfbfb-fbfb-4bfb-8bfb-fbfbfbfbfbf
 TEMPLATE_NAME="Travel Management Report"
 SCHEDULE_NAME="Daily Venwind Travel Management report"
 CONTENT_REF="db/seeds/travel-engagement-template.html"
-CRON_EXPRESSION="0 9 * * *"
+CRON_EXPRESSION="0 9,17 * * *"
 TIMEZONE="Asia/Kolkata"
 
 log() { printf '\n[%s] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*"; }

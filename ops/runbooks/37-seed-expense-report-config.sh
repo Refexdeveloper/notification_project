@@ -26,7 +26,7 @@ SCHEDULE_ID="${SEED_SCHEDULE_ID:-e8e8e8e8-e8e8-4e8e-8e8e-e8e8e8e8e8e8}"
 TEMPLATE_NAME="Expense Claim Engagement Report"
 SCHEDULE_NAME="Daily Expense Management report"
 CONTENT_REF="db/seeds/expense-engagement-template.html"
-CRON_EXPRESSION="0 9 * * *"
+CRON_EXPRESSION="0 9,17 * * *"
 TIMEZONE="Asia/Kolkata"
 
 log() { printf '\n[%s] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*"; }

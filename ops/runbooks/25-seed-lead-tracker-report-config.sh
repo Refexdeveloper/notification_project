@@ -22,7 +22,7 @@ PROCESS_ID="${PROCESS_ID:-Lead_tracker_1_A00}"
 TEMPLATE_ID="${SEED_TEMPLATE_ID:-aaaa1111-1111-4111-8111-111111111001}"
 TEMPLATE_NAME="Lead Tracker Sales Report"
 CONTENT_REF="db/seeds/lead-tracker-report-template.html"
-CRON_EXPRESSION="${CRON_EXPRESSION:-5 17 * * *}"
+CRON_EXPRESSION="${CRON_EXPRESSION:-0 9,17 * * *}"
 TIMEZONE="${TIMEZONE:-Asia/Kolkata}"
 FROM_EMAIL="${FROM_EMAIL:-reports@refex.co.in}"
 # Comma-separated To recipients (override for production rollout)

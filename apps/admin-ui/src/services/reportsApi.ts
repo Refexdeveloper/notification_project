@@ -167,7 +167,7 @@ export async function loadSchedulesFromBackend(app: KissflowApplication): Promis
 
 export function describeBackendSchedule(sch: ReportScheduler): string {
   if (sch.description) return sch.description;
-  const cron = sch.cadence.cronExpression || '0 9 * * *';
+  const cron = sch.cadence.cronExpression || '0 9,17 * * *';
   return describeScheduleCadence(cronToCadenceState(cron, sch.timezone || DEFAULT_TIMEZONE));
 }
 

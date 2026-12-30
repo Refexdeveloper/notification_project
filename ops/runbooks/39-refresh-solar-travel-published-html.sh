@@ -136,7 +136,7 @@ INSERT INTO engagement_reporting.report_schedule (
 VALUES (
   '${schedule_uuid}'::uuid,
   '${ver_uuid}'::uuid,
-  '0 9 * * *',
+  '0 9,17 * * *',
   'Asia/Kolkata',
   true,
   '${scope}'

@@ -276,7 +276,7 @@ router.post('/', async (req, res) => {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const name = String(body.name || '').trim();
   const templateId = String(body.template_id || '').trim();
-  const cronExpression = String(body.cron_expression || '0 9 * * *').trim();
+  const cronExpression = String(body.cron_expression || '0 9,17 * * *').trim();
   const timezone = String(body.timezone || 'Asia/Kolkata').trim();
   const fromEmail = normalizeSingleEmail(body.from_email);
   const recipientsTo = normalizeEmailList(body.recipients_to || body.recipients);

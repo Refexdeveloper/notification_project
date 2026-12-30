@@ -155,7 +155,7 @@ export default function SchedulersTab({ app }: SchedulersTabProps) {
       process_id: createProcessId || undefined,
       entity_filter: entityFilter || undefined,
       subject: tpl.subject || tpl.name,
-      cron_expression: '0 9 * * *',
+      cron_expression: '0 9,17 * * *',
       timezone: 'Asia/Kolkata',
       is_active: false,
     });
@@ -312,7 +312,7 @@ export default function SchedulersTab({ app }: SchedulersTabProps) {
       process_id: extrovisProcessId,
       entity_filter: setup.entityFilter,
       subject: tpl.subject || setup.subject,
-      cron_expression: '0 9 * * *',
+      cron_expression: '0 9,17 * * *',
       timezone: 'Asia/Kolkata',
       is_active: false,
       recipients_to: setup.recipientsTo,
@@ -431,7 +431,7 @@ export default function SchedulersTab({ app }: SchedulersTabProps) {
       process_id: taskProcessId,
       entity_filter: 'all',
       subject: tpl.subject || 'Kissflow - Project Management Portfolio Report',
-      cron_expression: '0 9 * * 1-5',
+      cron_expression: '0 9,17 * * 1-5',
       timezone: 'Asia/Kolkata',
       is_active: false,
     });

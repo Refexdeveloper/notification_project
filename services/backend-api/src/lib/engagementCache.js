@@ -86,6 +86,34 @@ function shouldPreferEngagementCache(cache, {
   return true;
 }
 
+/** Pool has connect() and no release(); a checked-out Client has both. */
+function isPgPool(db) {
+  return Boolean(
+    db
+    && typeof db.connect === 'function'
+    && typeof db.query === 'function'
+    && typeof db.release !== 'function',
+  );
+}
+
+async function queryWithStatementTimeout(db, sql, params, timeoutMs) {
+  if (!isPgPool(db)) {
+    return db.query(sql, params);
+  }
+  const client = await db.connect();
+  try {
+    await client.query(`SET statement_timeout = '${Number(timeoutMs) || 30000}'`);
+    return await client.query(sql, params);
+  } finally {
+    try {
+      await client.query("SET statement_timeout = '30000'");
+    } catch {
+      /* pool reset is best-effort */
+    }
+    client.release();
+  }
+}
+
 async function saveEngagementCache(pool, { environment, applicationId, payload }) {
   const body = {
     fetched_at: payload.fetched_at || new Date().toISOString(),
@@ -130,21 +158,18 @@ async function saveEngagementCache(pool, { environment, applicationId, payload }
     };
   }
 
-  const client = await pool.connect();
-  try {
-    // Large records JSON (Lead/PM/ITSM) exceeds the default 30s pool statement_timeout.
-    await client.query("SET statement_timeout = '300000'");
-    await client.query(
-      `UPDATE engagement_reporting.application
-       SET source_payload = COALESCE(source_payload, '{}'::jsonb)
-           || jsonb_build_object('engagement_cache', $3::jsonb),
-           last_seen_at = now()
-       WHERE environment = $1 AND application_id = $2 AND is_current = true`,
-      [environment, applicationId, JSON.stringify(body)],
-    );
-  } finally {
-    client.release();
-  }
+  // Large records JSON (Lead/PM/ITSM) exceeds the default 30s pool statement_timeout.
+  // Dashboard GET passes an already-connected Client — never call Client.connect() again.
+  await queryWithStatementTimeout(
+    pool,
+    `UPDATE engagement_reporting.application
+     SET source_payload = COALESCE(source_payload, '{}'::jsonb)
+         || jsonb_build_object('engagement_cache', $3::jsonb),
+         last_seen_at = now()
+     WHERE environment = $1 AND application_id = $2 AND is_current = true`,
+    [environment, applicationId, JSON.stringify(body)],
+    300000,
+  );
 
   return body;
 }
@@ -155,24 +180,8 @@ async function loadApplicationEngagementCache(pool, environment, applicationId) 
      WHERE environment = $1 AND application_id = $2 AND is_current = true
      LIMIT 1`;
   const params = [environment, applicationId];
-  let rows;
-  if (typeof pool.connect === 'function') {
-    const client = await pool.connect();
-    try {
-      // PM/ITSM cache JSON is multi-MB; keep the read off the default 30s pool timeout.
-      await client.query("SET statement_timeout = '120000'");
-      ({ rows } = await client.query(sql, params));
-    } finally {
-      try {
-        await client.query("SET statement_timeout = '30000'");
-      } catch {
-        /* pool reset is best-effort */
-      }
-      client.release();
-    }
-  } else {
-    ({ rows } = await pool.query(sql, params));
-  }
+  // PM/ITSM cache JSON is multi-MB; keep the read off the default 30s pool timeout.
+  const { rows } = await queryWithStatementTimeout(pool, sql, params, 120000);
   if (!rows.length) return null;
   return readEngagementCache(rows[0].source_payload);
 }
@@ -207,6 +216,7 @@ function preferFresherEngagementShape(cache, mirrorShape, { allowStaleCache = tr
 }
 
 module.exports = {
+  isPgPool,
   ENGAGEMENT_CACHE_TTL_MS,
   ENGAGEMENT_CACHE_ITSM_TTL_MS,
   ENGAGEMENT_RECORDS_SCHEMA_VERSION,

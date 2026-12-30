@@ -67,6 +67,9 @@ Do **not** start MySQL or the archived prototype API.
 | 32 | `32-deploy-schedule-runner.sh` | Deploy `refex-schedule-runner` Cloud Run |
 | 32 | `32-provision-schedulers-from-postgresql.sh` | Sync Cloud Scheduler jobs from PostgreSQL |
 | 33 | `33-test-schedule-send.sh` | Manual test send for one `SCHEDULE_ID` |
+| 55 | `55-schedule-morning-record-catchup.sh` | Weekday 08:00 stored-record catch-up before morning reports |
+| 56 | `56-schedule-evening-record-catchup.sh` | 16:00 stored-record catch-up before 17:00 reports |
+| 57 | `57-twice-daily-report-schedules.sh` | Convert report crons to 09:00 and 17:00, keep current days |
 
 Legacy pipeline runbooks 01–18 remain under `services/engagement-pipeline/ops/runbooks/`.
 

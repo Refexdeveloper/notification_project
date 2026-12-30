@@ -27,7 +27,7 @@ SCHEDULE_ID="${SEED_SCHEDULE_ID:-409a2a2b-499c-4222-9750-4bfe13a741cc}"
 TEMPLATE_NAME="Solar Reinvestment Request Report"
 SCHEDULE_NAME="Daily Solar Reinvestment Request report"
 CONTENT_REF="db/seeds/solar-reinvestment-template.html"
-CRON_EXPRESSION="0 9 * * *"
+CRON_EXPRESSION="0 9,17 * * *"
 TIMEZONE="Asia/Kolkata"
 
 log() { printf '\n[%s] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*"; }
