@@ -196,5 +196,7 @@ const reminderSource = require('fs').readFileSync(
 );
 assert.match(reminderSource, /const rgmlMirror = mirror\.rows\.filter/);
 assert.match(reminderSource, /source: 'mirror'/);
+assert.match(reminderSource, /if \(directory\.size < 20\)/);
+assert.match(reminderSource, /discoveryReady/);
 
 console.log('followup-reminders.test.js passed');

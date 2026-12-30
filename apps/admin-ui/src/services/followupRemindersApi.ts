@@ -54,6 +54,8 @@ export async function loadFollowupFields(environment: string, applicationId: str
 export async function loadFollowupConfig(environment: string, applicationId: string) {
   return apiV1Fetch<{ config: FollowupConfig }>(
     `/followup-reminders/${encodeURIComponent(environment)}/${encodeURIComponent(applicationId)}`,
+    {},
+    { timeoutMs: 25000 },
   );
 }
 
@@ -161,5 +163,5 @@ export async function loadFollowupHistory(environment?: string, applicationId?: 
   if (applicationId) params.set('application_id', applicationId);
   params.set('limit', '100');
   const qs = params.toString() ? `?${params.toString()}` : '';
-  return apiV1Fetch<{ items: FollowupSendLog[] }>(`/followup-reminders/history${qs}`);
+  return apiV1Fetch<{ items: FollowupSendLog[] }>(`/followup-reminders/history${qs}`, {}, { timeoutMs: 25000 });
 }

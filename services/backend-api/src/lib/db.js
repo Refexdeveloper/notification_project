@@ -219,6 +219,11 @@ function getPool() {
   return pool;
 }
 
+async function requirePool() {
+  await initDatabase();
+  return getPool();
+}
+
 async function withPoolClient(fn) {
   await initDatabase();
   let client;
@@ -303,6 +308,7 @@ function debugCloudSqlFs() {
 
 module.exports = {
   getPool,
+  requirePool,
   initDatabase,
   checkConnection,
   isDatabaseConfigured,

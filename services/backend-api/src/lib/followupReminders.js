@@ -1,6 +1,6 @@
 'use strict';
 
-const { getPool, isDatabaseConfigured } = require('./db');
+const { requirePool, isDatabaseConfigured } = require('./db');
 const {
   coerceKissflowDate,
   fetchAllKissflowUsers,
@@ -26,6 +26,8 @@ const FOLLOWUP_TITLE_FIELD = 'Name';
 const FOLLOWUP_STATUS_FIELD = 'Lead_Status';
 const liveLeadCache = new Map();
 const liveLeadInflight = new Map();
+const USER_DIRECTORY_CACHE_MS = 10 * 60 * 1000;
+const userDirectoryCache = new Map();
 
 function unwrap(value) {
   if (value == null) return value;
@@ -521,7 +523,7 @@ function digestDue(config, now = new Date()) {
 }
 
 async function loadConfig(environment, applicationId) {
-  const { rows } = await getPool().query(
+  const { rows } = await (await requirePool()).query(
     `SELECT * FROM engagement_reporting.followup_reminder_config
      WHERE environment = $1 AND application_id = $2
      LIMIT 1`,
@@ -531,7 +533,7 @@ async function loadConfig(environment, applicationId) {
 }
 
 async function listConfigs() {
-  const { rows } = await getPool().query(
+  const { rows } = await (await requirePool()).query(
     `SELECT c.*, a.application_name
      FROM engagement_reporting.followup_reminder_config c
      LEFT JOIN engagement_reporting.application a
@@ -566,7 +568,7 @@ async function saveConfig(environment, applicationId, body, updatedBy) {
     timezone: body.timezone != null ? String(body.timezone).trim() || DEFAULT_TZ : current.timezone,
     skip_closed: body.skip_closed != null ? Boolean(body.skip_closed) : current.skip_closed,
   };
-  const { rows } = await getPool().query(
+  const { rows } = await (await requirePool()).query(
     `INSERT INTO engagement_reporting.followup_reminder_config (
        environment, application_id, process_id, enabled, datetime_field, recipient_field,
        title_field, status_field, reminder_minutes, upcoming_enabled, digest_enabled,
@@ -600,7 +602,7 @@ async function saveConfig(environment, applicationId, body, updatedBy) {
 }
 
 async function listProcesses(environment, applicationId) {
-  const { rows } = await getPool().query(
+  const { rows } = await (await requirePool()).query(
     `SELECT process_id, process_name, source_payload
      FROM engagement_reporting.process
      WHERE environment = $1 AND application_id = $2 AND is_current = true
@@ -622,7 +624,7 @@ async function loadRecords(environment, applicationId, processId) {
   }
   if (!processIds.length) processIds.push(applicationId);
 
-  const mirror = !mirrorEnabled() ? { rows: [] } : await getPool().query(
+  const mirror = !mirrorEnabled() ? { rows: [] } : await (await requirePool()).query(
     `SELECT process_id, instance_id, process_status, request_id, source_payload
      FROM kissflow_mirror.item
      WHERE environment = $1
@@ -658,7 +660,7 @@ async function loadRecords(environment, applicationId, processId) {
   }
   if (mirror.rows.length) return { source: 'mirror', items: mirror.rows };
 
-  const snapshot = await getPool().query(
+  const snapshot = await (await requirePool()).query(
     `SELECT DISTINCT ON (i.process_id, i.instance_id)
         i.process_id, i.instance_id, i.process_status, i.request_id, i.source_payload
      FROM engagement_reporting.item i
@@ -671,9 +673,12 @@ async function loadRecords(environment, applicationId, processId) {
 }
 
 async function loadUserDirectory(environment) {
+  const cached = userDirectoryCache.get(environment);
+  if (cached && Date.now() - cached.at < USER_DIRECTORY_CACHE_MS) return cached.value;
+
   const directory = new Map();
   try {
-    const { rows } = await getPool().query(
+    const { rows } = await (await requirePool()).query(
       `SELECT DISTINCT ON (user_id) user_id, email
        FROM engagement_reporting."user"
        WHERE environment = $1 AND email IS NOT NULL AND email <> ''
@@ -687,22 +692,26 @@ async function loadUserDirectory(environment) {
     /* user snapshot table may be empty locally */
   }
 
-  try {
-    const credentials = await resolveKissflowCredentials(environment);
-    if (!credentials.keyId || !credentials.secret) return directory;
-    const users = await fetchAllKissflowUsers({
-      environment,
-      accountId: credentials.accountId,
-      credentials,
-    });
-    for (const user of users) {
-      const id = String(user._id || user.Id || '').trim();
-      const email = extractEmail(user.Email || user.email || user.UserName);
-      if (id && email) directory.set(id, email);
+  if (directory.size < 20) {
+    try {
+      const credentials = await resolveKissflowCredentials(environment);
+      if (credentials.keyId && credentials.secret) {
+        const users = await fetchAllKissflowUsers({
+          environment,
+          accountId: credentials.accountId,
+          credentials,
+        });
+        for (const user of users) {
+          const id = String(user._id || user.Id || '').trim();
+          const email = extractEmail(user.Email || user.email || user.UserName);
+          if (id && email) directory.set(id, email);
+        }
+      }
+    } catch {
+      /* live user lookup is optional when Kissflow keys are missing */
     }
-  } catch {
-    /* live user lookup is optional when Kissflow keys are missing */
   }
+  userDirectoryCache.set(environment, { at: Date.now(), value: directory });
   return directory;
 }
 
@@ -741,7 +750,7 @@ async function fetchLeadDetail({ environment, processId, instanceId, credentials
 
 async function persistLiveLeads(environment, applicationId, items) {
   if (!items.length || !mirrorEnabled()) return;
-  const pool = getPool();
+  const pool = await requirePool();
   for (let i = 0; i < items.length; i += 50) {
     const chunk = items.slice(i, i + 50);
     const values = [];
@@ -782,7 +791,7 @@ async function persistLiveLeads(environment, applicationId, items) {
 
 async function markMissingRgmlLeadsDeleted(environment, applicationId, processId, liveInstanceIds) {
   if (!liveInstanceIds.length || !mirrorEnabled()) return;
-  await getPool().query(
+  await (await requirePool()).query(
     `UPDATE kissflow_mirror.item
      SET is_deleted = true, synced_at = now()
      WHERE environment = $1
@@ -918,6 +927,20 @@ async function listFields(environment, applicationId, processId) {
   const selected = processId || processes[0]?.process_id || applicationId;
   const processRow = processes.find((row) => row.process_id === selected) || processes[0];
   const discovery = readFieldDiscovery(processRow?.source_payload);
+  const discoveredNames = new Set((discovery.fields || []).map((field) => field.name));
+  const discoveryReady = discovery.fields.length
+    && discoveredNames.has(FOLLOWUP_DATETIME_FIELD)
+    && discoveredNames.has(FOLLOWUP_RECIPIENT_FIELD);
+  if (discoveryReady) {
+    return {
+      process_id: processRow?.process_id || selected,
+      processes: processes.map((row) => ({ process_id: row.process_id, process_name: row.process_name })),
+      fields: discovery.fields,
+      source: 'discovery',
+      synced_at: discovery.syncedAt,
+      suggested: suggestFieldMap(discovery.fields, applicationId),
+    };
+  }
   const records = await loadRecords(environment, applicationId, selected);
   const recordFields = fieldsFromLeadRecords(records.items);
   const fields = mergeFieldLists(discovery.fields, recordFields);
@@ -1086,7 +1109,7 @@ async function sendMockFollowupMail({ environment, applicationId, to, configOver
 }
 
 async function alreadySent(configId, kind, instanceId, followupAt, recipient) {
-  const { rows } = await getPool().query(
+  const { rows } = await (await requirePool()).query(
     `SELECT send_id FROM engagement_reporting.followup_reminder_send
      WHERE config_id = $1 AND kind = $2 AND instance_id = $3
        AND followup_at = $4 AND recipient_email = $5 AND status = 'sent'
@@ -1106,7 +1129,7 @@ function friendlySendError(err) {
 }
 
 async function recordSend(row) {
-  await getPool().query(
+  await (await requirePool()).query(
     `INSERT INTO engagement_reporting.followup_reminder_send (
        config_id, kind, instance_id, followup_at, recipient_email, subject, status,
        error_message, payload, trigger_source, intended_recipient
@@ -1313,7 +1336,7 @@ async function runConfig(config, { kind = 'both', testRecipient = '', force = fa
 
 async function runDueReminders({ now = new Date() } = {}) {
   if (!isDatabaseConfigured()) return { ran: 0, results: [] };
-  const { rows } = await getPool().query(
+  const { rows } = await (await requirePool()).query(
     `SELECT * FROM engagement_reporting.followup_reminder_config WHERE enabled = true`,
   );
   const out = [];
@@ -1331,7 +1354,7 @@ async function runDueReminders({ now = new Date() } = {}) {
 }
 
 async function listHistory(environment, applicationId, limit = 50) {
-  const { rows } = await getPool().query(
+  const { rows } = await (await requirePool()).query(
     `SELECT s.*, c.application_id, c.environment
      FROM engagement_reporting.followup_reminder_send s
      JOIN engagement_reporting.followup_reminder_config c ON c.config_id = s.config_id

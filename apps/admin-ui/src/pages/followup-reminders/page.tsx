@@ -9,6 +9,7 @@ import type { KissflowApplication } from '@/mocks/applications';
 import {
   loadApplicationsFromBackend,
   resolveBackendApplicationId,
+  stubCatalogApplications,
   toDbEnvironment,
 } from '@/services/applicationsApi';
 import { syncFieldsOnBackend } from '@/services/fieldsApi';
@@ -49,6 +50,12 @@ const emptyConfig = (environment: string, applicationId: string): FollowupConfig
   timezone: 'Asia/Kolkata',
   skip_closed: true,
 });
+
+const LEAD_TRACKER_APP_ID = 'Lead_Trcaker_A00';
+
+function leadTrackerFromApps(applications: KissflowApplication[]): KissflowApplication | null {
+  return applications.find((app) => resolveBackendApplicationId(app) === LEAD_TRACKER_APP_ID) || applications[0] || null;
+}
 
 function FieldSelect({
   label,
@@ -126,8 +133,8 @@ function FollowupTable({ title, rows, empty }: { title: string; rows: FollowupIt
 
 export default function FollowupRemindersPage() {
   const { isAdmin, user } = useAuth();
-  const [apps, setApps] = useState<KissflowApplication[]>([]);
-  const [selectedId, setSelectedId] = useState('');
+  const [apps, setApps] = useState<KissflowApplication[]>(() => stubCatalogApplications());
+  const [selectedId, setSelectedId] = useState(() => leadTrackerFromApps(stubCatalogApplications())?.id || '');
   const [fields, setFields] = useState<FollowupField[]>([]);
   const [processes, setProcesses] = useState<Array<{ process_id: string; process_name: string }>>([]);
   const [config, setConfig] = useState<FollowupConfig | null>(null);
@@ -162,24 +169,29 @@ export default function FollowupRemindersPage() {
 
   const loadApps = useCallback(async () => {
     const result = await loadApplicationsFromBackend();
-    setApps(result.applications);
-    const leadTracker = result.applications.find((app) => resolveBackendApplicationId(app) === 'Lead_Trcaker_A00');
-    if (!selectedId && (leadTracker || result.applications[0])) {
-      setSelectedId((leadTracker || result.applications[0]).id);
+    if (result.applications.length) {
+      setApps(result.applications);
+      const leadTracker = leadTrackerFromApps(result.applications);
+      setSelectedId((current) => {
+        if (current && result.applications.some((app) => app.id === current)) return current;
+        return leadTracker?.id || current;
+      });
     }
     if (!result.applications.length) {
       throw new Error(result.error || 'Could not load applications');
     }
     if (result.error) setError(result.error);
-  }, [selectedId]);
+  }, []);
 
   const refresh = useCallback(async (app: KissflowApplication, nextConfig?: FollowupConfig) => {
     const environment = toDbEnvironment(app.environment);
     const applicationId = resolveBackendApplicationId(app);
-    const [configRes, fieldsRes] = await Promise.all([
+    const [configRes, fieldsRes, hist] = await Promise.all([
       loadFollowupConfig(environment, applicationId),
       loadFollowupFields(environment, applicationId, nextConfig?.process_id || undefined),
+      loadFollowupHistory(environment, applicationId),
     ]);
+    if (hist.data?.items) setHistory(hist.data.items);
     if (!configRes.ok || !configRes.data) {
       throw new Error(configRes.error || 'Could not load reminder settings');
     }
@@ -196,28 +208,26 @@ export default function FollowupRemindersPage() {
     setConfig(merged);
     setFields(fieldsRes.data?.fields || []);
     setProcesses(fieldsRes.data?.processes || []);
-    const preview = await previewFollowups(environment, applicationId, merged);
-    if (preview.ok && preview.data) {
-      setUpcoming(preview.data.upcoming || []);
-      setToday(preview.data.today || []);
-      setSource(preview.data.source || '');
-      setRecordCount(preview.data.record_count || 0);
+    if (!fieldsRes.ok) {
+      throw new Error(fieldsRes.error || 'Could not load reminder fields');
     }
-    const hist = await loadFollowupHistory(environment, applicationId);
-    setHistory(hist.data?.items || []);
+    const preview = await previewFollowups(environment, applicationId, merged);
+    if (!preview.ok || !preview.data) {
+      throw new Error(preview.error || 'Could not load follow-up preview');
+    }
+    setUpcoming(preview.data.upcoming || []);
+    setToday(preview.data.today || []);
+    setSource(preview.data.source || '');
+    setRecordCount(preview.data.record_count || 0);
   }, []);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      setLoading(true);
-      setError('');
       try {
         await loadApps();
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Could not load applications');
-      } finally {
-        if (!cancelled) setLoading(false);
       }
     })();
     return () => {
@@ -234,7 +244,9 @@ export default function FollowupRemindersPage() {
       setMessage('');
       try {
         const environment = selectedApp.environment === 'Development' ? 'Development' : 'Production';
-        const stored = await loadKissflowCredentialsFromBackend(environment);
+        const credentialsPromise = loadKissflowCredentialsFromBackend(environment);
+        await refresh(selectedApp);
+        const stored = await credentialsPromise;
         if (!cancelled && stored) {
           setAccessKeyId(stored.access_key_id || selectedApp.accessKeyId || '');
           setAccessKeySecret('');
@@ -242,7 +254,6 @@ export default function FollowupRemindersPage() {
           setSubdomain(stored.subdomain || selectedApp.subdomain || '');
           setCredsConfigured(Boolean(stored.configured && stored.access_key_id));
         }
-        await refresh(selectedApp);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'Could not load reminders');
       } finally {
@@ -485,6 +496,7 @@ export default function FollowupRemindersPage() {
           </div>
         </div>
 
+        {loading ? <p className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">Loading Lead Tracker follow-ups…</p> : null}
         {error ? <p className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p> : null}
         {message ? <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{message}</p> : null}
 

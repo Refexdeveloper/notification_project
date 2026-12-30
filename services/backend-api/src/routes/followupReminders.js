@@ -2,7 +2,7 @@
 
 const express = require('express');
 const { ok, fail } = require('../lib/envelope');
-const { isDatabaseConfigured } = require('../lib/db');
+const { isDatabaseConfigured, initDatabase } = require('../lib/db');
 const { resolveSession } = require('../lib/session');
 const { isAdminRole } = require('../lib/platformUsers');
 const { normalizeEnvironment } = require('../lib/kissflowClient');
@@ -40,15 +40,23 @@ async function requireAdmin(req, res) {
   return session;
 }
 
-function dbReady(res, correlationId) {
-  if (isDatabaseConfigured()) return true;
-  fail(res, correlationId, 'DATABASE_NOT_CONFIGURED', 'PostgreSQL is required', 503);
-  return false;
+async function dbReady(res, correlationId) {
+  if (!isDatabaseConfigured()) {
+    fail(res, correlationId, 'DATABASE_NOT_CONFIGURED', 'PostgreSQL is required', 503);
+    return false;
+  }
+  try {
+    await initDatabase();
+    return true;
+  } catch (err) {
+    fail(res, correlationId, 'DATABASE_UNAVAILABLE', err.message, 503, true);
+    return false;
+  }
 }
 
 router.get('/', async (req, res) => {
   if (!(await requireSession(req, res))) return;
-  if (!dbReady(res, req.correlationId)) return;
+  if (!(await dbReady(res, req.correlationId))) return;
   try {
     const items = await listConfigs();
     return ok(res, req.correlationId, { items, count: items.length });
@@ -62,7 +70,7 @@ router.get('/', async (req, res) => {
 
 router.get('/history', async (req, res) => {
   if (!(await requireSession(req, res))) return;
-  if (!dbReady(res, req.correlationId)) return;
+  if (!(await dbReady(res, req.correlationId))) return;
   try {
     const environment = req.query.environment ? normalizeEnvironment(req.query.environment) : null;
     const items = await listHistory(environment, req.query.application_id, req.query.limit);
@@ -74,7 +82,7 @@ router.get('/history', async (req, res) => {
 
 router.get('/:environment/:applicationId/fields', async (req, res) => {
   if (!(await requireSession(req, res))) return;
-  if (!dbReady(res, req.correlationId)) return;
+  if (!(await dbReady(res, req.correlationId))) return;
   const environment = normalizeEnvironment(req.params.environment);
   if (!environment) {
     return fail(res, req.correlationId, 'ENVIRONMENT_REQUIRED', 'environment is required', 400);
@@ -89,7 +97,7 @@ router.get('/:environment/:applicationId/fields', async (req, res) => {
 
 router.get('/:environment/:applicationId/preview', async (req, res) => {
   if (!(await requireSession(req, res))) return;
-  if (!dbReady(res, req.correlationId)) return;
+  if (!(await dbReady(res, req.correlationId))) return;
   const environment = normalizeEnvironment(req.params.environment);
   try {
     const data = await previewFollowups(environment, req.params.applicationId, {
@@ -108,7 +116,7 @@ router.get('/:environment/:applicationId/preview', async (req, res) => {
 
 router.get('/:environment/:applicationId', async (req, res) => {
   if (!(await requireSession(req, res))) return;
-  if (!dbReady(res, req.correlationId)) return;
+  if (!(await dbReady(res, req.correlationId))) return;
   const environment = normalizeEnvironment(req.params.environment);
   try {
     const config = (await loadConfig(environment, req.params.applicationId))
@@ -122,7 +130,7 @@ router.get('/:environment/:applicationId', async (req, res) => {
 router.put('/:environment/:applicationId', async (req, res) => {
   const session = await requireAdmin(req, res);
   if (!session) return;
-  if (!dbReady(res, req.correlationId)) return;
+  if (!(await dbReady(res, req.correlationId))) return;
   const environment = normalizeEnvironment(req.params.environment);
   try {
     const config = await saveConfig(
@@ -140,7 +148,7 @@ router.put('/:environment/:applicationId', async (req, res) => {
 router.post('/:environment/:applicationId/sync', async (req, res) => {
   const session = await requireAdmin(req, res);
   if (!session) return;
-  if (!dbReady(res, req.correlationId)) return;
+  if (!(await dbReady(res, req.correlationId))) return;
   const environment = normalizeEnvironment(req.params.environment);
   try {
     const data = await syncRgmlLeads(
@@ -162,7 +170,7 @@ router.post('/:environment/:applicationId/sync', async (req, res) => {
 router.post('/:environment/:applicationId/mock-mail', async (req, res) => {
   const session = await requireAdmin(req, res);
   if (!session) return;
-  if (!dbReady(res, req.correlationId)) return;
+  if (!(await dbReady(res, req.correlationId))) return;
   const environment = normalizeEnvironment(req.params.environment);
   const to = String(req.body?.to || req.body?.test_recipient || '').trim();
   if (!to) {
@@ -184,7 +192,7 @@ router.post('/:environment/:applicationId/mock-mail', async (req, res) => {
 router.post('/:environment/:applicationId/run', async (req, res) => {
   const session = await requireAdmin(req, res);
   if (!session) return;
-  if (!dbReady(res, req.correlationId)) return;
+  if (!(await dbReady(res, req.correlationId))) return;
   const environment = normalizeEnvironment(req.params.environment);
   try {
     const saved = await loadConfig(environment, req.params.applicationId);

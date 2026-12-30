@@ -2,7 +2,7 @@
 
 const express = require('express');
 const { ok, fail } = require('../lib/envelope');
-const { getPool, isDatabaseConfigured } = require('../lib/db');
+const { getPool, initDatabase, isDatabaseConfigured } = require('../lib/db');
 const { resolveSession } = require('../lib/session');
 const {
   RegistrationConflictError,
@@ -91,6 +91,7 @@ router.get('/', async (req, res) => {
     return dbNotConfigured(res, req.correlationId);
   }
   try {
+    await initDatabase();
     // Non-Kissflow P2P must exist in PG or Admin UI never lists it.
     try {
       await ensureP2pApplicationCached(getPool(), { environment: 'production' });
