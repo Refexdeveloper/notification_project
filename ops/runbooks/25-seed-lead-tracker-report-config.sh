@@ -27,6 +27,7 @@ TIMEZONE="${TIMEZONE:-Asia/Kolkata}"
 FROM_EMAIL="${FROM_EMAIL:-reports@refex.co.in}"
 # Comma-separated To recipients (override for production rollout)
 LEAD_TRACKER_RECIPIENTS="${LEAD_TRACKER_RECIPIENTS:-raghul.je@refex.co.in,murugesh.k@refex.co.in,pravinkumar.raja@refex.co.in}"
+LEAD_TRACKER_BCC="${LEAD_TRACKER_BCC:-gowtham.s@refex.co.in,srivaths.varadharajan@refex.co.in,pravinkumar.raja@refex.co.in}"
 
 log() { printf '\n[%s] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*"; }
 stop() { printf '\nSTOP: %s\n' "$*" >&2; exit 1; }
@@ -134,6 +135,18 @@ SQL
     psql "${PG_CONN}" -v ON_ERROR_STOP=1 -c "
 INSERT INTO engagement_reporting.report_recipient (report_schedule_id, recipient_email, recipient_type)
 VALUES ('${SCHEDULE_ID}'::uuid, '${_email}', 'TO')
+ON CONFLICT DO NOTHING;
+"
+  done
+
+  IFS=',' read -r -a _bcc <<< "${LEAD_TRACKER_BCC}"
+  for _email in "${_bcc[@]}"; do
+    _email="${_email#"${_email%%[![:space:]]*}"}"
+    _email="${_email%"${_email##*[![:space:]]}"}"
+    [[ -z "${_email}" ]] && continue
+    psql "${PG_CONN}" -v ON_ERROR_STOP=1 -c "
+INSERT INTO engagement_reporting.report_recipient (report_schedule_id, recipient_email, recipient_type)
+VALUES ('${SCHEDULE_ID}'::uuid, '${_email}', 'BCC')
 ON CONFLICT DO NOTHING;
 "
   done

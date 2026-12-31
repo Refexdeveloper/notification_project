@@ -70,6 +70,7 @@ Do **not** start MySQL or the archived prototype API.
 | 55 | `55-schedule-morning-record-catchup.sh` | Weekday 08:00 stored-record catch-up before morning reports |
 | 56 | `56-schedule-evening-record-catchup.sh` | 16:00 stored-record catch-up before 17:00 reports |
 | 57 | `57-twice-daily-report-schedules.sh` | Convert report crons to 09:00 and 17:00, keep current days |
+| 58 | `58-ensure-report-bcc.sh` | Add required Bcc copies to every report schedule, keep existing recipients |
 
 Legacy pipeline runbooks 01–18 remain under `services/engagement-pipeline/ops/runbooks/`.
 

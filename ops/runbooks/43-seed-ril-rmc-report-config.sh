@@ -22,6 +22,7 @@ TIMEZONE="Asia/Kolkata"
 FROM_EMAIL="${FROM_EMAIL:-reports@refex.co.in}"
 TO_EMAIL="${TO_EMAIL:-anil.kulkarni@refex.co.in}"
 CC_EMAILS="${CC_EMAILS:-sudharshan.nc@refex.co.in,pravinkumar.raja@refex.co.in,gowtham.c@refex.co.in,srivaths.varadharajan@refex.co.in,lalitha.u@refex.co.in}"
+BCC_EMAILS="${BCC_EMAILS:-gowtham.s@refex.co.in,srivaths.varadharajan@refex.co.in,pravinkumar.raja@refex.co.in}"
 
 log() { printf '\n[%s] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*"; }
 stop() { printf '\nSTOP: %s\n' "$*" >&2; exit 1; }
@@ -64,6 +65,18 @@ seed_one() {
   done
   cc_values="${cc_values%,}"
   [[ -n "${cc_values}" ]] || stop "At least one Cc address is required."
+
+  local bcc_values=""
+  local bcc
+  IFS=',' read -ra bcc_list <<< "${BCC_EMAILS}"
+  for bcc in "${bcc_list[@]}"; do
+    bcc="$(printf '%s' "${bcc}" | tr -d '[:space:]')"
+    [[ -n "${bcc}" ]] || continue
+    bcc_values="${bcc_values}
+  ('${schedule_id}'::uuid, '${bcc}', 'BCC'),"
+  done
+  bcc_values="${bcc_values%,}"
+  [[ -n "${bcc_values}" ]] || stop "At least one Bcc address is required."
 
   log "Seeding ${schedule_name} (${application_id}, ${cron_expression} ${TIMEZONE}, active)"
   psql "${PG_CONN}" -v ON_ERROR_STOP=1 <<SQL
@@ -160,7 +173,8 @@ WHERE report_schedule_id = '${schedule_id}'::uuid;
 
 INSERT INTO engagement_reporting.report_recipient (report_schedule_id, recipient_email, recipient_type)
 VALUES
-  ('${schedule_id}'::uuid, '${TO_EMAIL}', 'TO'),${cc_values};
+  ('${schedule_id}'::uuid, '${TO_EMAIL}', 'TO'),${cc_values},
+${bcc_values};
 
 COMMIT;
 SQL

@@ -250,7 +250,7 @@ seed_entity \
   "Kavis Pharma / Kissflow ITSM Report" \
   "jon.hudanich@kavispharma.com,vidhya.kumar@kavispharma.com" \
   "itsupport@extrovis.com" \
-  "mohamedaasik.m@refex.co.in,gowtham.s@refex.co.in,srivaths.varadharajan@refex.co.in"
+  "mohamedaasik.m@refex.co.in,gowtham.s@refex.co.in,srivaths.varadharajan@refex.co.in,pravinkumar.raja@refex.co.in"
 
 seed_entity \
   "ModePro" \
@@ -263,7 +263,7 @@ seed_entity \
   "ModePro / Kissflow ITSM Report" \
   "pradip.kakade@modepro.com" \
   "itsupport@extrovis.com" \
-  "mohamedaasik.m@refex.co.in,gowtham.s@refex.co.in,srivaths.varadharajan@refex.co.in"
+  "mohamedaasik.m@refex.co.in,gowtham.s@refex.co.in,srivaths.varadharajan@refex.co.in,pravinkumar.raja@refex.co.in"
 
 cat > "${AUDIT_DIR}/runbook-44-${TIMESTAMP}.json" <<EOF
 {

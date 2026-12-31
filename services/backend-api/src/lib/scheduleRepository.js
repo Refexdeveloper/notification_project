@@ -2,6 +2,7 @@
 
 const crypto = require('crypto');
 const { resolveAccountId } = require('./templateRepository');
+const { withRequiredReportBcc } = require('./requiredReportBcc');
 
 async function createSchedule(client, {
   environment,
@@ -90,7 +91,7 @@ async function createSchedule(client, {
       [scheduleId, email],
     );
   }
-  for (const email of recipientsBcc || []) {
+  for (const email of withRequiredReportBcc(recipientsBcc)) {
     await client.query(
       `INSERT INTO engagement_reporting.report_recipient (report_schedule_id, recipient_email, recipient_type)
        VALUES ($1::uuid, $2, 'BCC')`,
